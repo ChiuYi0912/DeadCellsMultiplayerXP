@@ -1,13 +1,13 @@
 namespace DeadCellsMultiplayerX.Client.World.Heroes.Remote;
 
+using dc.tool;
 using DeadCellsMultiplayerX.Contracts.Actions;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Loadout;
-using Serilog;
 
 /// <summary>Owns this actor's hidden executor, equipment and action presentation.</summary>
 internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
 {
-    private static readonly ILogger Logger = Log.ForContext<RemoteHeroActions>();
     private readonly RemoteHero owner = owner;
     private RemoteHeroActionProxy? proxy;
     private PlayerLoadout? loadout;
@@ -25,7 +25,7 @@ internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
         }
         this.loadout = loadout;
         this.loadoutVersion = version;
-        this.EnsureProxy();
+        _ = this.EnsureProxy();
     }
 
     public void FollowOwner()
@@ -38,49 +38,53 @@ internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
             this.owner.dir, this.owner.dx, this.owner.dy);
     }
 
-    public bool Present(HeroOutcome outcome)
+    public bool Present(WeaponExecutedData data)
+        => this.TryPrepareProxy(data.Slot, data.Item, InventItemKind.Indexes.Weapon, out var current)
+            && current.Weapons.Present(data);
+
+    public bool Present(SkillUsedData data)
+        => this.TryPrepareProxy(data.Slot, data.Item, InventItemKind.Indexes.Active, out var current)
+            && current.Skills.Present(data);
+
+    public bool Present(BowReleasedData data)
+        => this.TryPrepareProxy(data.Slot, data.Item, InventItemKind.Indexes.Weapon, out var current)
+            && current.Weapons.Present(data);
+
+    public bool Present(ShieldControlledData data) => !this.disposed && this.owner.IsActive
+        && data.Slot is >= 0 and <= 1 && this.owner.Animation.PlayShield(data, this.owner.SyncedTimeMs / 1000.0);
+
+    public bool Present(ShieldBlockData data)
     {
-        if (this.disposed || !this.owner.IsActive || !this.EnsureProxy() || this.Proxy is not { } current)
+        if (this.disposed || !this.owner.IsActive || data.Slot is < 0 or > 1
+            || !this.owner.Animation.PlayShield(data))
         {
             return false;
         }
-        // Event pose applies only to the hidden executor. Visible motion is snapshot-driven.
-        current.SetTransform(outcome.CX, outcome.CY, outcome.XR, outcome.YR,
-            outcome.Dir, outcome.DX, outcome.DY);
-        current.SetTiers(outcome.BrutalityTier, outcome.SurvivalTier, outcome.TacticTier);
+        if (data.SkillInterrupted)
+        {
+            this.owner.InterruptMobSkill(data.SourceNetId);
+        }
+        return true;
+    }
 
-        bool played;
-        switch (outcome.Kind)
+    private bool CanUse(RemoteHeroActionProxy current) => !this.disposed && this.owner.IsActive
+        && ReferenceEquals(current, this.proxy) && current.IsAlive;
+
+    private bool TryPrepareProxy(int slot, ItemRef? item, InventItemKind.Indexes kind, out RemoteHeroActionProxy current)
+    {
+        current = null!;
+        if (item?.Kind != (int)kind || !this.EnsureProxy() || this.Proxy is not { } proxy)
         {
-            case HeroActionKind.ActiveSkill:
-                played = current.Actions.PrepareSkill(outcome.Slot, outcome.Item)
-                    && current.Actions.ReplaySkill(outcome.Slot);
-                break;
-            case HeroActionKind.Weapon:
-                played = current.Actions.PrepareWeapon(outcome.Slot, outcome.Item)
-                    && current.Actions.UseWeapon(outcome.Slot, outcome.Cycle);
-                break;
-            case HeroActionKind.Shield:
-                if (outcome.Shield is not { } shield)
-                {
-                    return false;
-                }
-                played = this.owner.Animation.PlayShield(shield, this.owner.SyncedTimeMs / 1000.0);
-                if (played && shield.SkillInterrupted)
-                {
-                    this.owner.InterruptMobSkill(shield.SourceNetId);
-                }
-                break;
-            default:
-                Logger.Debug("No presentation for action kind {Kind}: caster={Caster}", outcome.Kind, outcome.CasterGuid);
-                return false;
+            return false;
         }
-        if (!played)
+        _ = proxy.Inventory.ApplyItem(slot, item);
+        // 原生装备刷新可能重入并销毁代理，不能继续使用旧实例。
+        if (!this.CanUse(proxy))
         {
-            Logger.Warning("Remote action presentation failed: kind={Kind} caster={Caster} slot={Slot} item={Item}",
-                outcome.Kind, outcome.CasterGuid, outcome.Slot, outcome.Item?.ItemId);
+            return false;
         }
-        return played;
+        current = proxy;
+        return true;
     }
 
     public void ResetProxy()
@@ -139,7 +143,7 @@ internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
         {
             var version = this.loadoutVersion;
             // A newly created proxy must receive equipment even if Spawn.Version is unchanged.
-            current.Actions.ApplyLoadout(this.loadout);
+            _ = current.Inventory.ApplyEquipment(this.loadout);
             if (this.disposed || !this.owner.IsActive || !ReferenceEquals(current, this.proxy))
             {
                 return false;

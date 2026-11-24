@@ -1,10 +1,7 @@
 namespace DeadCellsMultiplayerX.Client.Session.Guest;
 
-using DeadCellsMultiplayerX.Diagnostics;
-using DeadCellsMultiplayerX.Contracts.Levels;
 using System.Diagnostics.CodeAnalysis;
 using dc.cine;
-using DeadCellsMultiplayerX.Engine.Adapters.Levels;
 using dc.en;
 using DeadCellsMultiplayerX.Client.Integration.Events;
 using DeadCellsMultiplayerX.Client.Integration.Hooks;
@@ -12,10 +9,15 @@ using DeadCellsMultiplayerX.Client.Presentation.Combat;
 using DeadCellsMultiplayerX.Client.UI.DebugTools;
 using DeadCellsMultiplayerX.Client.World;
 using DeadCellsMultiplayerX.Client.World.Heroes.Local;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
+using DeadCellsMultiplayerX.Contracts.Levels;
 using DeadCellsMultiplayerX.Contracts.Lobby;
 using DeadCellsMultiplayerX.Contracts.Protocol;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
+using DeadCellsMultiplayerX.Diagnostics;
+using DeadCellsMultiplayerX.Engine.Adapters.Levels;
 using DeadCellsMultiplayerX.Foundation.Versioning;
+using DeadCellsMultiplayerX.Networking.HeroMessages;
 using DeadCellsMultiplayerX.Networking.Rpc.Contracts;
 using Microsoft.VisualStudio.Threading;
 using ModCore.Events;
@@ -227,17 +229,17 @@ internal sealed partial class GuestGameSession
                 this.state = GuestLifetimeState.Active;
             }
 
-            this.startupCompleted.TrySetResult();
+            _ = this.startupCompleted.TrySetResult();
         }
         catch (Exception ex)
         {
             if (this.lifetime.IsCancellationRequested || ex is OperationCanceledException)
             {
-                this.startupCompleted.TrySetCanceled(this.lifetime.Token);
+                _ = this.startupCompleted.TrySetCanceled(this.lifetime.Token);
             }
             else
             {
-                this.startupCompleted.TrySetException(ex);
+                _ = this.startupCompleted.TrySetException(ex);
             }
 
             if (!this.IsDisposed)
@@ -303,12 +305,19 @@ internal sealed partial class GuestGameSession
             MINOR = ProtocolVersion.Minor,
             ModVersion = VersionUtils.ModVersion.ToString(),
             Capabilities = ProtocolVersion.SupportedCapabilities,
+            HeroMessageFingerprint = HeroMessageProtocol.Catalog.Fingerprint,
         });
         this.lifetime.Token.ThrowIfCancellationRequested();
 
         if (!hello.Accepted)
         {
             throw new InvalidOperationException($"Guest handshake rejected: {hello.Reason}");
+        }
+        if (hello.ServerMajor != ProtocolVersion.Major
+            || (hello.Capabilities & ProtocolVersion.RequiredCapabilities) != ProtocolVersion.RequiredCapabilities
+            || hello.HeroMessageFingerprint != HeroMessageProtocol.Catalog.Fingerprint)
+        {
+            throw new InvalidOperationException("Server hero message protocol does not match the client.");
         }
         if (!await this.Server.CheckVersion(VersionUtils.ModVersion.ToString()))
         {
@@ -344,7 +353,7 @@ internal sealed partial class GuestGameSession
         }
         catch (Exception ex)
         {
-            this.initialWorldStarted.TrySetCanceled();
+            _ = this.initialWorldStarted.TrySetCanceled();
             if (!this.IsDisposed)
             {
                 this.Logger.Error(ex, "Guest game loading failed");
@@ -380,7 +389,7 @@ internal sealed partial class GuestGameSession
         var levelid = command.LevelId;
         this.Logger.Information("Entering next level: {LevelId}", levelid);
         this.serverTransitionTarget = levelid;
-        LevelTransition.Class.@goto.Invoke(levelid.AsHaxeString());
+        _ = LevelTransition.Class.@goto.Invoke(levelid.AsHaxeString());
         this.serverTransitionTarget = null;
         return Task.CompletedTask;
     }
@@ -574,7 +583,7 @@ internal sealed partial class GuestGameSession
         this.CreateAndStartWorld(game);
         // Only the initial startup path completes this signal. A later world
         // replacement must not change startup completion or wait for a baseline.
-        this.initialWorldStarted.TrySetResult();
+        _ = this.initialWorldStarted.TrySetResult();
     }
 
     private void CreateAndStartWorld(dc.pr.Game game, int minimumEpochExclusive = -1)
@@ -652,7 +661,7 @@ internal sealed partial class GuestGameSession
             {
                 this.worldCreationCompleted = null;
             }
-            creation.TrySetResult();
+            _ = creation.TrySetResult();
         }
     }
 
@@ -679,7 +688,7 @@ internal sealed partial class GuestGameSession
             this.ClientWorld = null;
             this.worldGeneration = 0;
             this.worldReleaseCompleted = null;
-            release.TrySetResult();
+            _ = release.TrySetResult();
         }
     }
 
@@ -703,8 +712,8 @@ internal sealed partial class GuestGameSession
     /// <summary>
     /// 仅由时间线交付的帧确认命令；普通推送与补发共用此入口。
     /// </summary>
-    internal void AcknowledgeCommands(WorldFrame frame)
-        => this.localActions.Commands.Acknowledge(frame, this.LocalGuid);
+    internal bool AcknowledgeCommand(HeroEventMessage message, CommandResultData result)
+        => !this.IsDisposed && this.localActions.Commands.Acknowledge(message, result, this.LocalGuid);
 
     internal void ObserveWorldEpoch(int epoch)
     {
@@ -722,13 +731,6 @@ internal sealed partial class GuestGameSession
 
     private Task UploadClientFrameAsync(ClientWorldFrame frame)
         => this.Server.UploadClientWorldFrame(frame);
-
-    // Diagnostics
-    internal void DebugCastSkill(string itemId, int slot)
-        => this.localActions.DebugCastSkill(itemId, slot);
-
-    internal void DebugUseWeapon(string itemId, int slot, int cycle = 0)
-        => this.localActions.DebugUseWeapon(itemId, slot, cycle);
 
     private void MeasureWorldFrame(WorldFrame frame)
     {

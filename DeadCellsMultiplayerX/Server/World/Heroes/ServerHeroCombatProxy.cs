@@ -7,14 +7,15 @@ using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
 using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
 using DeadCellsMultiplayerX.Engine.Utilities;
-using DeadCellsMultiplayerX.Simulation.Actions;
+using DeadCellsMultiplayerX.Server.Overrides.ActiveSkills;
+using DeadCellsMultiplayerX.Server.Overrides.Weapons;
 using Serilog;
 
 /// <summary>
 /// 服务端 Ghost 代表远端玩家的权威战斗实体
 /// 不参与真实扣血，只负责队伍、目标与动作重放
 /// </summary>
-internal sealed class ServerHeroCombatProxy : IGhostEntity
+internal sealed class ServerHeroCombatProxy : IDisposable
 {
     private const int SERVER_LIFE = 1_000_000;
 
@@ -26,7 +27,7 @@ internal sealed class ServerHeroCombatProxy : IGhostEntity
     {
         this.Hero = hero;
         this.OwnerGuid = ownerGuid;
-        this.Actions = new ServerHeroActionRuntime(hero, ownerGuid);
+        this.Inventory = new HeroInventory(hero);
         this.LevelKey = LevelUtils.KeyOf(hero._level);
     }
 
@@ -34,14 +35,11 @@ internal sealed class ServerHeroCombatProxy : IGhostEntity
 
     public string OwnerGuid { get; }
 
-    public ServerHeroActionRuntime Actions { get; }
+    public HeroInventory Inventory { get; }
+    public ServerWeaponsManager Weapons => (ServerWeaponsManager)this.Hero.weaponsManager;
+    public ServerActiveSkillsManager Skills => (ServerActiveSkillsManager)this.Hero.activeSkillsManager;
 
-    /// <summary>
-    /// 两个武器槽的盾牌相位守卫。
-    /// </summary>
-    public HeroShieldStateMachine[] ShieldPhases { get; } = [new(), new()];
-
-    public bool IsAlive => this.Hero != null && !this.Hero.destroyed;
+    public bool IsAlive => !this.disposed && !this.Hero.destroyed;
 
     public LevelKey LevelKey { get; private set; }
 
@@ -82,7 +80,7 @@ internal sealed class ServerHeroCombatProxy : IGhostEntity
     public void ExcludeFromSave()
     {
         var level = this.Hero._level;
-        level?.savedEntities?.remove(this.Hero);
+        _ = (level?.savedEntities?.remove(this.Hero));
     }
 
     /// <summary>
@@ -104,7 +102,7 @@ internal sealed class ServerHeroCombatProxy : IGhostEntity
 
         if (this.Hero._targetable != enabled)
         {
-            this.Hero.set_targetable(enabled);
+            _ = this.Hero.set_targetable(enabled);
         }
 
         if (enabled)
@@ -158,9 +156,24 @@ internal sealed class ServerHeroCombatProxy : IGhostEntity
         }
 
         this.disposed = true;
+        this.Weapons.CloseSynchronization();
+        this.Skills.CloseSynchronization();
 
-        this.Actions.Dispose();
-        HeroProxyFactory.DisposeServer(this.Hero);
+        try
+        {
+            this.Weapons.killEntities();
+        }
+        finally
+        {
+            try
+            {
+                this.Skills.killEntities();
+            }
+            finally
+            {
+                HeroProxyFactory.DisposeServer(this.Hero);
+            }
+        }
         Logger.Information("ServerHeroCombatProxy disposed: owner={Owner}", this.OwnerGuid);
     }
 
@@ -171,16 +184,32 @@ internal sealed class ServerHeroCombatProxy : IGhostEntity
         int cx = 0,
         int cy = 0)
     {
-        var hero = HeroProxyFactory.CreateServer(
-            game, level, cx, cy, SERVER_LIFE);
-        if (hero == null)
+        if (game == null || level == null)
         {
             return null;
         }
-
-        var ghost = new ServerHeroCombatProxy(hero, ownerGuid);
-        ghost.SyncLevel();
-        ghost.ExcludeFromSave();
-        return ghost;
+        var hero = new Beheaded(game);
+        try
+        {
+            hero.weaponsManager = new ServerWeaponsManager(hero);
+            hero.activeSkillsManager = new ServerActiveSkillsManager(hero);
+            HeroProxyFactory.InitializeServer(hero, level, cx, cy, SERVER_LIFE);
+            var ghost = new ServerHeroCombatProxy(hero, ownerGuid);
+            ghost.SyncLevel();
+            ghost.ExcludeFromSave();
+            return ghost;
+        }
+        catch (Exception initializationError)
+        {
+            try
+            {
+                HeroProxyFactory.DisposeServer(hero);
+            }
+            catch (Exception cleanupError)
+            {
+                throw new AggregateException(initializationError, cleanupError);
+            }
+            throw;
+        }
     }
 }

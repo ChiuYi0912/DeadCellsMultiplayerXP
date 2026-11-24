@@ -19,87 +19,43 @@ internal static class HeroProxyFactory
     /// <summary>
     /// Client replay proxy: visible=false, sprite copied from the local hero.
     /// </summary>
-    public static Beheaded? CreateClient(
-        Game? game,
-        Level? level,
-        Hero? reference)
+    public static void InitializeClient(Beheaded hero, Level level, Hero reference)
     {
-        if (game == null || level == null)
-        {
-            return null;
-        }
+        hero.init();
+        hero._level = level;
+        hero._targetable = false;
+        hero._team = level.teamHero;
 
-        if (reference == null || reference.spr == null)
-        {
-            return null;
-        }
+        hero.createAttackSource();
+        hero.createAttackTarget();
 
-        var hero = new Beheaded(game);
-        try
-        {
-            hero.init();
-            hero._level = level;
-            hero._targetable = false;
-            hero._team = level.teamHero;
+        hero.life = 1000;
+        hero.maxLife = 1000;
 
-            hero.createAttackSource();
-            hero.createAttackTarget();
+        EnsureOpposing(level.teamHero, level.teamMob);
+        EnsureOpposing(level.teamHero, level.teamProp);
+        EnsureOpposing(level.teamMob, level.teamHero);
+        EnsureOpposing(level.teamProp, level.teamHero);
 
-            hero.life = 1000;
-            hero.maxLife = 1000;
+        hero.initSprite(
+            reference.spr.lib,
+            reference.spr.groupName,
+            null, null, null, false, null, null);
 
-            EnsureOpposing(level.teamHero, level.teamMob);
-            EnsureOpposing(level.teamHero, level.teamProp);
-            EnsureOpposing(level.teamMob, level.teamHero);
-            EnsureOpposing(level.teamProp, level.teamHero);
+        hero.heroHead.init(level, null, Ref<bool>.In(false));
+        hero.heroHead.hero = hero;
+        hero.setHeadDepth(dc.Const.Class.DP_ROOM_MAIN_HERO);
 
-            hero.initSprite(
-                reference.spr.lib,
-                reference.spr.groupName,
-                null, null, null, false, null, null);
-
-            hero.heroHead.init(level, null, Ref<bool>.In(false));
-            hero.heroHead.hero = hero;
-            hero.setHeadDepth(dc.Const.Class.DP_ROOM_MAIN_HERO);
-
-            hero.visible = false;
-            hero.spr.visible = false;
-
-            return hero;
-        }
-        catch (Exception initializationError)
-        {
-            try
-            {
-                DisposeClient(hero);
-            }
-            catch (Exception cleanupError)
-            {
-                throw new AggregateException(initializationError, cleanupError);
-            }
-            throw;
-        }
+        hero.visible = false;
+        hero.spr.visible = false;
     }
 
     /// <summary>
     /// Server combat proxy: visible and targetable via later SetCombatEnabled.
     /// </summary>
-    public static Beheaded? CreateServer(
-        Game? game,
-        Level? level,
-        int cx,
-        int cy,
-        int life)
+    public static void InitializeServer(Beheaded hero, Level level, int cx, int cy, int life)
     {
-        if (game == null || level == null)
-        {
-            return null;
-        }
-
-        var hero = new Beheaded(game)
-        {
-            _targetable = false
-        };
+        hero._targetable = false;
         hero.wakeup(level, cx, cy);
 
         hero.setHeadDepth(dc.Const.Class.DP_ROOM_MAIN_HERO);
@@ -113,8 +69,6 @@ internal static class HeroProxyFactory
         EnsureOpposing(level.teamHero, level.teamProp);
         EnsureOpposing(level.teamMob, level.teamHero);
         EnsureOpposing(level.teamProp, level.teamHero);
-
-        return hero;
     }
 
     public static void EnsureOpposing(Team? a, Team? b)
@@ -140,7 +94,7 @@ internal static class HeroProxyFactory
             }
         }
 
-        opposing.push(b);
+        _ = opposing.push(b);
     }
 
     /// <summary>Client proxy disposal: clears the level reference directly.</summary>
@@ -155,9 +109,25 @@ internal static class HeroProxyFactory
         List<Exception>? errors = null;
         try
         {
+            DestroyPowers(hero);
+        }
+        catch (Exception ex)
+        {
+            (errors ??= []).Add(ex);
+        }
+        try
+        {
+            DisposeSleepingManagers(hero);
+        }
+        catch (Exception ex)
+        {
+            (errors ??= []).Add(ex);
+        }
+        try
+        {
             if (hero._team != null && hero._targetable)
             {
-                hero.set_targetable(false);
+                _ = hero.set_targetable(false);
             }
         }
         catch (Exception ex)
@@ -215,23 +185,72 @@ internal static class HeroProxyFactory
             return;
         }
 
+        DestroyPowers(hero);
+        DisposeSleepingManagers(hero);
         if (hero._team != null)
         {
             if (hero._targetable)
             {
-                hero.set_targetable(false);
+                _ = hero.set_targetable(false);
             }
 
             hero._team.removeMember(hero);
         }
 
-        if (hero._level != null && !hero.destroyed)
+        if (!hero.destroyed)
         {
-            hero.destroy();
+            if (hero._level != null)
+            {
+                hero.destroy();
+            }
             hero.dispose();
-            hero.set_level(null);
+        }
+        if (hero._level != null)
+        {
+            _ = hero.set_level(null);
         }
 
         hero._team = null;
+    }
+
+    /// <summary>持续 Power 必须在 Hero 失去关卡引用之前销毁。</summary>
+    private static void DestroyPowers(Hero hero)
+    {
+        var powers = hero._level?.powers;
+        if (powers == null)
+        {
+            return;
+        }
+        for (var i = powers.length - 1; i >= 0; i--)
+        {
+            dc.Power? power = AffectCodec.ToObject<dc.Power>(powers.getDyn(i));
+            if (power is { destroyed: false } && ReferenceEquals(power.owner, hero))
+            {
+                power.destroy();
+            }
+        }
+    }
+
+    private static void DisposeSleepingManagers(Hero hero)
+    {
+        if (hero.awake)
+        {
+            return; // 原生 Hero.dispose 会处理唤醒过的管理器，不能重复释放。
+        }
+        try
+        {
+            hero.weaponsManager?.dispose();
+        }
+        finally
+        {
+            try
+            {
+                hero.mainSkillsManager?.dispose();
+            }
+            finally
+            {
+                hero.activeSkillsManager?.dispose();
+            }
+        }
     }
 }

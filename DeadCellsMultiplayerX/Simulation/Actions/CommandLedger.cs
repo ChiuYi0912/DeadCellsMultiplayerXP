@@ -1,41 +1,37 @@
 namespace DeadCellsMultiplayerX.Simulation.Actions;
 
-using DeadCellsMultiplayerX.Contracts.Actions;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 
-/// <summary>
-/// 每个客户端的动作结果账本。
-/// 有界缓存最近处理过的 CommandId，重复命令直接返回原结果。
-/// </summary>
 public sealed class CommandLedger
 {
     private const int CAPACITY = 128;
 
-    private readonly Dictionary<long, HeroOutcome> outcomes = [];
+    private readonly Dictionary<long, HeroEventMessage[]> results = [];
     private readonly Queue<long> order = new(CAPACITY);
 
-    public bool TryGetCached(long commandId, out HeroOutcome? outcome)
-        => this.outcomes.TryGetValue(commandId, out outcome);
+    public bool TryGetCached(long commandId, out HeroEventMessage[]? result)
+        => this.results.TryGetValue(commandId, out result);
 
-    public void Record(long commandId, HeroOutcome outcome)
+    public void Record(long commandId, HeroEventMessage[] result)
     {
-        if (this.outcomes.ContainsKey(commandId))
+        if (this.results.ContainsKey(commandId))
         {
-            this.outcomes[commandId] = outcome;
+            this.results[commandId] = result;
             return;
         }
 
-        this.outcomes[commandId] = outcome;
+        this.results[commandId] = result;
         this.order.Enqueue(commandId);
 
         while (this.order.Count > CAPACITY)
         {
-            _ = this.outcomes.Remove(this.order.Dequeue());
+            _ = this.results.Remove(this.order.Dequeue());
         }
     }
 
     public void Clear()
     {
-        this.outcomes.Clear();
+        this.results.Clear();
         this.order.Clear();
     }
 }

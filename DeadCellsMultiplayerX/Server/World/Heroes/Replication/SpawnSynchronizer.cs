@@ -6,9 +6,6 @@ internal sealed class SpawnSynchronizer(ClientFrameCollector frames)
 {
     private readonly ClientFrameCollector frames = frames;
 
-    /// <summary>
-    /// spawn 版本变化时才应用项链
-    /// </summary>
     public void Sync(ServerHero hero)
     {
         var ghost = hero.Ghost;
@@ -23,7 +20,7 @@ internal sealed class SpawnSynchronizer(ClientFrameCollector frames)
         }
 
         // 动作解析需要最新的装备快照；即使 spawn 已应用也要刷新镜像。
-        hero.Loadout.Apply(spawn.Loadout);
+        _ = hero.Loadout.Apply(spawn.Loadout);
 
         if (spawn.Loadout != null
             && (ghost.Hero.brutalityTier != spawn.Loadout.BrutalityTier
@@ -43,7 +40,7 @@ internal sealed class SpawnSynchronizer(ClientFrameCollector frames)
 
         if (spawn.Loadout != null)
         {
-            ghost.Actions.ApplyLoadout(spawn.Loadout);
+            _ = ghost.Inventory.ApplyEquipment(spawn.Loadout);
         }
 
         hero.MarkSpawnApplied(spawn.Version);

@@ -1,22 +1,25 @@
 namespace DeadCellsMultiplayerX.Client.World.Heroes.Replay;
 
-using DeadCellsMultiplayerX.Contracts.Actions;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
+using DeadCellsMultiplayerX.Networking.HeroMessages;
 using DeadCellsMultiplayerX.Networking.Time;
+using Serilog;
 
-/// <summary>Accepts authoritative outcomes once and schedules presentation on the render timeline.</summary>
-internal sealed class HeroActionReplay(string localGuid, Action<HeroOutcome> present) : IDisposable
+/// <summary>World-owned receiver: receipts are immediate; presentation follows the snapshot timeline.</summary>
+internal sealed class HeroActionReplay(string localGuid, HeroMessageReceiver<HeroEventMessage, bool> receiver) : IDisposable
 {
     private const long MAX_EVENT_AGE_MS = 2000;
-    private readonly HeroOutcomeTimeline timeline = new();
-    private readonly HashSet<(string Caster, long OutcomeId)> appliedActions = [];
-    private Action<HeroOutcome>? present = present ?? throw new ArgumentNullException(nameof(present));
+    private static readonly ILogger Logger = Log.ForContext<HeroActionReplay>();
+    private readonly HeroEventTimeline timeline = new();
+    private readonly HashSet<(string Caster, long EventId)> appliedActions = [];
+    private readonly HeroMessageReceiver<HeroEventMessage, bool> receiver = receiver;
     private int lastEpoch = int.MinValue;
     private bool disposed;
 
     public void BeginFrame(WorldFrame frame)
     {
-        if (this.disposed || frame == null || frame.Epoch == this.lastEpoch)
+        if (this.disposed || frame.Epoch <= this.lastEpoch)
         {
             return;
         }
@@ -24,47 +27,77 @@ internal sealed class HeroActionReplay(string localGuid, Action<HeroOutcome> pre
         this.lastEpoch = frame.Epoch;
     }
 
-    public void ApplyFrame(WorldFrame frame)
+    public void ApplyImmediate(WorldFrame frame) => this.ReadFrame(frame, HeroMessageDelivery.Immediate);
+    public void ApplyFrame(WorldFrame frame) => this.ReadFrame(frame, HeroMessageDelivery.PresentationTimeline);
+
+    private void ReadFrame(WorldFrame frame, HeroMessageDelivery delivery)
     {
-        if (this.disposed || frame == null)
+        this.BeginFrame(frame);
+        if (this.disposed || frame.Epoch != this.lastEpoch || frame.HeroEvents == null)
         {
             return;
         }
-        this.BeginFrame(frame);
         if (this.appliedActions.Count > 8192)
         {
             this.appliedActions.Clear();
         }
-        if (frame.HeroOutcomes == null)
+        foreach (var message in frame.HeroEvents)
         {
-            return;
-        }
-        foreach (var outcome in frame.HeroOutcomes)
-        {
-            if (outcome == null || outcome.Epoch != frame.Epoch
-                || outcome.Status != HeroOutcomeStatus.Executed)
+            if (this.disposed)
+            {
+                return;
+            }
+            if (message == null || message.Epoch != frame.Epoch || message.EventId <= 0)
             {
                 continue;
             }
-            if (!this.appliedActions.Add((outcome.CasterGuid, outcome.OutcomeId)))
+            if (!HeroMessageProtocol.Catalog.TryGet(message.TypeId, out var definition))
+            {
+                Logger.Warning("Unknown hero message type: caster={Caster} event={EventId} type={TypeId}",
+                    message.CasterGuid, message.EventId, message.TypeId);
+                continue;
+            }
+            if (definition.Delivery != delivery)
             {
                 continue;
             }
-            if (string.Equals(outcome.CasterGuid, localGuid, StringComparison.Ordinal)
-                || frame.ServerTimeMs - outcome.ServerTimeMs > MAX_EVENT_AGE_MS
-                || outcome.Slot is < 0 or > 1)
+            if (delivery == HeroMessageDelivery.Immediate)
+            {
+                this.Deliver(message);
+                continue;
+            }
+            if (!this.appliedActions.Add((message.CasterGuid, message.EventId))
+                || string.Equals(message.CasterGuid, localGuid, StringComparison.Ordinal)
+                || frame.ServerTimeMs - message.ServerTimeMs > MAX_EVENT_AGE_MS)
             {
                 continue;
             }
-            this.timeline.Enqueue(outcome, outcome.ServerTimeMs + SnapshotTiming.INTERPOLATION_DELAY_MS);
+            this.timeline.Enqueue(message, message.ServerTimeMs + SnapshotTiming.INTERPOLATION_DELAY_MS);
         }
     }
 
     public void Tick(long nowMs)
     {
-        if (!this.disposed && this.present != null)
+        if (!this.disposed)
         {
-            this.timeline.Drain(nowMs, this.present);
+            this.timeline.Drain(nowMs, this.Deliver);
+        }
+    }
+
+    private void Deliver(HeroEventMessage message)
+    {
+        if (this.disposed || message.Epoch != this.lastEpoch)
+        {
+            return;
+        }
+        try
+        {
+            _ = this.receiver.Receive(message.TypeId, message.Payload, message);
+        }
+        catch (Exception exception)
+        {
+            Logger.Warning(exception, "Hero message delivery failed: caster={Caster} event={EventId} type={TypeId}",
+                message.CasterGuid, message.EventId, message.TypeId);
         }
     }
 
@@ -78,12 +111,8 @@ internal sealed class HeroActionReplay(string localGuid, Action<HeroOutcome> pre
 
     public void Dispose()
     {
-        if (this.disposed)
-        {
-            return;
-        }
         this.disposed = true;
-        this.present = null;
+        this.receiver.Dispose();
         this.Clear();
     }
 }

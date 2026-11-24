@@ -7,10 +7,8 @@ public enum HeroRejection
 {
     None = 0,
     InvalidRequest = 1,
-    EpochMismatch = 2,
+    // 2、4、5 为已移除拒绝原因的保留编号，不重新分配。
     InvalidSlot = 3,
-    InvalidRatio = 4,
-    InvalidCommandId = 5,
     GameUnavailable = 6,
     NoClientState = 7,
     HeroDead = 8,
@@ -22,4 +20,5 @@ public enum HeroRejection
     NotReady = 14,
     ExecutionFailed = 15,
     ExecutionException = 16,
+    ResourceAuthorityUnavailable = 17,
 }

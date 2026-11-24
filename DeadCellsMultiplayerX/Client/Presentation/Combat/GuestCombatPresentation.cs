@@ -4,10 +4,6 @@ using dc.en;
 using dc.tool.atk;
 using Serilog;
 
-/// <summary>
-/// Executes guest-side hit visuals and authorized native deaths.
-/// Replication decides when a mob should die; this component owns the native execution guards.
-/// </summary>
 internal sealed class GuestCombatPresentation(ILogger logger)
 {
     private readonly ILogger logger = logger ?? throw new ArgumentNullException(nameof(logger));

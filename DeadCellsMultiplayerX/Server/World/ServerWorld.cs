@@ -119,7 +119,7 @@ internal sealed class ServerWorld : IDisposable
         this.Cleanup(this.lifetime.Cancel, "world cancellation");
         this.ClientFrames.CommandsReceived -= this.Actors.HandleCommands;
         // Hooks still need entity lookup while native proxies and modifiers detach.
-        this.Cleanup(this.Actors.Clear, "ghosts and mob modifiers");
+        this.Cleanup(this.Actors.Dispose, "ghosts and mob modifiers");
         this.Cleanup(this.Frames.Clear, "world frame history");
         this.Cleanup(this.ClientFrames.Clear, "client frames");
         this.Cleanup(this.Entities.ResetWorld, "entity registry");

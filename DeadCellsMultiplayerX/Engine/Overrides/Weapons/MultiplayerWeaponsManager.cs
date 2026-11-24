@@ -22,7 +22,6 @@ public abstract class MultiplayerWeaponsManager(Hero hero) : BeheadedWeaponsMana
                 }
 
                 kv.Value.push(str);
-                //HUD.Class.ME.setWeaponFade(kv.Key, true);
             }
             return;
         }
@@ -34,7 +33,6 @@ public abstract class MultiplayerWeaponsManager(Hero hero) : BeheadedWeaponsMana
         }
 
         target.push(str);
-        //HUD.Class.ME.setWeaponFade(id.value, true);
     }
 
     public virtual void ApplyHudLockFade()
@@ -51,20 +49,18 @@ public abstract class MultiplayerWeaponsManager(Hero hero) : BeheadedWeaponsMana
 
     public virtual void RemoveWeaponLock(string str, Ref<int> id)
     {
-        // if (id.IsNull || id.value == -1)
-        // {
-        //     var i = 0;
-        //     foreach (var slot in this.weaponControlLocks.ToDictionary(s => (ArrayObj)s).Values)
-        //     {
-        //         slot.remove(str);
-        //         HUD.Class.ME.setWeaponFade(i, false);
-        //         i++;
-        //     }
-        //     return;
-        // }
+        if (id.IsNull || id.value == -1)
+        {
+            var i = 0;
+            foreach (var slot in this.weaponControlLocks.ToDictionary(s => (ArrayObj)s).Values)
+            {
+                slot.remove(str);
+                i++;
+            }
+            return;
+        }
 
-        // var target = (ArrayObj)this.weaponControlLocks.get(id.value);
-        // target.remove(str);
-        // HUD.Class.ME.setWeaponFade(id.value, false);
+        var target = (ArrayObj)this.weaponControlLocks.get(id.value);
+        target.remove(str);
     }
 }

@@ -1,7 +1,8 @@
 namespace DeadCellsMultiplayerX.Server.World.Heroes;
 
 using dc;
-using DeadCellsMultiplayerX.Contracts.Actions;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
+using DeadCellsMultiplayerX.Networking.HeroMessages;
 using DeadCellsMultiplayerX.Server.World.Heroes.Actions;
 
 /// <summary>
@@ -11,9 +12,9 @@ internal sealed class ServerActorState
 {
     private readonly Dictionary<string, ServerHero> actors = [with(StringComparer.Ordinal)];
 
-    private readonly HeroOutcomeJournal events = new();
+    private readonly HeroEventJournal events = new();
 
-    private long nextOutcomeId;
+    private long nextEventId;
 
     /// <summary>
     /// 当前动作 epoch；未开始时为 -1
@@ -23,7 +24,25 @@ internal sealed class ServerActorState
     /// <summary>
     /// 取得本 epoch 内唯一的动作结果 id。
     /// </summary>
-    public long NextOutcomeId() => ++this.nextOutcomeId;
+    public long NextEventId() => ++this.nextEventId;
+
+    public HeroEventMessage CreateEvent<TData>(string guid, long commandId, long timeMs,
+        string levelId, int subLevelIndex, TData data) where TData : class
+    {
+        var (typeId, payload) = HeroMessageProtocol.Codec.Encode(data, HeroMessageDirection.ServerToClient);
+        return new HeroEventMessage
+        {
+            Epoch = this.Epoch,
+            EventId = this.NextEventId(),
+            CommandId = commandId,
+            CasterGuid = guid,
+            ServerTimeMs = timeMs,
+            LevelId = levelId,
+            SubLevelIndex = subLevelIndex,
+            TypeId = typeId,
+            Payload = payload,
+        };
+    }
 
     /// <summary>
     /// 实际持有 ServerHeroCombatProxy 的数量
@@ -105,7 +124,7 @@ internal sealed class ServerActorState
 
         this.actors.Clear();
         this.events.Clear();
-        this.nextOutcomeId = 0;
+        this.nextEventId = 0;
     }
 
     /// <summary>
@@ -127,13 +146,15 @@ internal sealed class ServerActorState
     /// <summary>
     /// 记录一次动作结果
     /// </summary>
-    public void RecordEvent(HeroOutcome outcome)
+    public void RecordEvent(HeroEventMessage outcome)
         => this.events.Record(outcome);
 
     /// <summary>
     /// 读取待广播的动作结果
     /// </summary>
-    public List<HeroOutcome> PeekEvents() => this.events.Peek();
+    public void RecordBlock(HeroEventMessage message, ShieldBlockData data) => this.events.RecordBlock(message, data);
+
+    public List<HeroEventMessage> PeekEvents() => this.events.Peek();
 
     public void CommitEvents(int count) => this.events.Commit(count);
 }

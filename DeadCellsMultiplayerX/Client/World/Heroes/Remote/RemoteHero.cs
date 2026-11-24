@@ -4,8 +4,8 @@ using dc;
 using dc.en;
 using dc.pr;
 using DeadCellsMultiplayerX.Client.World.Frames;
-using DeadCellsMultiplayerX.Contracts.Actions;
 using DeadCellsMultiplayerX.Contracts.Entities;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
 using DeadCellsMultiplayerX.Engine.Utilities;
@@ -38,7 +38,7 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
         this.Animation = new RemoteHeroAnimation(this);
         this.Appearance = new RemoteHeroAppearance(this);
         this.Actions = new RemoteHeroActions(this);
-        this.set_easeSpritePos(false);
+        _ = this.set_easeSpritePos(false);
         this.hasWineGlass = false;
     }
 
@@ -65,7 +65,7 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
     {
         base.initGfx();
         this.spr.get_anim().removeAllStateAnims();
-        this.createConfLight("Hero".AsHaxeString());
+        _ = this.createConfLight("Hero".AsHaxeString());
 
         this.Animation?.OnSpriteChanged();
         this.Appearance?.Invalidate();
@@ -124,15 +124,9 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
         base.fixedUpdate();
     }
 
-    public void Present(HeroOutcome outcome)
-    {
-        if (!this.IsActive || outcome.LevelId != this.CreatedLevel.LevelId
-            || outcome.SubLevelIndex != this.CreatedLevel.SubLevelIndex)
-        {
-            return;
-        }
-        this.Actions.Present(outcome);
-    }
+    internal bool CanPresent(HeroEventMessage message) => this.IsActive
+        && message.LevelId == this.CreatedLevel.LevelId
+        && message.SubLevelIndex == this.CreatedLevel.SubLevelIndex;
 
     internal void InterruptMobSkill(uint netId) => this.interruptMobSkill(netId);
 
@@ -167,8 +161,6 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
             return;
         }
         this.componentsReleased = true;
-        // The action component owns every disposable/native presentation resource.
-        // The other components hold only actor-local playback/application state.
         try
         {
             this.Actions?.Dispose();

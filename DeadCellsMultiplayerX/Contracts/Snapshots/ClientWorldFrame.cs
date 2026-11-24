@@ -1,6 +1,6 @@
 namespace DeadCellsMultiplayerX.Contracts.Snapshots;
 
-using DeadCellsMultiplayerX.Contracts.Actions;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using MessagePack;
 
 /// <summary>
@@ -38,5 +38,5 @@ public class ClientWorldFrame
     /// <summary>
     /// 给服务端发送的动作数据
     /// </summary>
-    [Key(5)] public List<HeroCommand> Commands { get; set; } = [];
+    [Key(5)] public List<HeroCommandMessage> Commands { get; set; } = [];
 }

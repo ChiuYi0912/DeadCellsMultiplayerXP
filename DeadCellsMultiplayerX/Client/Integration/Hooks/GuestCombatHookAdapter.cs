@@ -28,17 +28,12 @@ internal sealed class GuestCombatHookAdapter(
         BaseShield self,
         Grenade source) => ShieldGrenadeCounter.Run(self, () => orig(self, source));
 
-    /// <summary>
-    /// 客户端对 mob 的命中只触发表现，跳过 attackTarget.applyHit 与 onHit 回调，
-    /// 避免本地扣血/死亡/affect；服务端快照是 mob 状态唯一权威。
-    /// </summary>
     public void ApplyHitResult(
         Hook__AttackUtils.orig_applyHitResult orig,
         AttackData atk,
         Entity target)
     {
-        // 客户端动作重放显式进入只表现作用域；作用域内任何目标都不进入权威伤害路径。
-        if (HitPresentationScope.IsActive)
+        if (HitPresentationScope.IsActive || ClientHeroPresentation.IsSource(atk))
         {
             if (target is Mob presentationMob
                 && atk != null

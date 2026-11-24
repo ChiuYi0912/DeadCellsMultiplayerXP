@@ -4,9 +4,10 @@ using DeadCellsMultiplayerX.Contracts.Levels;
 using DeadCellsMultiplayerX.Contracts.Lobby;
 using DeadCellsMultiplayerX.Contracts.Protocol;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Engine.Serialization;
 using DeadCellsMultiplayerX.Engine.Adapters.Levels;
+using DeadCellsMultiplayerX.Engine.Serialization;
 using DeadCellsMultiplayerX.Foundation.Versioning;
+using DeadCellsMultiplayerX.Networking.HeroMessages;
 using DeadCellsMultiplayerX.Networking.Rpc.Contracts;
 using Microsoft.VisualStudio.Threading;
 
@@ -24,6 +25,7 @@ internal sealed partial class ServerGuestConnection : IServerRPC
             ServerMajor = ProtocolVersion.Major,
             ServerMinor = ProtocolVersion.Minor,
             Capabilities = ProtocolVersion.SupportedCapabilities,
+            HeroMessageFingerprint = HeroMessageProtocol.Catalog.Fingerprint,
             Epoch = this.worlds.Epoch,
         };
 
@@ -67,6 +69,11 @@ internal sealed partial class ServerGuestConnection : IServerRPC
             return Task.FromResult(response);
         }
 
+        if (request.HeroMessageFingerprint != HeroMessageProtocol.Catalog.Fingerprint)
+        {
+            response.Reason = "hero message catalog fingerprint mismatch";
+            return Task.FromResult(response);
+        }
         response.Accepted = true;
 
         this.Logger.Information(

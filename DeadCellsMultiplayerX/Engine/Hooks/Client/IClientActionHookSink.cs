@@ -5,9 +5,6 @@ using dc.tool.hero;
 using dc.tool.hero.weap;
 using dc.tool.weap;
 
-/// <summary>
-/// 本地动作与背包 Hook 的端侧接收者。
-/// </summary>
 internal interface IClientActionHookSink
 {
     public void OnActiveSkill(
@@ -20,6 +17,8 @@ internal interface IClientActionHookSink
         Hook_BeheadedWeaponsManager.orig_onWeaponExecute orig,
         BeheadedWeaponsManager self,
         Weapon weapon);
+
+    public void OnBowRelease(Hook_BaseBow.orig_dynamicChargeExecute orig, BaseBow self);
 
     public void OnShieldChargeStart(
         Hook_BaseShield.orig_onShieldChargeStart orig,

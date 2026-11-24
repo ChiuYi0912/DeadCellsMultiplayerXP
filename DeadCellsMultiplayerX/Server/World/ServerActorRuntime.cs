@@ -2,34 +2,30 @@ namespace DeadCellsMultiplayerX.Server.World;
 
 using dc;
 using dc.pr;
-using DeadCellsMultiplayerX.Contracts.Actions;
 using DeadCellsMultiplayerX.Contracts.EntityEvents;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Diagnostics;
-using DeadCellsMultiplayerX.Server.World.Replication.Frames;
-using DeadCellsMultiplayerX.Server.World.Replication.Entities;
+using DeadCellsMultiplayerX.Server.World.Heroes;
 using DeadCellsMultiplayerX.Server.World.Heroes.Actions.Commands;
+using DeadCellsMultiplayerX.Server.World.Heroes.Replication;
 using DeadCellsMultiplayerX.Server.World.Heroes.Shield;
 using DeadCellsMultiplayerX.Server.World.Mobs.Behavior;
 using DeadCellsMultiplayerX.Server.World.Mobs.Combat;
+using DeadCellsMultiplayerX.Server.World.Replication.Entities;
+using DeadCellsMultiplayerX.Server.World.Replication.Frames;
 using Serilog;
-using DeadCellsMultiplayerX.Server.World.Heroes;
-using DeadCellsMultiplayerX.Server.World.Heroes.Replication;
 
-/// <summary>
-/// 服务端 Ghost 入口。
-/// 思路：聚合世界状态、队伍、仇恨、mob 事件与动作分发；
-/// 对外暴露 HeroCommandJournal 等诊断入口，动作执行细节下沉到 HeroCommandDispatcher/Modules。
-/// </summary>
-internal sealed class ServerActorRuntime : IServerEntityEventSource
+internal sealed class ServerActorRuntime : IServerEntityEventSource, IDisposable
 {
     private static readonly ILogger Logger = Log.ForContext("SourceContext", "ServerActorRuntime");
 
     private readonly ServerActorState actorState;
     private readonly SpawnSynchronizer spawns;
-    private readonly HeroCommandDispatcher dispatcher;
+    private readonly ServerHeroMessages messages;
     private readonly ServerTeamManager teams;
     private readonly ServerMobEventOutbox mobEvents;
     private readonly ServerMobAttackRouter mobAttacks;
+    private bool disposed;
 
     public ServerActorRuntime(ClientFrameCollector frames, ServerEntityRegistry entities,
         ServerEntityHistory history, Func<long> getTime, Func<int> getEpoch)
@@ -49,7 +45,7 @@ internal sealed class ServerActorRuntime : IServerEntityEventSource
             this.teams,
             entities,
             () => Game.Class.ME);
-        this.dispatcher = new HeroCommandDispatcher(
+        this.messages = new ServerHeroMessages(
             this.actorState,
             spawner,
             this.spawns,
@@ -85,17 +81,25 @@ internal sealed class ServerActorRuntime : IServerEntityEventSource
     /// <summary>
     /// 动作处理日志，供调试命令导出。
     /// </summary>
-    public HeroCommandJournal Journal => this.dispatcher.Journal;
+    public HeroCommandJournal Journal => this.messages.Journal;
 
     /// <summary>
     /// 每个游戏 tick 同步 Ghost 位置/队伍并推进仇恨协调
     /// </summary>
     public void Tick(long nowMs, IReadOnlyCollection<string> guests)
     {
+        if (this.disposed)
+        {
+            return;
+        }
         this.teams.Sync(guests, nowMs);
+        if (this.disposed)
+        {
+            return;
+        }
         this.Aggro.Tick(nowMs);
         this.Mobs.Tick(nowMs);
-        this.mobAttacks.Tick(nowMs);
+        _ = this.mobAttacks.Tick(nowMs);
     }
 
     /// <summary>
@@ -109,9 +113,10 @@ internal sealed class ServerActorRuntime : IServerEntityEventSource
     /// </summary>
     public void BeginEpoch(int value)
     {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
         this.actorState.BeginEpoch(value);
         this.teams.Clear();
-        this.dispatcher.BeginEpoch();
+        this.messages.BeginEpoch();
         this.Shield.Clear();
 
         this.Mobs.Clear();
@@ -124,8 +129,14 @@ internal sealed class ServerActorRuntime : IServerEntityEventSource
     /// <summary>
     /// 清理 ServerHeroCombatProxy 与待广播事件
     /// </summary>
-    public void Clear()
+    public void Dispose()
     {
+        if (this.disposed)
+        {
+            return;
+        }
+        this.disposed = true;
+        this.messages.Dispose();
         this.actorState.Reset();
         this.teams.Clear();
         this.Shield.Clear();
@@ -148,30 +159,34 @@ internal sealed class ServerActorRuntime : IServerEntityEventSource
     /// </summary>
     public void HandleCommands(
         string senderGuid,
-        IReadOnlyList<HeroCommand> commands)
+        IReadOnlyList<HeroCommandMessage> commands)
     {
-        if (commands == null)
+        if (this.disposed || commands == null)
         {
             return;
         }
 
         foreach (var command in commands)
         {
-            this.dispatcher.Handle(senderGuid, command);
+            this.messages.Handle(senderGuid, command);
         }
     }
 
     /// <summary>
-    /// 用客户端最新 spawn 同步所有 ServerHeroCombatProxy 的项链
+    /// 用客户端最新 spawn 同步所有 ServerHeroCombatProxy 的完整装备。
     /// </summary>
-    public void SyncTalismans() => this.spawns.SyncAll(this.actorState.Actors);
+    public void SyncEquipment() => this.spawns.SyncAll(this.actorState.Actors);
 
     /// <summary>
     /// 读取待广播的动作结果
     /// </summary>
-    public List<HeroOutcome> PeekOutcomes() => this.actorState.PeekEvents();
+    public List<HeroEventMessage> PeekHeroEvents()
+    {
+        this.Shield.Clear();
+        return this.actorState.PeekEvents();
+    }
 
-    public void CommitOutcomes(int count) => this.actorState.CommitEvents(count);
+    public void CommitHeroEvents(int count) => this.actorState.CommitEvents(count);
 
     /// <inheritdoc />
     public IReadOnlyList<EntityEvent> PeekEntityEvents() => this.mobEvents.Peek();

@@ -6,7 +6,10 @@ using DeadCellsMultiplayerX.Client.Integration.Events;
 using DeadCellsMultiplayerX.Foundation.Lifecycle;
 
 /// <summary>Owns local hero event subscriptions and coordinates observation before game-rule repair.</summary>
-internal sealed class LocalHeroTracker : DisposableEventReceiver, IOnLocalHeroInitDone, IOnLocalHeroPostUpdate
+internal sealed class LocalHeroTracker :
+DisposableEventReceiver,
+IOnLocalHeroInitDone,
+IOnLocalHeroPostUpdate
 {
     private readonly Func<Hero, bool> canRepairHeroTargetability;
 #if DEBUG

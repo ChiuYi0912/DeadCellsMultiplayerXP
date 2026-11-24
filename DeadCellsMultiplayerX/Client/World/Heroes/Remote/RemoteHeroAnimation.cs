@@ -2,6 +2,7 @@ namespace DeadCellsMultiplayerX.Client.World.Heroes.Remote;
 
 using dc.hl.types;
 using DeadCellsMultiplayerX.Contracts.Actions;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
 using DeadCellsMultiplayerX.Engine.Utilities;
@@ -48,34 +49,40 @@ internal sealed class RemoteHeroAnimation(RemoteHero owner)
         }
     }
 
-    public bool PlayShield(ShieldOutcome outcome, double nowSec)
+    public bool PlayShield(ShieldBlockData shield)
     {
-        if (!this.owner.IsActive || outcome == null)
+        if (shield.BlockKind is not (ShieldBlockKind.Full or ShieldBlockKind.Partial))
         {
             return false;
         }
         var anim = this.owner.spr?.get_anim();
-        if (anim == null || anim.destroyed)
+        if (!this.owner.IsActive || anim == null || anim.destroyed)
         {
             return false;
         }
-        if (outcome.BlockKind != ShieldBlockKind.None)
+        _ = anim.play("blockEnd".AsHaxeString(), null, null);
+        this.PlayParryEffects(shield.BlockKind == ShieldBlockKind.Full);
+        return true;
+    }
+
+    public bool PlayShield(ShieldControlledData shield, double nowSec)
+    {
+        var anim = this.owner.spr?.get_anim();
+        if (!this.owner.IsActive || anim == null || anim.destroyed)
         {
-            anim.play("blockEnd".AsHaxeString(), null, null);
-            this.PlayParryEffects(outcome.BlockKind == ShieldBlockKind.Full);
-            return true;
+            return false;
         }
-        switch (outcome.Phase)
+        switch (shield.Phase)
         {
             case ShieldIntentKind.HoldStart:
-                anim.play("block".AsHaxeString(), null, null);
+                _ = anim.play("block".AsHaxeString(), null, null);
                 return true;
             case ShieldIntentKind.HoldEnd:
             case ShieldIntentKind.ParryEnd:
                 this.RestoreSnapshot(nowSec);
                 return true;
             case ShieldIntentKind.ParryStart:
-                anim.play("blockEnd".AsHaxeString(), null, null);
+                _ = anim.play("blockEnd".AsHaxeString(), null, null);
                 this.PlayParryEffects(false);
                 return true;
             default:
@@ -108,7 +115,7 @@ internal sealed class RemoteHeroAnimation(RemoteHero owner)
         }
         if (withText)
         {
-            this.owner.popText("Parade !".AsHaxeString(), 65535);
+            _ = this.owner.popText("Parade !".AsHaxeString(), 65535);
         }
         level.fx.shieldParryStart(this.owner, 4480637, null);
         level.fx.frontShieldHit(this.owner, 6921449);

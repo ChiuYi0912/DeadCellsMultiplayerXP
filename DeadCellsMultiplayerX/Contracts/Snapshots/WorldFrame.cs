@@ -1,7 +1,7 @@
 namespace DeadCellsMultiplayerX.Contracts.Snapshots;
 
-using DeadCellsMultiplayerX.Contracts.Actions;
 using DeadCellsMultiplayerX.Contracts.EntityEvents;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using MessagePack;
 
 /// <summary>
@@ -58,7 +58,7 @@ public class WorldFrame
     /// <summary>
     /// 本帧服务端确认的英雄动作结果
     /// </summary>
-    [Key(9)] public List<HeroOutcome> HeroOutcomes { get; set; } = [];
+    [Key(9)] public List<HeroEventMessage> HeroEvents { get; set; } = [];
 
     /// <summary>
     /// 服务端权威的动态关卡区域状态

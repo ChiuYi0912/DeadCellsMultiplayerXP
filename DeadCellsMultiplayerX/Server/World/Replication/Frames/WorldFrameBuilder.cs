@@ -2,9 +2,9 @@ namespace DeadCellsMultiplayerX.Server.World.Replication.Frames;
 
 using DeadCellsMultiplayerX.Contracts.EntityEvents;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
+using DeadCellsMultiplayerX.Server.World;
 using DeadCellsMultiplayerX.Server.World.Replication.Areas;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
-using DeadCellsMultiplayerX.Server.World;
 using Serilog;
 
 /// <summary>
@@ -237,7 +237,7 @@ internal sealed class WorldFrameBuilder
     /// </summary>
     private WorldFrame BuildFrame(long serverTimeMs)
     {
-        this.ghosts.SyncTalismans();
+        this.ghosts.SyncEquipment();
 
         var entities = this.entityBuilder.Collect(serverTimeMs);
         List<(IServerEntityEventSource Source, int Count)> pending = [];
@@ -252,7 +252,7 @@ internal sealed class WorldFrameBuilder
             Entities = entities.Entities,
             SpawnedEntities = entities.Spawned,
             DespawnedEntities = entities.Despawned,
-            HeroOutcomes = this.ghosts.PeekOutcomes(),
+            HeroEvents = this.ghosts.PeekHeroEvents(),
             AreaAffects = this.areaAffects.Collect(serverTimeMs),
             EntityEvents = this.CollectEntityEvents(pending),
         };
@@ -260,7 +260,7 @@ internal sealed class WorldFrameBuilder
         // Native reads finish before any queue is consumed.
         this.entityBuilder.Commit(serverTimeMs, entities);
         this.collector.CommitChanges(frame.Spawned.Count, frame.Despawned.Count);
-        this.ghosts.CommitOutcomes(frame.HeroOutcomes.Count);
+        this.ghosts.CommitHeroEvents(frame.HeroEvents.Count);
         foreach (var (source, count) in pending)
         {
             source.CommitEntityEvents(count);

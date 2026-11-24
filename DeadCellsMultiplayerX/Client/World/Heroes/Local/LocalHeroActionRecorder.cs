@@ -7,20 +7,20 @@ using dc.tool.hero.weap;
 using dc.tool.weap;
 using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Contracts.Actions;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Engine.Hooks.Client;
 using DeadCellsMultiplayerX.Engine.Utilities;
-using Serilog;
+using DeadCellsMultiplayerX.Networking.HeroMessages;
 
-/// <summary>Owns local action hooks, shield phases and the single command-recording path.</summary>
 internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IClientActionHookSink, IDisposable
 {
-    private static readonly ILogger Logger = Log.ForContext<LocalHeroActionRecorder>();
     private readonly GuestGameSession session = session ?? throw new ArgumentNullException(nameof(session));
     private readonly Dictionary<BaseShield, ShieldState> shields = [with(ReferenceEqualityComparer.Instance)];
     private IDisposable? hooks;
     private bool installing;
     private bool disposed;
     private int generation;
+    private BaseBow? releasingBow;
 
     private sealed class ShieldState
     {
@@ -77,16 +77,24 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IClien
     {
         var hero = self.hero;
         var local = ReferenceEquals(hero, GuestGameSession.Game?.hero);
+        var item = local && id is >= 0 and <= 1 ? hero?.inventory?.getActiveOn(id) : null;
+        var permanentId = item?.permanentId ?? 0;
         orig(self, id, ratio);
-        if (local && hero != null)
+        if (local && hero != null && item != null)
         {
-            this.RecordCommand(hero, HeroActionKind.ActiveSkill, id, new HeroIntent { Ratio = ratio });
+            _ = this.RecordCommand(hero, new SkillUseData { Slot = id, ItemPermanentId = permanentId });
         }
     }
 
     public void OnWeaponExecute(Hook_BeheadedWeaponsManager.orig_onWeaponExecute orig,
         BeheadedWeaponsManager self, Weapon weapon)
     {
+        // BaseBow.dynamicChargeExecute -> Weapon.onExecute 也会通知管理器；由外层统一记录。
+        if (ReferenceEquals(weapon, this.releasingBow))
+        {
+            orig(self, weapon);
+            return;
+        }
         var hero = self?.hero;
         var local = hero != null && ReferenceEquals(hero, GuestGameSession.Game?.hero);
         var item = local ? weapon?.item : null;
@@ -98,14 +106,51 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IClien
         }
         // Native execution may advance the cycle or trigger nested actions/epoch changes.
         var cycle = weapon.get_cycle();
+        var permanentId = item.permanentId;
         orig(self, weapon);
-        this.RecordCommand(hero, HeroActionKind.Weapon, slot, new HeroIntent { Cycle = cycle });
+        _ = this.RecordCommand(hero, new WeaponExecuteData { Slot = slot, ItemPermanentId = permanentId, Cycle = cycle });
     }
 
     public void OnShieldChargeStart(Hook_BaseShield.orig_onShieldChargeStart orig, BaseShield self)
     {
         orig(self);
         this.RecordShield(self, ShieldIntentKind.HoldStart);
+    }
+
+    public void OnBowRelease(Hook_BaseBow.orig_dynamicChargeExecute orig, BaseBow self)
+    {
+        var hero = self.owner;
+        if (hero == null || !ReferenceEquals(hero, GuestGameSession.Game?.hero)
+            || self.item is not { } item || item.posID is < 0 or > 1)
+        {
+            orig(self);
+            return;
+        }
+        var data = new BowReleaseData
+        {
+            Slot = item.posID,
+            ItemPermanentId = item.permanentId,
+            Cycle = self.get_cycle(),
+            ChargeFrames = self.bowChargeF,
+        };
+        var generation = this.generation;
+        var world = this.session.ClientWorld;
+        var level = hero._level;
+        var previous = this.releasingBow;
+        this.releasingBow = self;
+        try
+        {
+            orig(self);
+        }
+        finally
+        {
+            this.releasingBow = previous;
+        }
+        if (generation == this.generation && ReferenceEquals(world, this.session.ClientWorld)
+            && ReferenceEquals(level, hero._level))
+        {
+            _ = this.RecordCommand(hero, data);
+        }
     }
 
     public void OnShieldReleased(Hook_BaseShield.orig_onShieldReleased orig, BaseShield self)
@@ -145,8 +190,8 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IClien
         {
             return;
         }
-        if (!this.RecordCommand(hero, HeroActionKind.Shield, shield.item.posID,
-            new HeroIntent { Ratio = 1.0, ShieldKind = phase }))
+        if (!this.RecordCommand(hero, new ShieldControlData
+        { Slot = shield.item.posID, ItemPermanentId = shield.item.permanentId, Phase = phase }))
         {
             return;
         }
@@ -171,7 +216,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IClien
         }
     }
 
-    private bool RecordCommand(Hero hero, HeroActionKind kind, int slot, HeroIntent intent)
+    private bool RecordCommand<TData>(Hero hero, TData data) where TData : class
     {
         var world = this.session.ClientWorld;
         if (!this.CanRecord(hero) || world == null || world.Epoch < 0)
@@ -189,13 +234,13 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IClien
         {
             return false;
         }
-        this.Commands.Enqueue(new HeroCommand
+        var (typeId, payload) = HeroMessageProtocol.Codec.Encode(data, HeroMessageDirection.ClientToServer);
+        this.Commands.Enqueue(new HeroCommandMessage
         {
             Epoch = epoch,
             CommandId = this.Commands.NextCommandId(),
-            Kind = kind,
-            Slot = slot,
-            Intent = intent,
+            TypeId = typeId,
+            Payload = payload,
             ClientTimeMs = this.session.SyncedTimeMs,
             LevelId = levelId,
             SubLevelIndex = subLevel,
@@ -205,24 +250,6 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IClien
 
     private bool CanRecord(Hero hero) => !this.disposed && this.session.CanRecordActions
         && !hero.destroyed && ReferenceEquals(hero, GuestGameSession.Game?.hero);
-
-    internal void DebugCastSkill(string itemId, int slot)
-    {
-        var hero = GuestGameSession.Game?.hero;
-        if (hero != null && this.RecordCommand(hero, HeroActionKind.ActiveSkill, slot, new HeroIntent { Ratio = 1.0 }))
-        {
-            Logger.Information("Debug skill cast recorded: item={Item} slot={Slot}", itemId, slot);
-        }
-    }
-
-    internal void DebugUseWeapon(string itemId, int slot, int cycle = 0)
-    {
-        var hero = GuestGameSession.Game?.hero;
-        if (hero != null && this.RecordCommand(hero, HeroActionKind.Weapon, slot, new HeroIntent { Cycle = cycle }))
-        {
-            Logger.Information("Debug weapon use recorded: item={Item} slot={Slot} cycle={Cycle}", itemId, slot, cycle);
-        }
-    }
 
     public void Dispose()
     {

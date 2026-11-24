@@ -1,0 +1,12 @@
+namespace DeadCellsMultiplayerX.Contracts.HeroMessages;
+
+using DeadCellsMultiplayerX.Contracts.Actions;
+using MessagePack;
+
+[MessagePackObject]
+public sealed class SkillUsedData
+{
+    [Key(0)] public int Slot { get; set; }
+    [Key(1)] public ItemRef Item { get; set; } = new();
+    [Key(2)] public HeroExecutionState State { get; set; } = new();
+}

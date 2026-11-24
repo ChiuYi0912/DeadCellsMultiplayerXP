@@ -2,10 +2,7 @@ namespace DeadCellsMultiplayerX.Client.Presentation.Combat;
 
 using dc.en;
 
-/// <summary>
-/// 允许指定客户端 mob 执行原生 onDie
-/// 预测致死、Ghost 帧致死、服务端确认死亡时临时打开
-/// </summary>
+
 internal sealed class CombatDeathGate
 {
     private readonly Dictionary<Mob, int> depths = [];

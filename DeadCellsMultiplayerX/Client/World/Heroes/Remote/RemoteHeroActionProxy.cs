@@ -2,16 +2,14 @@ namespace DeadCellsMultiplayerX.Client.World.Heroes.Remote;
 
 using dc.en.hero;
 using dc.pr;
+using DeadCellsMultiplayerX.Client.Overrides.ActiveSkills;
+using DeadCellsMultiplayerX.Client.Overrides.Weapons;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using Serilog;
 
-/// <summary>
-/// 客户端 Ghost：用于技能/武器重放的隐形 Hero。
-/// 只存在于本地关卡，不参与存档与权威结算。
-/// </summary>
-internal sealed class RemoteHeroActionProxy : IGhostEntity
+internal sealed class RemoteHeroActionProxy : IDisposable
 {
     private static readonly ILogger Logger =
         Log.ForContext("SourceContext", "RemoteHeroActionProxy");
@@ -23,22 +21,22 @@ internal sealed class RemoteHeroActionProxy : IGhostEntity
         this.Hero = hero;
         this.OwnerGuid = ownerGuid;
         this.LevelKey = LevelUtils.KeyOf(hero._level);
-        this.Actions = new ClientHeroPresentationRuntime(hero, ownerGuid);
+        this.Inventory = new HeroInventory(hero);
     }
 
     public Beheaded Hero { get; }
 
     public string OwnerGuid { get; }
 
-    public ClientHeroPresentationRuntime Actions { get; }
+    public HeroInventory Inventory { get; }
 
-    public bool IsAlive => !this.disposed && this.Hero != null && !this.Hero.destroyed;
+    public ClientWeaponsManager Weapons => (ClientWeaponsManager)this.Hero.weaponsManager;
+    public ClientActiveSkillsManager Skills => (ClientActiveSkillsManager)this.Hero.activeSkillsManager;
+
+    public bool IsAlive => !this.disposed && !this.Hero.destroyed;
 
     public LevelKey LevelKey { get; }
 
-    /// <summary>
-    /// Mob 技能需要目标存活时使用的占位生命，避免被本地伤害打死。
-    /// </summary>
     public void SetPlaceholderVitals(int life = 9999)
     {
         if (this.disposed || this.Hero.destroyed)
@@ -78,17 +76,6 @@ internal sealed class RemoteHeroActionProxy : IGhostEntity
         this.Hero.dy = dy;
     }
 
-    public void SetTiers(int brutality, int survival, int tactic)
-    {
-        if (!this.IsAlive)
-        {
-            return;
-        }
-        this.Hero.setBrutalityTier(brutality);
-        this.Hero.setSurvivalTier(survival);
-        this.Hero.setTacticTier(tactic);
-    }
-
     public void Dispose()
     {
         if (this.disposed)
@@ -97,11 +84,21 @@ internal sealed class RemoteHeroActionProxy : IGhostEntity
         }
 
         this.disposed = true;
+        this.Weapons.CloseSynchronization();
+        this.Skills.CloseSynchronization();
 
         List<Exception>? errors = null;
         try
         {
-            this.Actions.Dispose();
+            this.Weapons.killEntities();
+        }
+        catch (Exception ex)
+        {
+            (errors ??= []).Add(ex);
+        }
+        try
+        {
+            this.Skills.killEntities();
         }
         catch (Exception ex)
         {
@@ -128,15 +125,16 @@ internal sealed class RemoteHeroActionProxy : IGhostEntity
         Level? level,
         string ownerGuid)
     {
-        var hero = HeroProxyFactory.CreateClient(
-            game, level, game?.hero);
-        if (hero == null)
+        if (game == null || level == null || game.hero?.spr == null)
         {
             return null;
         }
-
+        var hero = new Beheaded(game);
         try
         {
+            hero.weaponsManager = new ClientWeaponsManager(hero);
+            hero.activeSkillsManager = new ClientActiveSkillsManager(hero);
+            HeroProxyFactory.InitializeClient(hero, level, game.hero);
             return new RemoteHeroActionProxy(hero, ownerGuid);
         }
         catch (Exception initializationError)

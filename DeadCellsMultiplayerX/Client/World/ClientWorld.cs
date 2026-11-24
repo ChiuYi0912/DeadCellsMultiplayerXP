@@ -12,8 +12,10 @@ using DeadCellsMultiplayerX.Client.World.Heroes.Replay;
 using DeadCellsMultiplayerX.Client.World.Mobs.Behavior;
 using DeadCellsMultiplayerX.Client.World.Mobs.Replication;
 using DeadCellsMultiplayerX.Contracts.Entities;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Foundation.Lifecycle;
+using DeadCellsMultiplayerX.Networking.HeroMessages;
 
 /// <summary>
 /// 客户端世界组合根
@@ -25,7 +27,6 @@ internal sealed class ClientWorld : Disposable
     /// </summary>
     private readonly WorldFrameReceiver frameReceiver;
 
-    private readonly Action<WorldFrame> acknowledgeCommands;
 
     /// <summary>
     /// 远程英雄管理器，负责维护其他玩家的显示实体
@@ -67,14 +68,22 @@ internal sealed class ClientWorld : Disposable
     {
         try
         {
-            this.acknowledgeCommands = session.AcknowledgeCommands;
             this.frameReceiver = new WorldFrameReceiver(session, minimumEpochExclusive);
             this.entityStore = new ClientEntityStore();
 
             this.localHeroTracker = new LocalHeroTracker(session.CanRepairHeroTargetability);
             this.remoteHeroes = new RemoteHeroManager(session, this.localHeroTracker.State, localGuid, this.InterruptRemoteMobSkill,
                 this.frameReceiver.History, this.frameReceiver.HeroSpawns);
-            this.actionReplay = new HeroActionReplay(localGuid, this.remoteHeroes.Present);
+            var receiver = new HeroMessageReceiver<HeroEventMessage, bool>(HeroMessageProtocol.Codec,
+                HeroMessageDirection.ServerToClient);
+            receiver.Bind<CommandResultData>(session.AcknowledgeCommand);
+            receiver.Bind<WeaponExecutedData>(this.remoteHeroes.Present);
+            receiver.Bind<BowReleasedData>(this.remoteHeroes.Present);
+            receiver.Bind<SkillUsedData>(this.remoteHeroes.Present);
+            receiver.Bind<ShieldControlledData>(this.remoteHeroes.Present);
+            receiver.Bind<ShieldBlockData>(this.remoteHeroes.Present);
+            receiver.Seal();
+            this.actionReplay = new HeroActionReplay(localGuid, receiver);
             this.remoteHeroes.HeroRemoved += this.actionReplay.RemoveHero;
             this.MobModifiers = new ClientMobModifierRegistry(
                 session, this.entityStore, this.remoteHeroes);
@@ -262,7 +271,7 @@ internal sealed class ClientWorld : Disposable
             return;
         }
         // 确认不等待视觉重放；补发帧同样经过时间线后到达这里。
-        this.acknowledgeCommands(frame);
+        this.actionReplay.ApplyImmediate(frame);
         if (this.IsDisposed)
         {
             return;

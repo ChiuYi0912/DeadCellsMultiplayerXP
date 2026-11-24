@@ -15,7 +15,8 @@ public sealed class HelloRequest
     [Key(2)] public string ModVersion { get; set; } = string.Empty;
 
     /// <summary>
-    /// 客户端能力位。
+    /// 客户端能力位
     /// </summary>
     [Key(3)] public uint Capabilities { get; set; }
+    [Key(4)] public string HeroMessageFingerprint { get; set; } = string.Empty;
 }

@@ -1,23 +1,19 @@
 namespace DeadCellsMultiplayerX.Client.Session.Guest;
 
-using DeadCellsMultiplayerX.Diagnostics;
 using dc.en;
 using dc.pr;
-using DeadCellsMultiplayerX.Contracts.Actions;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
+using DeadCellsMultiplayerX.Diagnostics;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using Serilog;
 
-/// <summary>
-/// Collects native hero state and owns upload backpressure and upload-failure
-/// state. The session supplies identity, time, RPC and upload permission;
-/// this class does not own hooks or world state.
-/// </summary>
+
 internal sealed class GuestFrameUploader(
     string guid,
     Func<long> syncedTimeMs,
     Func<ClientWorldFrame, Task> upload,
-    Func<long, IReadOnlyList<HeroCommand>> pendingCommands,
+    Func<long, IReadOnlyList<HeroCommandMessage>> pendingCommands,
     Func<bool> canUploadFrames,
     ILogger logger)
 {

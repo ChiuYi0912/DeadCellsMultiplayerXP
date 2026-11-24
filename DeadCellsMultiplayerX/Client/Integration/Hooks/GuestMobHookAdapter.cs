@@ -9,10 +9,6 @@ using DeadCellsMultiplayerX.Client.Presentation.Combat;
 using DeadCellsMultiplayerX.Client.World.Mobs.Behavior;
 using DeadCellsMultiplayerX.Engine.Adapters.Mobs;
 
-/// <summary>
-/// 会话 Mob Hook：AI 锁定、固定帧更新、死亡门控、技能初始化与关卡 Mob 挂载。
-/// 世界与时钟通过委托按需查询，适配器不持有会话。
-/// </summary>
 internal sealed class GuestMobHookAdapter(
     Func<ClientMobModifierRegistry?> mobModifiers,
     Func<Mob, bool> isRemoteMob,
@@ -39,7 +35,7 @@ internal sealed class GuestMobHookAdapter(
             self, self.oldSkills, self.skills, this.syncedTimeMs());
     }
 
-    public static void AttachMobs(Hook_Level.orig_attachMobs orig, Level self)
+    public static void AttachMobs(Hook_Level.orig_attachMobs _, Level self)
     {
         var map = self.map;
         var rooms = map.rooms;
@@ -132,11 +128,11 @@ internal sealed class GuestMobHookAdapter(
         }
     }
 
-    public static bool OldSkillIsReady(Hook_OldSkill.orig_isReady orig, OldSkill self) => true;
+    public static bool OldSkillIsReady(Hook_OldSkill.orig_isReady _, OldSkill __) => true;
 
-    public static void OldMobSkillUpdate(Hook_OldMobSkill.orig_update orig, OldMobSkill self) => self.MobSkillUpdate();
+    public static void OldMobSkillUpdate(Hook_OldMobSkill.orig_update _, OldMobSkill self) => self.MobSkillUpdate();
 
-    public static bool MoveBlocked(Hook_Mob.orig_moveBlocked orig, Mob self) => false;
+    public static bool MoveBlocked(Hook_Mob.orig_moveBlocked _, Mob __) => false;
 
     public void FixedUpdate(Hook_Mob.orig_fixedUpdate orig, Mob self)
     {
@@ -145,21 +141,19 @@ internal sealed class GuestMobHookAdapter(
         this.mobModifiers()?.OnMobFixedUpdate(self, this.syncedTimeMs());
     }
 
-    public static bool CanUpdate(Hook_Mob.orig_canUpdate orig, Mob self) => true;
+    public static bool CanUpdate(Hook_Mob.orig_canUpdate _, Mob __) => true;
 
-    public bool AiLocked(Hook_Mob.orig_aiLocked orig, Mob self) => this.mobModifiers()?.DispatchAiLocked(
+    public bool AiLocked(Hook_Mob.orig_aiLocked _, Mob self) => this.mobModifiers()?.DispatchAiLocked(
             self, this.syncedTimeMs()) ?? true;
 
     public void OnDie(Hook_Mob.orig_onDie orig, Mob self)
     {
-        // 本地预测由服务端确认死亡时允许远端 mob 执行死亡
         if (this.combat.IsNativeDeathAllowed(self))
         {
             orig(self);
             return;
         }
 
-        // 其余远端怪物与正在清理的本地怪物不执行本地死亡掉落
         if (this.isRemoteMob(self) || this.isDeathSuppressed(self))
         {
             return;

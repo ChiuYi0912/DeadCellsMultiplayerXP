@@ -1,6 +1,6 @@
 namespace DeadCellsMultiplayerX.Server.World.Replication.Frames;
 
-using DeadCellsMultiplayerX.Contracts.Actions;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Networking.Frames;
 using Serilog;
@@ -99,7 +99,7 @@ internal sealed class ClientFrameCollector
     /// <summary>
     /// 客户端上传帧中携带的动作命令；由 ServerSession 接到动作分发器。
     /// </summary>
-    public event Action<string, IReadOnlyList<HeroCommand>>? CommandsReceived;
+    public event Action<string, IReadOnlyList<HeroCommandMessage>>? CommandsReceived;
 
     /// <summary>
     /// 当前世界 epoch

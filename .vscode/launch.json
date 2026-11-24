@@ -1,0 +1,31 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Launch DeadCells",
+            "type": "coreclr",
+            "request": "launch",
+            "program": "D:\\steam\\steamapps\\common\\Dead Cells\\coremod\\core\\host\\startup\\DeadCellsModding.exe",
+            "args": [],
+            "cwd": "D:\\steam\\steamapps\\common\\Dead Cells\\coremod\\core\\host\\startup",
+            "justMyCode": false,
+            "symbolOptions": {
+                "searchPaths": [
+                    "${workspaceFolder}"
+                ]
+            }
+        },
+        {
+            "name": "Attach to DeadCells",
+            "type": "coreclr",
+            "request": "attach",
+            "processId": "${command:pickProcess}",
+            "justMyCode": false,
+            "symbolOptions": {
+                "searchPaths": [
+                    "${workspaceFolder}"
+                ]
+            }
+        }
+    ]
+}

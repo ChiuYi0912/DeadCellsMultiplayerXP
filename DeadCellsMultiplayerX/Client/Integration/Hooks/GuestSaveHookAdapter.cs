@@ -5,16 +5,13 @@ using dc.tool;
 using Hashlink.Proxy.Clousre;
 using ModCore.Utilities;
 
-/// <summary>
-/// 会话存档 Hook：把大厅下发的存档字节回放给引擎，并屏蔽 Steam 云存档。
-/// 存档字节通过委托读取，适配器不持有会话。
-/// </summary>
+
 internal sealed class GuestSaveHookAdapter(Func<byte[]?> saveData)
 {
     private readonly Func<byte[]?> saveData = saveData
             ?? throw new ArgumentNullException(nameof(saveData));
 
-    public static void Save(Hook__Save.orig_save orig, dc.User u, bool onlyGameData)
+    public static void Save(Hook__Save.orig_save _, dc.User __, bool ___)
     {
     }
 
@@ -36,9 +33,9 @@ internal sealed class GuestSaveHookAdapter(Func<byte[]?> saveData)
         return orig(file);
     }
 
-    public static bool? GetSteamCloudStatus(HashlinkClosure orig) => null;
+    public static bool? GetSteamCloudStatus(HashlinkClosure _) => null;
 
-    public static void SaveSteamCloudStatus(HashlinkClosure orig)
+    public static void SaveSteamCloudStatus(HashlinkClosure _)
     {
     }
 }

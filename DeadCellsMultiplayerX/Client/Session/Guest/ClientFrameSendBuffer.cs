@@ -1,15 +1,15 @@
 namespace DeadCellsMultiplayerX.Client.Session.Guest;
 
-using DeadCellsMultiplayerX.Contracts.Actions;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 
 /// <summary>
 /// 客户端发送缓冲
-/// 保存最新采集结果，组装上传帧并保留服务端 NACK 补发历史；不读取原生游戏对象。
+/// 保存最新采集结果，组装上传帧并保留服务端 NACK 补发历史
 /// </summary>
-internal sealed class ClientFrameSendBuffer(Func<long, IReadOnlyList<HeroCommand>> pendingCommands)
+internal sealed class ClientFrameSendBuffer(Func<long, IReadOnlyList<HeroCommandMessage>> pendingCommands)
 {
-    private readonly Func<long, IReadOnlyList<HeroCommand>> pendingCommands = pendingCommands
+    private readonly Func<long, IReadOnlyList<HeroCommandMessage>> pendingCommands = pendingCommands
             ?? throw new ArgumentNullException(nameof(pendingCommands));
 
     /// <summary>
@@ -24,7 +24,6 @@ internal sealed class ClientFrameSendBuffer(Func<long, IReadOnlyList<HeroCommand
 
     /// <summary>
     /// 缓冲数组
-    /// 泛型:<see cref="ClientWorldFrame"/>
     /// </summary>
     private readonly List<ClientWorldFrame> history = [];
 

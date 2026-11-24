@@ -5,8 +5,8 @@ using DeadCellsMultiplayerX.Client.Integration.Events;
 using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Client.World.Frames;
 using DeadCellsMultiplayerX.Client.World.Heroes.Local;
-using DeadCellsMultiplayerX.Contracts.Actions;
 using DeadCellsMultiplayerX.Contracts.Entities;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Foundation.Lifecycle;
 
@@ -152,14 +152,26 @@ internal sealed class RemoteHeroManager(GuestGameSession session, LocalHeroState
         }
     }
 
-    public void Present(HeroOutcome outcome)
+    public bool Present(HeroEventMessage message, WeaponExecutedData data)
+        => this.FindPresentationHero(message)?.Actions.Present(data) == true;
+
+    public bool Present(HeroEventMessage message, SkillUsedData data)
+        => this.FindPresentationHero(message)?.Actions.Present(data) == true;
+
+    public bool Present(HeroEventMessage message, BowReleasedData data)
+        => this.FindPresentationHero(message)?.Actions.Present(data) == true;
+
+    public bool Present(HeroEventMessage message, ShieldControlledData data)
+        => this.FindPresentationHero(message)?.Actions.Present(data) == true;
+
+    public bool Present(HeroEventMessage message, ShieldBlockData data)
+        => this.FindPresentationHero(message)?.Actions.Present(data) == true;
+
+    private RemoteHero? FindPresentationHero(HeroEventMessage message)
     {
         var level = GuestGameSession.Game?.curLevel;
-        if (level != null && this.TryGet(outcome.CasterGuid, out var hero)
-            && ReferenceEquals(hero._level, level))
-        {
-            hero.Present(outcome);
-        }
+        return level != null && this.TryGet(message.CasterGuid, out var hero)
+            && ReferenceEquals(hero._level, level) && hero.CanPresent(message) ? hero : null;
     }
 
     public bool TryGet(string guid, out RemoteHero hero)
@@ -324,10 +336,10 @@ internal sealed class RemoteHeroManager(GuestGameSession session, LocalHeroState
 
             if (sb.Length > 0)
             {
-                sb.Append(';');
+                _ = sb.Append(';');
             }
 
-            sb.Append(hero.GUID).Append('@')
+            _ = sb.Append(hero.GUID).Append('@')
               .Append(hero.LevelId).Append('#')
               .Append(hero.SubLevelIndex);
         }

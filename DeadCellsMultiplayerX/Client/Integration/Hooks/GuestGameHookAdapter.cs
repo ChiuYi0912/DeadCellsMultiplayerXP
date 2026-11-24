@@ -15,10 +15,6 @@ using ModCore.Events;
 using ModCore.Utilities;
 using Serilog;
 
-/// <summary>
-/// 会话游戏生命周期与关卡切换 Hook：Game 初始化/退出、LevelTransition 投票。
-/// 会话与退出动作通过委托注入，适配器不持有 <c>GuestGameSession</c>。
-/// </summary>
 internal sealed class GuestGameHookAdapter(
     ILogger logger,
     Func<bool> isStopping,
