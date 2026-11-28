@@ -40,7 +40,7 @@ internal sealed class SpawnSynchronizer(ClientFrameCollector frames)
 
         if (spawn.Loadout != null)
         {
-            _ = ghost.Inventory.ApplyEquipment(spawn.Loadout);
+            _ = ghost.Inventory.EquipLoadout(spawn.Loadout);
         }
 
         hero.MarkSpawnApplied(spawn.Version);

@@ -77,7 +77,7 @@ internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
         {
             return false;
         }
-        _ = proxy.Inventory.ApplyItem(slot, item);
+        _ = proxy.Inventory.EquipItem(slot, item);
         // 原生装备刷新可能重入并销毁代理，不能继续使用旧实例。
         if (!this.CanUse(proxy))
         {
@@ -143,7 +143,7 @@ internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
         {
             var version = this.loadoutVersion;
             // A newly created proxy must receive equipment even if Spawn.Version is unchanged.
-            _ = current.Inventory.ApplyEquipment(this.loadout);
+            _ = current.Inventory.EquipLoadout(this.loadout);
             if (this.disposed || !this.owner.IsActive || !ReferenceEquals(current, this.proxy))
             {
                 return false;

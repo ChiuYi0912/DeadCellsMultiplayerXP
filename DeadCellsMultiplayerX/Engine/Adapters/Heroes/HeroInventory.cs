@@ -7,94 +7,96 @@ using DeadCellsMultiplayerX.Contracts.Loadout;
 using DeadCellsMultiplayerX.Engine.Adapters.Items;
 using DeadCellsMultiplayerX.Simulation.Loadout;
 using HaxeProxy.Runtime;
-using ModCore.Utilities;
 
-public sealed class HeroInventory
+public sealed class HeroInventory(Hero hero)
 {
-    private readonly Hero hero;
+    private readonly Hero hero = hero;
 
-    public HeroInventory(Hero hero)
+    private readonly record struct SlotChange(InventItem? Current, InventItem? Next, int Ammo);
+
+    public bool EquipLoadout(PlayerLoadout loadout)
     {
-        ArgumentNullException.ThrowIfNull(hero);
-        this.hero = hero;
-    }
-
-    public bool ApplyEquipment(PlayerLoadout loadout)
-    {
-        ArgumentNullException.ThrowIfNull(loadout);
-
         var inventory = this.hero.inventory;
-        if (inventory == null || this.hero.weaponsManager == null ||
-            this.hero.activeSkillsManager == null || this.hero.mainSkillsManager == null)
-        {
-            throw new InvalidOperationException("Hero must be initialized before applying equipment.");
-        }
 
-        if (loadout.Weapons.Count > inventory.nbWeapons || loadout.Actives.Count > inventory.nbActives)
-        {
-            throw new ArgumentException("Equipment exceeds the native inventory slot count.", nameof(loadout));
-        }
+        var weaponChanges = PrepareSlots(
+            inventory.nbWeapons,
+            slot => inventory.getEquippedWeaponOn(slot),
+            loadout.Weapons,
+            InventItemKind.Indexes.Weapon);
 
-        var weaponChanges = new (InventItem? Current, InventItem? Next, int Ammo)[inventory.nbWeapons];
-        var activeChanges = new (InventItem? Current, InventItem? Next, int Ammo)[inventory.nbActives];
+        var activeChanges = PrepareSlots(
+            inventory.nbActives,
+            slot => inventory.getActiveOn(slot),
+            loadout.Actives,
+            InventItemKind.Indexes.Active);
 
-        for (var slot = 0; slot < weaponChanges.Length; slot++)
-        {
-            weaponChanges[slot] = PrepareEquipment(
-                inventory.getEquippedWeaponOn(slot),
-                slot < loadout.Weapons.Count ? loadout.Weapons[slot] : null,
-                InventItemKind.Indexes.Weapon, slot);
-        }
-
-        for (var slot = 0; slot < activeChanges.Length; slot++)
-        {
-            activeChanges[slot] = PrepareEquipment(
-                inventory.getActiveOn(slot),
-                slot < loadout.Actives.Count ? loadout.Actives[slot] : null,
-                InventItemKind.Indexes.Active, slot);
-        }
-
-        var (currentTalisman, nextTalisman, talismanAmmo) = PrepareEquipment(
+        var talismanChange = PrepareSlotChange(
             inventory.hasTalisman() ? inventory.getTalisman() : null,
-            loadout.Talisman, InventItemKind.Indexes.Talisman, 0);
+            loadout.Talisman,
+            InventItemKind.Indexes.Talisman,
+            slot: 0);
 
-        var equipmentChanged = ApplySlots(inventory, weaponChanges, InventItemKind.Indexes.Weapon);
-        equipmentChanged |= ApplySlots(inventory, activeChanges, InventItemKind.Indexes.Active);
-        equipmentChanged |= ApplySlot(
-            inventory, currentTalisman, nextTalisman, 0, InventItemKind.Indexes.Talisman);
-        nextTalisman?.ammo = talismanAmmo;
+        var equipmentChanged =
+            CommitSlotChanges(inventory, weaponChanges, InventItemKind.Indexes.Weapon)
+            | CommitSlotChanges(inventory, activeChanges, InventItemKind.Indexes.Active)
+            | CommitSlotChange(inventory, talismanChange, 0, InventItemKind.Indexes.Talisman);
 
         if (equipmentChanged)
         {
-            this.hero.onEquipedItemsChange(Ref<bool>.In(false), default, default);
+            this.NotifyEquipmentChanged();
         }
 
         return equipmentChanged;
     }
 
-    public bool ApplyItem(int slot, ItemRef snapshot)
+    public bool EquipItem(int slot, ItemRef snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
+
         var inventory = this.hero.inventory;
         var kind = (InventItemKind.Indexes)snapshot.Kind;
-        var weapon = kind == InventItemKind.Indexes.Weapon;
-        if (kind is not (InventItemKind.Indexes.Weapon or InventItemKind.Indexes.Active)
-            || slot < 0 || slot >= (weapon ? inventory.nbWeapons : inventory.nbActives))
+
+        if (kind is not (InventItemKind.Indexes.Weapon or InventItemKind.Indexes.Active))
         {
             throw new ArgumentException("Event equipment does not match a native equipment slot.", nameof(snapshot));
         }
-        var (current, next, ammo) = PrepareEquipment(weapon ? inventory.getEquippedWeaponOn(slot) : inventory.getActiveOn(slot),
-            LoadoutCodec.CreateSlot(snapshot), kind, slot);
-        var changed = ApplySlot(inventory, current, next, slot, kind);
-        next?.ammo = ammo;
+
+        var isWeapon = kind == InventItemKind.Indexes.Weapon;
+        var slotCount = isWeapon ? inventory.nbWeapons : inventory.nbActives;
+        if (slot < 0 || slot >= slotCount)
+        {
+            throw new ArgumentException("Event equipment does not match a native equipment slot.", nameof(snapshot));
+        }
+
+        var current = isWeapon ? inventory.getEquippedWeaponOn(slot) : inventory.getActiveOn(slot);
+        var change = PrepareSlotChange(current, LoadoutCodec.CreateSlot(snapshot), kind, slot);
+        var changed = CommitSlotChange(inventory, change, slot, kind);
+
         if (changed)
         {
-            this.hero.onEquipedItemsChange(Ref<bool>.In(false), default, default);
+            this.NotifyEquipmentChanged();
         }
+
         return changed;
     }
 
-    private static (InventItem? Current, InventItem? Next, int Ammo) PrepareEquipment(
+    private static SlotChange[] PrepareSlots(
+    int count,
+    Func<int, InventItem?> getCurrent,
+    List<EquipmentSlot> equipment,
+    InventItemKind.Indexes kind)
+    {
+        var changes = new SlotChange[count];
+        for (var slot = 0; slot < count; slot++)
+        {
+            var next = slot < equipment.Count ? equipment[slot] : null;
+            changes[slot] = PrepareSlotChange(getCurrent(slot), next, kind, slot);
+        }
+
+        return changes;
+    }
+
+    private static SlotChange PrepareSlotChange(
         InventItem? current,
         EquipmentSlot? equipment,
         InventItemKind.Indexes kind,
@@ -103,7 +105,7 @@ public sealed class HeroInventory
         var snapshot = LoadoutCodec.ToItemRef(equipment, slot);
         if (snapshot == null)
         {
-            return (current, null, 0);
+            return new SlotChange(current, null, 0);
         }
 
         if (snapshot.Kind != (int)kind)
@@ -113,55 +115,50 @@ public sealed class HeroInventory
 
         if (current != null && MatchesDefinition(current, snapshot))
         {
-            return (current, current, snapshot.Ammo);
-        }
-
-        if (dc.Data.Class.item.byId.get(snapshot.ItemId.AsHaxeString()) == null)
-        {
-            throw new ArgumentException($"Unknown equipment item '{snapshot.ItemId}'.");
+            return new SlotChange(current, current, snapshot.Ammo);
         }
 
         var next = ItemCodec.Create(snapshot, kind);
-        var group = next._itemData.group;
-        var validGroup = (kind, group) switch
-        {
-            (InventItemKind.Indexes.Weapon, 4 or 5 or 6) => true,
-            (InventItemKind.Indexes.Active, 0 or 1 or 2 or 3) => true,
-            (InventItemKind.Indexes.Talisman, 7) => true,
-            _ => false,
-        };
-
-        if (!validGroup)
+        if (!IsValidEquipmentGroup(kind, next._itemData.group))
         {
             throw new ArgumentException($"Item '{snapshot.ItemId}' cannot be equipped as {kind}.");
         }
 
-        return (current, next, snapshot.Ammo);
+        return new SlotChange(current, next, snapshot.Ammo);
     }
 
-    private static bool ApplySlots(
+    private static bool IsValidEquipmentGroup(InventItemKind.Indexes kind, int group) => (kind, group) switch
+    {
+        (InventItemKind.Indexes.Weapon, 4 or 5 or 6) => true,
+        (InventItemKind.Indexes.Active, 0 or 1 or 2 or 3) => true,
+        (InventItemKind.Indexes.Talisman, 7) => true,
+        _ => false,
+    };
+
+    private static bool CommitSlotChanges(
         Inventory inventory,
-        (InventItem? Current, InventItem? Next, int Ammo)[] changes,
+        SlotChange[] changes,
         InventItemKind.Indexes kind)
     {
         var equipmentChanged = false;
         for (var slot = 0; slot < changes.Length; slot++)
         {
-            var (current, next, ammo) = changes[slot];
-            equipmentChanged |= ApplySlot(inventory, current, next, slot, kind);
-            next?.ammo = ammo;
+            equipmentChanged |= CommitSlotChange(inventory, changes[slot], slot, kind);
         }
 
         return equipmentChanged;
     }
 
-    private static bool ApplySlot(
+    private static bool CommitSlotChange(
         Inventory inventory,
-        InventItem? current,
-        InventItem? next,
+        SlotChange change,
         int slot,
         InventItemKind.Indexes kind)
     {
+        var (current, next, ammo) = change;
+
+        next?.ammo = ammo;
+
         if (ReferenceEquals(current, next))
         {
             return false;
@@ -191,6 +188,8 @@ public sealed class HeroInventory
 
         return true;
     }
+
+    private void NotifyEquipmentChanged() => this.hero.onEquipedItemsChange(Ref<bool>.In(false), default, default);
 
     private static bool MatchesDefinition(InventItem item, ItemRef snapshot)
     {
