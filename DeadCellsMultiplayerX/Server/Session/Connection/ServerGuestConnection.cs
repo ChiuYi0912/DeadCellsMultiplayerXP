@@ -25,6 +25,7 @@ internal sealed partial class ServerGuestConnection : IDisposable, System.IAsync
     private readonly Stream stream;
     private readonly MultiplexingStream.Channel channel;
     private readonly WorldCoordinator worlds;
+    private readonly ServerGuestRpc rpcTarget;
     private readonly List<Task> nextLevelNotifications = [];
     private JsonRpc? rpc;
     private MultiplexingStream? rpcMux;
@@ -47,6 +48,7 @@ internal sealed partial class ServerGuestConnection : IDisposable, System.IAsync
         session.VerifyGameThread();
         this.Session = session;
         this.worlds = worlds;
+        this.rpcTarget = new ServerGuestRpc(this);
         this.stream = stream;
         this.channel = channel;
         this.ConnectionGuid = connectionGuid;
@@ -70,9 +72,10 @@ internal sealed partial class ServerGuestConnection : IDisposable, System.IAsync
         this.rpc = rpc;
         this.rpcMux = mux;
         this.traceSource = trace;
-        rpc.AddLocalRpcTarget(this, new JsonRpcTargetOptions { DisposeOnDisconnect = false });
-        this.Guest = rpc.Attach<IGuestRPC>();
         rpc.SynchronizationContext = this.Session.GameContext;
+        rpc.AddLocalRpcTarget(typeof(IServerRPC), this.rpcTarget,
+            new JsonRpcTargetOptions { DisposeOnDisconnect = false });
+        this.Guest = rpc.Attach<IGuestRPC>();
         rpc.Disconnected += this.Rpc_Disconnected;
         ObjectDisposedException.ThrowIf(this.IsDisposed || this.Session.IsDisposed, this);
         rpc.StartListening();

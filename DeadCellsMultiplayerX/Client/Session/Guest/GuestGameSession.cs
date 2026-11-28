@@ -27,11 +27,11 @@ using Nerdbank.MessagePack;
 using PolyType;
 using PolyType.SourceGenerator;
 using Serilog;
+using StreamJsonRpc;
 
-/// <summary>Owns one game session, including startup, inbound RPC and game resources.</summary>
+/// <summary>Owns one game session, including startup, game state and resource lifetimes.</summary>
 internal sealed partial class GuestGameSession
-    : IGuestRPC,
-      IEventReceiver,
+    : IEventReceiver,
       IOnFrameUpdate,
       IOnLocalHeroPostUpdate,
       IOnLocalHeroInitDone,
@@ -46,6 +46,7 @@ internal sealed partial class GuestGameSession
     private readonly SynchronizationContext gameContext;
     private readonly Stream serverStream;
     private readonly Action<bool> requestStop;
+    private readonly GuestGameRpc rpcTarget;
     private readonly TaskCompletionSource startupCompleted =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource shutdownCompleted =
@@ -90,6 +91,7 @@ internal sealed partial class GuestGameSession
         this.serverStream = serverStream;
         this.gameContext = gameContext;
         this.requestStop = requestStop;
+        this.rpcTarget = new GuestGameRpc(this);
         this.Logger = Log.ForContext<GuestGameSession>();
         this.Combat = new GuestCombatPresentation(this.Logger);
         this.gameLoader = new GuestGameLoader(gameContext, this.Logger);
@@ -289,9 +291,10 @@ internal sealed partial class GuestGameSession
     {
         this.channel = new GuestRpcChannel(this.serverStream, "guest-server", this.Logger);
         var rpc = this.channel.Rpc;
-        rpc.AddLocalRpcTarget(this);
-        this.Server = rpc.Attach<IServerRPC>();
         rpc.SynchronizationContext = this.gameContext;
+        rpc.AddLocalRpcTarget(typeof(IGuestRPC), this.rpcTarget,
+            new JsonRpcTargetOptions { DisposeOnDisconnect = false });
+        this.Server = rpc.Attach<IServerRPC>();
         rpc.Disconnected += this.OnDisconnected;
         rpc.StartListening();
         this.lifetime.Token.ThrowIfCancellationRequested();
@@ -363,8 +366,8 @@ internal sealed partial class GuestGameSession
         }
     }
 
-    // Inbound RPC
-    public Task EnterNewLevel(byte[] data)
+    // Server-directed game operations
+    internal Task LoadInitialSaveOnceAsync(byte[] data)
     {
         lock (this.gate)
         {
@@ -375,7 +378,7 @@ internal sealed partial class GuestGameSession
     }
 
     /// <summary>Runs the native transition authorized by the server.</summary>
-    public Task EnterNextLevel(LevelTransitionCommand command)
+    internal void ApplyServerLevelTransition(LevelTransitionCommand command)
     {
         ObjectDisposedException.ThrowIf(this.IsDisposed, this);
         if (command == null || string.IsNullOrWhiteSpace(command.LevelId)
@@ -384,30 +387,29 @@ internal sealed partial class GuestGameSession
                 command.FromEpoch, command.Epoch, this.ClientWorld?.Epoch ?? -1))
         {
             this.Logger.Debug("Ignoring stale or duplicate level command in {Phase}", this.levelLifecycle.Phase);
-            return Task.CompletedTask;
+            return;
         }
         var levelid = command.LevelId;
         this.Logger.Information("Entering next level: {LevelId}", levelid);
         this.serverTransitionTarget = levelid;
         _ = LevelTransition.Class.@goto.Invoke(levelid.AsHaxeString());
         this.serverTransitionTarget = null;
-        return Task.CompletedTask;
     }
 
     /// <summary>
     /// 服务端每 tick 推送完整世界帧
     /// </summary>
-    public Task SyncWorldFrame(WorldFrame frame)
+    internal void ReceiveServerWorldFrame(WorldFrame frame)
     {
         if (frame == null || !this.protocolValidated || this.IsDisposed)
         {
-            return Task.CompletedTask;
+            return;
         }
 
 #if DEBUG
         if (WorldFrameDebug.ConsumeDropServerFrame())
         {
-            return Task.CompletedTask;
+            return;
         }
 
         if (DebugFlags.Get("netstat-Measure"))
@@ -418,19 +420,15 @@ internal sealed partial class GuestGameSession
 
         this.levelLifecycle.ObserveServerEpoch(frame.Epoch);
         this.ClientWorld?.OnWorldFrame(frame);
-        return Task.CompletedTask;
     }
 
     /// <summary>
     /// 服务端请求补发本地上传帧
     /// </summary>
-    public Task<ClientFrameBundle> RequestClientFrames(ClientFrameRangeRequest request)
-    {
-        var bundle = this.CanUploadFrames
+    internal ClientFrameBundle BuildClientFrameBundle(ClientFrameRangeRequest request)
+        => this.CanUploadFrames
             ? this.Uploader.BuildBundle(request)
             : new ClientFrameBundle { Unavailable = true };
-        return Task.FromResult(bundle);
-    }
 
     // Game events
     void IOnFrameUpdate.OnFrameUpdate(double dt)

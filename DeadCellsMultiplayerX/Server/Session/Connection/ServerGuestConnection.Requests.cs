@@ -11,12 +11,12 @@ using DeadCellsMultiplayerX.Networking.HeroMessages;
 using DeadCellsMultiplayerX.Networking.Rpc.Contracts;
 using Microsoft.VisualStudio.Threading;
 
-internal sealed partial class ServerGuestConnection : IServerRPC
+internal sealed partial class ServerGuestConnection
 {
     /// <summary>
     /// 协议握手；版本不匹配时在进入游戏逻辑前拒绝连接。
     /// </summary>
-    public Task<HelloResponse> Hello(HelloRequest request)
+    internal HelloResponse ValidateProtocol(HelloRequest request)
     {
         this.Session.VerifyGameThread();
         ObjectDisposedException.ThrowIf(this.IsDisposed || this.Session.IsDisposed, this);
@@ -32,7 +32,7 @@ internal sealed partial class ServerGuestConnection : IServerRPC
         if (request == null)
         {
             response.Reason = "missing hello request";
-            return Task.FromResult(response);
+            return response;
         }
 
         if (request.MAJOR != ProtocolVersion.Major)
@@ -43,7 +43,7 @@ internal sealed partial class ServerGuestConnection : IServerRPC
             this.Logger.Warning(
                 "Protocol rejected: guid={Guid} {Reason}",
                 this.ConnectionGuid, response.Reason);
-            return Task.FromResult(response);
+            return response;
         }
 
         if (request.MINOR > ProtocolVersion.Minor)
@@ -54,7 +54,7 @@ internal sealed partial class ServerGuestConnection : IServerRPC
             this.Logger.Warning(
                 "Protocol rejected: guid={Guid} {Reason}",
                 this.ConnectionGuid, response.Reason);
-            return Task.FromResult(response);
+            return response;
         }
 
         if ((request.Capabilities & ProtocolVersion.RequiredCapabilities)
@@ -66,13 +66,13 @@ internal sealed partial class ServerGuestConnection : IServerRPC
             this.Logger.Warning(
                 "Protocol rejected: guid={Guid} {Reason}",
                 this.ConnectionGuid, response.Reason);
-            return Task.FromResult(response);
+            return response;
         }
 
         if (request.HeroMessageFingerprint != HeroMessageProtocol.Catalog.Fingerprint)
         {
             response.Reason = "hero message catalog fingerprint mismatch";
-            return Task.FromResult(response);
+            return response;
         }
         response.Accepted = true;
 
@@ -85,10 +85,10 @@ internal sealed partial class ServerGuestConnection : IServerRPC
             ProtocolVersion.Major, ProtocolVersion.Minor,
             request.Capabilities);
 
-        return Task.FromResult(response);
+        return response;
     }
 
-    public Task<bool> CheckVersion(string version)
+    internal bool ValidateVersion(string version)
     {
         this.Session.VerifyGameThread();
         ObjectDisposedException.ThrowIf(this.IsDisposed || this.Session.IsDisposed, this);
@@ -98,9 +98,9 @@ internal sealed partial class ServerGuestConnection : IServerRPC
                 "Dismatch version: guid={Guid} ver={Ver}",
                 this.ConnectionGuid, version);
             this.versionDisconnectTask ??= this.DisconnectAfterVersionMismatchAsync();
-            return Task.FromResult(false);
+            return false;
         }
-        return Task.FromResult(true);
+        return true;
     }
 
     private async Task DisconnectAfterVersionMismatchAsync()
@@ -123,13 +123,13 @@ internal sealed partial class ServerGuestConnection : IServerRPC
         }
     }
 
-    public Task SetGuestInfo(GuestInfo info)
+    internal void UpdateGuestInfo(GuestInfo info)
     {
         this.Session.VerifyGameThread();
         ObjectDisposedException.ThrowIf(this.IsDisposed || this.Session.IsDisposed, this);
         if (info == null)
         {
-            return Task.CompletedTask;
+            return;
         }
 
         // 连接身份来自握手，不能被后续客户端消息改写；
@@ -144,51 +144,44 @@ internal sealed partial class ServerGuestConnection : IServerRPC
         }
 
         this.GuestInfo = info;
-        return Task.CompletedTask;
     }
 
-    public Task UploadSavedata(byte[] data)
+    internal Task LoadInitialSaveAsync(byte[] data)
     {
         this.Session.VerifyGameThread();
         ObjectDisposedException.ThrowIf(this.IsDisposed || this.Session.IsDisposed, this);
         return this.worlds.LoadInitialGameAsync(data).WaitAsync(this.DisposeToken);
     }
 
-    public Task<byte[]> DownloadSavedata()
+    internal Task<byte[]> ReadSaveAsync()
     {
         ObjectDisposedException.ThrowIf(this.IsDisposed || this.Session.IsDisposed, this);
         return this.worlds.ReadSavedGameAsync(this.DisposeToken);
     }
 
-    public Task<byte[]> RequestAreaInfo(IServerRPC.AreaInfoRequest request)
+    internal byte[] CollectAreaInfo(IServerRPC.AreaInfoRequest request)
     {
         this.Session.VerifyGameThread();
         ObjectDisposedException.ThrowIf(this.IsDisposed || this.Session.IsDisposed, this);
         var areaInfo = NativeLevelSnapshot.CollectArea(request.Rect, request.SubLevelId);
-        return Task.FromResult(GameDataSerializer.Serialize(areaInfo));
+        return GameDataSerializer.Serialize(areaInfo);
     }
 
-    public Task<long> GetTimeStamp() => Task.FromResult(this.Session.CurrentTimeStamp);
-
-
-    public Task SubmitLevelVote(LevelVote info)
+    internal Task SubmitLevelVoteAsync(LevelVote info)
         => this.Session.LevelTransitions
             .SubmitLevelVoteAsync(this.ConnectionGuid, info);
 
-    public Task Ping() => Task.CompletedTask;
-
-    public Task UploadClientWorldFrame(ClientWorldFrame frame)
+    internal void AcceptClientFrame(ClientWorldFrame frame)
     {
         this.Session.VerifyGameThread();
         if (this.IsDisposed || this.Session.IsDisposed)
         {
-            return Task.CompletedTask;
+            return;
         }
         this.worlds.CurrentWorld?.AcceptFrame(this.ConnectionGuid, frame);
-        return Task.CompletedTask;
     }
 
-    public async Task<WorldFrameBundle> RequestWorldFrames(WorldFrameRangeRequest request)
+    internal async Task<WorldFrameBundle> ReadWorldFramesAsync(WorldFrameRangeRequest request)
     {
         this.Session.VerifyGameThread();
         ObjectDisposedException.ThrowIf(this.IsDisposed || this.Session.IsDisposed, this);
@@ -206,7 +199,7 @@ internal sealed partial class ServerGuestConnection : IServerRPC
         }
     }
 
-    public async Task<WorldResync> RequestWorldResync(int knownEpoch)
+    internal async Task<WorldResync> BuildWorldResyncAsync(int _)
     {
         this.Session.VerifyGameThread();
         ObjectDisposedException.ThrowIf(this.IsDisposed || this.Session.IsDisposed, this);
