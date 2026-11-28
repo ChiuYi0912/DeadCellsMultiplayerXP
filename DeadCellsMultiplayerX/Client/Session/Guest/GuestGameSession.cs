@@ -195,60 +195,70 @@ internal sealed partial class GuestGameSession
             this.state = GuestLifetimeState.Starting;
         }
 
-        _ = this.RunStartupAsync();
+        _ = this.RunStartupAsync().ContinueWith(
+            this.OnStartupCompletedAsync,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default).Unwrap();
         return this.startupCompleted.Task;
     }
 
     private async Task RunStartupAsync()
     {
-        try
+        await this.gameContext;
+        this.lifetime.Token.ThrowIfCancellationRequested();
+        this.InstallGameBindings();
+
+        // Save upload can invoke EnterNewLevel before its response arrives.
+        // Hooks and the RPC target must be ready before the server can call back.
+        this.StartRpcListening();
+        await this.ValidateAndRegisterGuestAsync();
+        await this.gameContext;
+        this.lifetime.Token.ThrowIfCancellationRequested();
+
+        // EnterNewLevel may already have supplied the game while validation was in flight.
+        this.protocolValidated = true;
+        this.TryStartInitialWorld();
+        await this.UploadOwnerSaveAsync();
+
+        await this.initialWorldStarted.Task.WaitAsync(this.lifetime.Token);
+
+        lock (this.gate)
         {
-            await this.gameContext;
-            this.lifetime.Token.ThrowIfCancellationRequested();
-            this.InstallGameBindings();
-
-            // Save upload can invoke EnterNewLevel before its response arrives.
-            // Hooks and the RPC target must be ready before the server can call back.
-            this.StartRpcListening();
-            await this.ValidateAndRegisterGuestAsync();
-            await this.gameContext;
-            this.lifetime.Token.ThrowIfCancellationRequested();
-
-            // EnterNewLevel may already have supplied the game while validation was in flight.
-            this.protocolValidated = true;
-            this.TryStartInitialWorld();
-            await this.UploadOwnerSaveAsync();
-
-            await this.initialWorldStarted.Task.WaitAsync(this.lifetime.Token);
-
-            lock (this.gate)
+            if (this.state >= GuestLifetimeState.Stopping)
             {
-                if (this.state >= GuestLifetimeState.Stopping)
-                {
-                    throw new OperationCanceledException(this.lifetime.Token);
-                }
-
-                this.state = GuestLifetimeState.Active;
+                throw new OperationCanceledException(this.lifetime.Token);
             }
 
-            _ = this.startupCompleted.TrySetResult();
+            this.state = GuestLifetimeState.Active;
         }
-        catch (Exception ex)
-        {
-            if (this.lifetime.IsCancellationRequested || ex is OperationCanceledException)
-            {
-                _ = this.startupCompleted.TrySetCanceled(this.lifetime.Token);
-            }
-            else
-            {
-                _ = this.startupCompleted.TrySetException(ex);
-            }
+    }
 
-            if (!this.IsDisposed)
-            {
-                this.Logger.Error(ex, "Guest game initialization failed");
-                this.requestStop(true);
-            }
+    private async Task OnStartupCompletedAsync(Task startup)
+    {
+        if (startup.IsCompletedSuccessfully)
+        {
+            this.startupCompleted.TrySetResult();
+            return;
+        }
+
+        var exception = startup.Exception?.InnerException ?? new TaskCanceledException(startup);
+        var cancellationToken = this.lifetime.Token;
+        if (cancellationToken.IsCancellationRequested || startup.IsCanceled)
+        {
+            this.startupCompleted.TrySetCanceled(cancellationToken);
+        }
+        else
+        {
+            this.startupCompleted.TrySetException(exception);
+        }
+
+        // Complete startup before requesting stop, which joins startup completion.
+        await this.gameContext;
+        if (!this.IsDisposed)
+        {
+            this.Logger.Error(exception, "Guest game initialization failed");
+            this.requestStop(true);
         }
     }
 
@@ -346,24 +356,29 @@ internal sealed partial class GuestGameSession
 
     private async Task LoadInitialGameAsync(byte[] data)
     {
-        try
+        await this.gameContext;
+        this.lifetime.Token.ThrowIfCancellationRequested();
+        this.saveData = data;
+        this.initialGame = await this.gameLoader.LoadSavedGameAsync(this.lifetime.Token);
+        this.TryStartInitialWorld();
+    }
+
+    private async Task OnInitialLoadCompletedAsync(Task loading)
+    {
+        if (!loading.IsCompletedSuccessfully)
         {
+            var exception = loading.Exception?.InnerException ?? new TaskCanceledException(loading);
+            this.initialWorldStarted.TrySetCanceled();
             await this.gameContext;
-            this.lifetime.Token.ThrowIfCancellationRequested();
-            this.saveData = data;
-            this.initialGame = await this.gameLoader.LoadSavedGameAsync(this.lifetime.Token);
-            this.TryStartInitialWorld();
-        }
-        catch (Exception ex)
-        {
-            _ = this.initialWorldStarted.TrySetCanceled();
             if (!this.IsDisposed)
             {
-                this.Logger.Error(ex, "Guest game loading failed");
+                this.Logger.Error(exception, "Guest game loading failed");
                 this.requestStop(true);
             }
-            throw;
         }
+
+        // Preserve failure/cancellation for the RPC caller as well as the owner.
+        await loading.ConfigureAwait(false);
     }
 
     // Server-directed game operations
@@ -373,7 +388,11 @@ internal sealed partial class GuestGameSession
         {
             ObjectDisposedException.ThrowIf(this.state >= GuestLifetimeState.Stopping, this);
             // A repeated callback shares the initial load; it cannot launch a second game.
-            return this.initialLoadTask ??= this.LoadInitialGameAsync(data);
+            return this.initialLoadTask ??= this.LoadInitialGameAsync(data).ContinueWith(
+                this.OnInitialLoadCompletedAsync,
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default).Unwrap();
         }
     }
 
