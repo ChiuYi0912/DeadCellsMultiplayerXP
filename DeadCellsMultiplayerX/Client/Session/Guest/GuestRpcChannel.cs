@@ -5,6 +5,7 @@ using DeadCellsMultiplayerX.Diagnostics;
 using DeadCellsMultiplayerX.Networking.Transport;
 using Nerdbank.Streams;
 using Serilog;
+using Serilog.Events;
 using StreamJsonRpc;
 
 /// <summary>Owns one RPC endpoint, its multiplexed transport and its trace listeners.</summary>
@@ -44,58 +45,64 @@ internal sealed class GuestRpcChannel : IDisposable, IAsyncDisposable
             completion = this.stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
-        // Mark the mux stopping before closing its input. Otherwise channel
-        // termination can enqueue writes against an already-closed transport.
-        var muxStop = this.multiplexingStream.DisposeAsync().AsTask();
-        try
-        {
-            this.Rpc.Dispose();
-        }
-        catch (Exception ex) { this.logger.Warning(ex, "Guest RPC close failed"); }
-
-        try
-        {
-            this.stream.Dispose();
-        }
-        catch (Exception ex) { this.logger.Warning(ex, "Guest RPC input close failed"); }
-
-        _ = this.FinishStopAsync(muxStop, completion);
+        _ = this.FinishStopAsync().ContinueWith(
+            task =>
+            {
+                completion.TrySetResult();
+                if (task.IsFaulted)
+                {
+                    this.logger.Warning(task.Exception, "Guest RPC shutdown failed");
+                }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
 
         return completion.Task;
     }
 
-    private async Task FinishStopAsync(Task muxStop, TaskCompletionSource completion)
+    private async Task FinishStopAsync()
     {
+        var muxStop = this.StopMuxAsync();
         try
         {
-            try
-            {
-                await muxStop.ConfigureAwait(false);
-            }
-            catch (Exception ex) { this.logger.Warning(ex, "Guest RPC mux close failed"); }
-            // DisposeAsync may return while another mux failure is completing
-            // disposal. Completion carries the background read/write failure.
-            try
-            {
-                await this.multiplexingStream.Completion.ConfigureAwait(false);
-            }
-            catch (Exception ex) { this.logger.Debug(ex, "Guest RPC transport ended during shutdown"); }
-
-            try
-            {
-                await this.Rpc.DispatchCompletion.ConfigureAwait(false);
-            }
-            catch (Exception ex) { this.logger.Warning(ex, "Guest RPC dispatch shutdown failed"); }
+            await this.CloseAsync(this.Rpc.Dispose, "close").ConfigureAwait(false);
+            await this.CloseAsync(this.stream.Dispose, "input close").ConfigureAwait(false);
+            await this.ObserveShutdownAsync(muxStop, "mux close").ConfigureAwait(false);
+            await this.ObserveShutdownAsync(this.multiplexingStream.Completion,
+                "transport shutdown", LogEventLevel.Debug).ConfigureAwait(false);
+            await this.ObserveShutdownAsync(this.Rpc.DispatchCompletion,
+                "dispatch shutdown").ConfigureAwait(false);
         }
         finally
         {
-            try
-            {
-                this.traceSource.Close();
-            }
-            catch (Exception ex) { this.logger.Warning(ex, "Guest RPC trace close failed"); }
-
-            completion.TrySetResult();
+            await this.CloseAsync(this.traceSource.Close, "trace close").ConfigureAwait(false);
         }
     }
+
+    // An async boundary also captures a synchronous failure from DisposeAsync.
+    private async Task StopMuxAsync()
+        => await this.multiplexingStream.DisposeAsync().ConfigureAwait(false);
+
+    private Task CloseAsync(Action close, string operation)
+        => this.ObserveShutdownAsync(Task.CompletedTask.ContinueWith(
+            _ => close(),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default), operation);
+
+    private Task ObserveShutdownAsync(
+        Task task, string operation, LogEventLevel level = LogEventLevel.Warning)
+        => task.ContinueWith(
+            completed =>
+            {
+                if (completed.IsFaulted)
+                {
+                    this.logger.Write(level, completed.Exception,
+                        "Guest RPC {Operation} failed", operation);
+                }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
 }

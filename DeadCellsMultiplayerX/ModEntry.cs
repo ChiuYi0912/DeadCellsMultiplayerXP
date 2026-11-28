@@ -19,6 +19,9 @@ internal sealed class ModEntry(ModInfo info) : ModBase(info), IOnAfterLoadingAss
     {
         Instance = this;
 
+        // Process-wide fallback, including Release builds and the server worker.
+        TaskScheduler.UnobservedTaskException += this.TaskScheduler_UnobservedTaskException;
+
 #if DEBUG
         DebugLauncher.Init();
 #endif
@@ -37,11 +40,14 @@ internal sealed class ModEntry(ModInfo info) : ModBase(info), IOnAfterLoadingAss
         //可以捕获到奇怪的报错
 #if DEBUG
         Hook_Boot.mainLoop += this.Hook_Boot_mainLoop;
-        TaskScheduler.UnobservedTaskException += this.TaskScheduler_UnobservedTaskException;
 #endif
     }
 
-    private void TaskScheduler_UnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e) => this.Logger.Fatal(e.Exception, "TaskScheduler_UnobservedTaskException.");
+    private void TaskScheduler_UnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        e.SetObserved();
+        this.Logger.Error(e.Exception, "Unobserved task exception");
+    }
 
     private void Hook_Boot_mainLoop(Hook_Boot.orig_mainLoop orig, Boot self)
     {
