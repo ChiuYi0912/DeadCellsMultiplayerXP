@@ -8,6 +8,7 @@ using DeadCellsMultiplayerX.Networking.Rpc.Contracts;
 using DeadCellsMultiplayerX.Networking.Transport;
 using Microsoft.VisualStudio.Threading;
 using Serilog;
+using Serilog.Events;
 using StreamJsonRpc;
 using Save = dc.tool.Save;
 
@@ -88,7 +89,11 @@ internal sealed class GuestClient(BaseNetworkConnection connection, Synchronizat
             this.state = GuestLifetimeState.Starting;
         }
 
-        _ = this.RunJoinAsync(name, cancellationToken);
+        _ = this.RunJoinAsync(name, cancellationToken).ContinueWith(
+            this.OnJoinCompletedAsync,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default).Unwrap();
         return this.started.Task;
     }
 
@@ -154,152 +159,167 @@ internal sealed class GuestClient(BaseNetworkConnection connection, Synchronizat
         // UI cancellation applies to joining, not to the entire game lifetime.
         using var cancellation = cancellationToken.Register(this.Dispose);
 
-        try
+        await this.gameContext;
+        this.lifetime.Token.ThrowIfCancellationRequested();
+
+        this.channel = new GuestRpcChannel(this.connection.Stream, "guest-lobby", this.logger);
+        var rpc = this.channel.Rpc;
+        this.Host = rpc.Attach<IHostClientRPC>();
+        rpc.Disconnected += this.OnDisconnected;
+        rpc.StartListening();
+        this.lifetime.Token.ThrowIfCancellationRequested();
+
+        if (!await this.Host.CheckVersion(VersionUtils.ModVersion.ToString()))
         {
-            await this.gameContext;
-            this.lifetime.Token.ThrowIfCancellationRequested();
-
-            this.channel = new GuestRpcChannel(this.connection.Stream, "guest-lobby", this.logger);
-            var rpc = this.channel.Rpc;
-            this.Host = rpc.Attach<IHostClientRPC>();
-            rpc.Disconnected += this.OnDisconnected;
-            rpc.StartListening();
-            this.lifetime.Token.ThrowIfCancellationRequested();
-
-            if (!await this.Host.CheckVersion(VersionUtils.ModVersion.ToString()))
-            {
-                throw new InvalidOperationException("Guest lobby version mismatch.");
-            }
-
-            this.lifetime.Token.ThrowIfCancellationRequested();
-            this.Guid = await this.Host.GetGUID();
-            await this.gameContext;
-            this.lifetime.Token.ThrowIfCancellationRequested();
-            this.SetName(name);
-
-            var skinMould = this.ResolveLocalSkinMould();
-            if (skinMould != null)
-            {
-                await this.SetSkinMould(skinMould);
-            }
-
-            this.lifetime.Token.ThrowIfCancellationRequested();
-            this.SetReady(false);
-            var lobby = await this.Host.GetLobbyInfo();
-            await this.gameContext;
-
-            lock (this.gate)
-            {
-                if (this.state >= GuestLifetimeState.Stopping)
-                {
-                    throw new OperationCanceledException(this.lifetime.Token);
-                }
-
-                this.LobbyInfo = lobby;
-                this.state = GuestLifetimeState.Active;
-            }
-
-            this.lobbyLoop = this.RunLobbyLoopAsync();
-            this.started.TrySetResult();
+            throw new InvalidOperationException("Guest lobby version mismatch.");
         }
-        catch (Exception ex)
+
+        this.lifetime.Token.ThrowIfCancellationRequested();
+        this.Guid = await this.Host.GetGUID();
+        await this.gameContext;
+        this.lifetime.Token.ThrowIfCancellationRequested();
+        this.SetName(name);
+
+        var skinMould = this.ResolveLocalSkinMould();
+        if (skinMould != null)
         {
-            if (this.lifetime.IsCancellationRequested || ex is OperationCanceledException)
+            await this.SetSkinMould(skinMould);
+        }
+
+        this.lifetime.Token.ThrowIfCancellationRequested();
+        this.SetReady(false);
+        var lobby = await this.Host.GetLobbyInfo();
+        await this.gameContext;
+
+        lock (this.gate)
+        {
+            if (this.state >= GuestLifetimeState.Stopping)
             {
-                this.started.TrySetCanceled(this.lifetime.Token);
-            }
-            else
-            {
-                this.started.TrySetException(ex);
+                throw new OperationCanceledException(this.lifetime.Token);
             }
 
-            if (!this.IsDisposed)
-            {
-                this.logger.Error(ex, "Guest lobby initialization failed");
-                this.RequestStop(false);
-            }
+            this.LobbyInfo = lobby;
+            this.state = GuestLifetimeState.Active;
+        }
+
+        this.lobbyLoop = this.RunLobbyLoopAsync().ContinueWith(
+            this.OnLobbyLoopCompletedAsync,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default).Unwrap();
+    }
+
+    private async Task OnJoinCompletedAsync(Task joining)
+    {
+        if (joining.IsCompletedSuccessfully)
+        {
+            this.started.TrySetResult();
+            return;
+        }
+
+        var exception = joining.Exception?.InnerException ?? new TaskCanceledException(joining);
+        var cancellationToken = this.lifetime.Token;
+        if (cancellationToken.IsCancellationRequested || joining.IsCanceled)
+        {
+            this.started.TrySetCanceled(cancellationToken);
+        }
+        else
+        {
+            this.started.TrySetException(exception);
+        }
+
+        // Shutdown joins this signal, so complete it before notifying the owner.
+        await this.gameContext;
+        if (!this.IsDisposed)
+        {
+            this.logger.Error(exception, "Guest lobby initialization failed");
+            this.RequestStop(false);
         }
     }
 
     private async Task RunLobbyLoopAsync()
     {
-        try
+        await Task.Delay(1, this.lifetime.Token);
+
+        while (true)
         {
-            await Task.Delay(1, this.lifetime.Token);
+            var lobby = await this.Host.GetLobbyInfo();
+            await this.gameContext;
+            this.lifetime.Token.ThrowIfCancellationRequested();
+            this.LobbyInfo = lobby;
 
-            while (true)
+            if (lobby.CanConnectServer)
             {
-                var lobby = await this.Host.GetLobbyInfo();
+                // Await the actual resource-producing operation. WaitAsync(token)
+                // would abandon a late stream without an owner.
+                var stream = await this.Host.GetServerStream();
                 await this.gameContext;
-                this.lifetime.Token.ThrowIfCancellationRequested();
-                this.LobbyInfo = lobby;
 
-                if (lobby.CanConnectServer)
+                lock (this.gate)
                 {
-                    // Await the actual resource-producing operation. WaitAsync(token)
-                    // would abandon a late stream without an owner.
-                    var stream = await this.Host.GetServerStream();
-                    await this.gameContext;
-
-                    lock (this.gate)
+                    if (this.state >= GuestLifetimeState.Stopping)
                     {
-                        if (this.state >= GuestLifetimeState.Stopping)
-                        {
-                            stream.Dispose();
-                            return;
-                        }
-
-                        try
-                        {
-                            this.Session = new GuestGameSession(
-                                this.Guid,
-                                lobby,
-                                stream,
-                                this.gameContext,
-                                returnToMenu =>
-                                {
-                                    if (returnToMenu)
-                                    {
-                                        this.RequestStop(true);
-                                    }
-                                    else
-                                    {
-                                        this.Quit();
-                                    }
-                                });
-                        }
-                        catch
-                        {
-                            try
-                            {
-                                stream.Dispose();
-                            }
-                            catch (Exception ex)
-                            {
-                                this.logger.Warning(
-                                    ex,
-                                    "Unclaimed game stream cleanup failed");
-                            }
-
-                            throw;
-                        }
+                        stream.Dispose();
+                        return;
                     }
 
-                    await this.Session.StartAsync();
-                    return;
+                    try
+                    {
+                        this.Session = new GuestGameSession(
+                            this.Guid,
+                            lobby,
+                            stream,
+                            this.gameContext,
+                            returnToMenu =>
+                            {
+                                if (returnToMenu)
+                                {
+                                    this.RequestStop(true);
+                                }
+                                else
+                                {
+                                    this.Quit();
+                                }
+                            });
+                    }
+                    catch
+                    {
+                        try
+                        {
+                            stream.Dispose();
+                        }
+                        catch (Exception ex)
+                        {
+                            this.logger.Warning(
+                                ex,
+                                "Unclaimed game stream cleanup failed");
+                        }
+
+                        throw;
+                    }
                 }
 
-                await Task.Delay(500, this.lifetime.Token);
-            }
-        }
-        catch (Exception ex)
-        {
-            if (this.IsDisposed)
-            {
+                await this.Session.StartAsync();
                 return;
             }
 
-            this.logger.Error(ex, "Guest lobby polling/game startup failed");
+            await Task.Delay(500, this.lifetime.Token);
+        }
+    }
+
+    private async Task OnLobbyLoopCompletedAsync(Task polling)
+    {
+        var exception = polling.Exception?.InnerException;
+        if (polling.IsCompletedSuccessfully)
+        {
+            return;
+        }
+
+        await this.gameContext;
+        if (!this.IsDisposed)
+        {
+            this.logger.Error(exception ?? new TaskCanceledException(polling),
+                "Guest lobby polling/game startup failed");
             this.RequestStop(true);
         }
     }
@@ -350,54 +370,54 @@ internal sealed class GuestClient(BaseNetworkConnection connection, Synchronizat
         this.lifetime.Cancel();
         this.Session?.Dispose();
         this.channel?.Dispose();
-        _ = this.FinishStopAsync();
+        _ = this.FinishStopAsync().ContinueWith(
+            this.OnStopCompleted,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
         return this.stopped.Task;
     }
 
     private async Task FinishStopAsync()
     {
+        await this.CleanupAsync(() => this.connection.DisposeAsync().AsTask(),
+            "QUIC shutdown").ConfigureAwait(false);
+
+        await this.ObserveShutdownAsync(this.started.Task, "lobby initialization during shutdown");
+
+        if (this.lobbyLoop != null)
+        {
+            await this.ObserveShutdownAsync(this.lobbyLoop, "lobby polling during shutdown");
+        }
+
+        // Stop again after joining startup to include resources published
+        // concurrently with the original stop request.
+        var session = this.Session;
+        if (session != null)
+        {
+            await this.CleanupAsync(() => session.DisposeAsync().AsTask(), "game session shutdown");
+        }
+
+        var channel = this.channel;
+        if (channel != null)
+        {
+            await this.CleanupAsync(() => channel.DisposeAsync().AsTask(), "lobby RPC shutdown");
+        }
+
+        this.Session = null;
+        this.channel = null;
+        this.Host = null;
+    }
+
+    private void OnStopCompleted(Task shutdown)
+    {
+        var exception = shutdown.Exception;
         try
         {
-            try
-            {
-                await this.connection.DisposeAsync().ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                this.logger.Warning(ex, "Guest QUIC shutdown failed");
-            }
-
-            await this.ObserveShutdownAsync(this.started.Task);
-
-            if (this.lobbyLoop != null)
-            {
-                await this.ObserveShutdownAsync(this.lobbyLoop);
-            }
-
-            // Stop again after joining startup to include resources published
-            // concurrently with the original stop request.
-            if (this.Session != null)
-            {
-                await this.Session.DisposeAsync();
-            }
-
-            if (this.channel != null)
-            {
-                await this.channel.DisposeAsync();
-            }
-
-            this.Session = null;
-            this.channel = null;
-            this.Host = null;
-        }
-        catch (Exception ex)
-        {
-            this.logger.Warning(ex, "Guest shutdown failed");
+            this.lifetime.Dispose();
         }
         finally
         {
-            this.lifetime.Dispose();
-
             lock (this.gate)
             {
                 this.state = GuestLifetimeState.Stopped;
@@ -405,22 +425,34 @@ internal sealed class GuestClient(BaseNetworkConnection connection, Synchronizat
 
             this.stopped.TrySetResult();
         }
+
+        if (exception != null)
+        {
+            this.logger.Warning(exception, "Guest shutdown failed");
+        }
     }
 
-    private async Task ObserveShutdownAsync(Task task)
-    {
-        try
-        {
-            await task.ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            this.logger.Debug(ex, "Guest operation ended during shutdown");
-        }
-    }
+    private Task CleanupAsync(Func<Task> cleanup, string operation)
+        => this.ObserveShutdownAsync(Task.CompletedTask.ContinueWith(
+            _ => cleanup(),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default).Unwrap(), operation, LogEventLevel.Warning);
+
+    private Task ObserveShutdownAsync(
+        Task task, string operation, LogEventLevel level = LogEventLevel.Debug)
+        => task.ContinueWith(
+            completed =>
+            {
+                if (completed.IsFaulted)
+                {
+                    this.logger.Write(level, completed.Exception,
+                        "Guest {Operation} failed", operation);
+                }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
 
     private string? ResolveLocalSkinMould()
     {
