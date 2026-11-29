@@ -14,7 +14,6 @@ using dc.ui;
 using dc.ui.debug;
 using DeadCellsMultiplayerX.Client.Session;
 using DeadCellsMultiplayerX.Client.UI.DebugTools.Stats;
-using DeadCellsMultiplayerX.Engine.Hooks.Client;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using Hashlink.Proxy.Clousre;
 using Hashlink.Proxy.Objects;
@@ -26,7 +25,7 @@ using ModCore.Utilities;
 /// <summary>
 /// 左上角联机状态面板
 /// </summary>
-public partial class DebugHUD : IEventReceiver, IClientDebugHookSink, IDisposable
+public partial class DebugHUD : IEventReceiver, IDisposable
 {
     private const long STATS_REFRESH_INTERVAL_MS = 200;
 
@@ -34,7 +33,7 @@ public partial class DebugHUD : IEventReceiver, IClientDebugHookSink, IDisposabl
 
     private static DebugHUD? instance;
 
-    private HookGroup? hookGroup;
+    private readonly HookGroup hookGroup = new();
     private bool? lastNetstatVisible;
 
     private readonly List<MetricBinding> metrics = [];
@@ -114,8 +113,7 @@ public partial class DebugHUD : IEventReceiver, IClientDebugHookSink, IDisposabl
 
     public DebugHUD()
     {
-        this.hookGroup = new HookGroup();
-        this.hookGroup.Add(ClientDebugHookBinding.Install(this));
+        this.RegisterHooks(this.hookGroup);
     }
 
     /// <summary>
@@ -126,8 +124,7 @@ public partial class DebugHUD : IEventReceiver, IClientDebugHookSink, IDisposabl
     /// <inheritdoc />
     public void Dispose()
     {
-        this.hookGroup?.Dispose();
-        this.hookGroup = null;
+        this.hookGroup.Dispose();
 
         if (ReferenceEquals(instance, this))
         {
@@ -135,90 +132,6 @@ public partial class DebugHUD : IEventReceiver, IClientDebugHookSink, IDisposabl
         }
 
         GC.SuppressFinalize(this);
-    }
-
-
-    private static void Hook_Console_ctor(HashlinkClosure orig, HashlinkObject self)
-    {
-        orig.DynamicInvoke(self);
-        var s = self.AsHaxe<dc.ui.Console>();
-        var ss = dc.ui.Console.Class;
-        ss.HIDE_UI = "FDMM_HIDE_UI".AsHaxeString();
-        ss.HIDE_DEBUG = "FDMM_HIDE_DEBUG".AsHaxeString();
-        ss.HIDE_CONSOLE = "FDMM_HIDE_CONSOLE".AsHaxeString();
-        s.activateDebug();
-    }
-
-    private static void Hook_LevelDisp_init(Hook__LevelDisp.orig___constructor__ orig, LevelDisp arg1, Level p, LevelMap map, ArrayObj parallaxInfo)
-    {
-        orig(arg1, p, map, parallaxInfo);
-        arg1.debug = new Graphics(null);
-        p.scroller.addChildAt(arg1.debug, Const.Class.DP_DEBUG);
-    }
-
-    private void HookGameOnDispose(Hook_Game.orig_onDispose orig, Game self)
-    {
-        orig(self);
-
-        if (this.Debug != null && !this.Debug.destroyed)
-        {
-            this.Debug.destroy();
-        }
-    }
-
-    private void Hook_DebugHud_initlogui(
-        Hook_DebugHud.orig_initLogsUi orig, DebugHud self)
-    {
-        orig(self);
-        self.logsFlow?.remove();
-        self.logsFlow = null;
-
-        this.metrics.Clear();
-        this.headerCached = string.Empty;
-        this.identityCached = string.Empty;
-        this.expectedEntityLimit = -1;
-
-        var flow = new Flow(self.root);
-        flow.set_minHeight(50);
-        flow.set_paddingLeft(10);
-        flow.set_paddingRight(10);
-        flow.set_paddingTop(5);
-        flow.set_paddingBottom(5);
-        flow.set_verticalSpacing(2);
-        flow.set_horizontalAlign(new FlowAlign.Left());
-        flow.set_verticalAlign(new FlowAlign.Middle());
-        flow.isVertical = true;
-        flow.set_backgroundTile(Tile.Class.fromColor(0, null, null, 0.4, null));
-        flow.set_visible(false);
-
-        self.logsFlow = flow;
-
-        self.logsTexts = new EnumValueMap();
-
-        this.headerText = new dc.h2d.Text(Assets.Class.font18, flow);
-        this.headerText.set_textColor(this.TextColor);
-        this.headerText.scaleX = 0.7;
-        this.headerText.scaleY = 0.7;
-
-        this.identityText = new dc.h2d.Text(Assets.Class.font18, flow);
-        this.identityText.set_textColor(this.TextColor);
-        this.identityText.scaleX = 0.7;
-        this.identityText.scaleY = 0.7;
-
-        this.metricsFlow = new Flow(flow)
-        {
-            isVertical = true
-        };
-        this.metricsFlow.set_verticalSpacing(1);
-        this.metricsFlow.set_horizontalAlign(new FlowAlign.Left());
-        this.metricsFlow.set_visible(false);
-
-        this.BuildMetrics(this.metricsFlow);
-
-        self.onResize();
-
-        Logger.Information(
-            "Net stats panel built: metrics={MetricCount}", this.metrics.Count);
     }
 
     /// <summary>
@@ -301,77 +214,6 @@ public partial class DebugHUD : IEventReceiver, IClientDebugHookSink, IDisposabl
         }
 
         return map;
-    }
-
-    private void Hook_DebugHud_initialize(
-        Hook__DebugHud.orig___constructor__ orig, DebugHud arg1)
-    {
-        orig(arg1);
-        arg1.root.set_visible(true);
-    }
-
-    private void Hook_DebugHud_postUpdate(
-        Hook_DebugHud.orig_postUpdate orig, DebugHud self)
-    {
-        this.UpdateNetStats(self);
-
-        if (!self.root.visible || Game.Class.ME == null || Game.Class.ME.curLevel == null)
-        {
-            return;
-        }
-
-        Level currentLevel = Game.Class.ME.curLevel;
-
-        virtual_cx_cy_gx_gy_sx_sy_ mouseData = currentLevel.getMouse();
-        if (mouseData != null)
-        {
-            LevelMap levelMap = currentLevel.map;
-            Room currentRoom = levelMap.getRoomAt(mouseData.cx, mouseData.cy);
-
-            if (currentRoom != null)
-            {
-                var roomX = mouseData.cx - currentRoom.x;
-                var roomY = mouseData.cy - currentRoom.y;
-                self.mouse.set_text($"pixel={mouseData.sx}, {mouseData.sy} / case={mouseData.cx}, {mouseData.cy} / room={roomX}, {roomY}".AsHaxeString());
-            }
-        }
-
-        var fxAlloc = currentLevel.fx.pool.nalloc;
-
-        var activeCritters = currentLevel.countActiveCritters();
-        var totalCritters = currentLevel.critters.length;
-
-        var splattersCount = currentLevel.splatters.length;
-
-        self.statsText.set_text($"fx={fxAlloc} critters={activeCritters}/{totalCritters} splatters={splattersCount}".AsHaxeString());
-
-        var visibleLights = PointLight.Class.nvisible;
-        var updatedLights = PointLight.Class.nupdated;
-        self.lights.set_text($"lights: nvisible={visibleLights} nupdated={updatedLights}".AsHaxeString());
-
-        var mobsLeft = currentLevel.get_mobsLeftCount();
-        var totalMobs = currentLevel.get_totalMobCount();
-        self.mobs.set_text($"Mobs count={mobsLeft}/{totalMobs} (exclude malaise spawned)".AsHaxeString());
-
-        var averageFPS = self.fpsAverage.getAverage();
-        self.fpsValueText.updateValue(averageFPS);
-
-        var drawCalls = Boot.Class.ME.engine.drawCalls;
-        self.drawCallsValueText.updateValue(drawCalls);
-
-        var visibleObjects = ObjectHelper.Class.getVisibleObjectsCount(self.graphicsObjects);
-        var totalObjects = self.graphicsObjects.length;
-        var culledObjects = totalObjects - visibleObjects;
-        self.objectVisibilityText.set_text($"Object visible: {visibleObjects} Object culled: {culledObjects}".AsHaxeString());
-
-        var tileCount = self.getTileGroupTileCount();
-        self.tileGroupCountText.set_text($"TileGroup count: {tileCount}".AsHaxeString());
-
-        var textureCount = MemoryManagerExtender.Class.getTexturesCount(Boot.Class.ME.engine.mem);
-        self.textureCountText.updateValue(textureCount);
-
-        var textureMemoryKB = (int)(MemoryManagerExtender.Class.getTextureMemoryUsed(Boot.Class.ME.engine.mem) / 1000.0);
-        self.textureMemText.updateValue(textureMemoryKB);
     }
 
     /// <summary>

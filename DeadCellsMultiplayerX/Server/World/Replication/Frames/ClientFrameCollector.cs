@@ -97,7 +97,7 @@ internal sealed class ClientFrameCollector
     private readonly List<string> pendingRemoved = [];
 
     /// <summary>
-    /// 客户端上传帧中携带的动作命令；由 ServerSession 接到动作分发器。
+    /// 客户端上传帧中携带的动作命令；由当前世界的 Hero 组件订阅。
     /// </summary>
     public event Action<string, IReadOnlyList<HeroCommandMessage>>? CommandsReceived;
 

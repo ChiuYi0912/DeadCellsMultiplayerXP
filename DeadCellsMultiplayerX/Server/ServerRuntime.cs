@@ -1,6 +1,7 @@
 namespace DeadCellsMultiplayerX.Server;
 
 using dc;
+using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Server.Integration.Hooks;
 using DeadCellsMultiplayerX.Server.Session;
 using DeadCellsMultiplayerX.Server.World;
@@ -10,7 +11,9 @@ using ModCore.Events.Interfaces.Game;
 using ModCore.Utilities;
 using Serilog;
 
-internal sealed class ServerRuntime : Module<ServerRuntime>,
+internal sealed partial class ServerRuntime : Module<ServerRuntime>,
+    IServerLifecycleHookHost,
+    IServerLevelHookHost,
     IOnBeforeGameInit,
     IOnGameExit,
     IDisposable
@@ -35,7 +38,7 @@ internal sealed class ServerRuntime : Module<ServerRuntime>,
 
     private readonly string savePath = Path.GetTempFileName();
     private static readonly ILogger Log = Serilog.Log.ForContext("SourceContext", "ServerRuntime");
-    private ServerHookBootstrap? hookBootstrap;
+    private readonly HookGroup hooks = new();
     private Task? sessionTask;
     private Task? shutdownTask;
 
@@ -101,8 +104,7 @@ internal sealed class ServerRuntime : Module<ServerRuntime>,
         this.GameThread = Thread.CurrentThread;
 
         // Hook 必须在读取配置前就位，保持与原 ServerRuntime.Init 的顺序一致。
-        this.hookBootstrap = new ServerHookBootstrap(this);
-        this.hookBootstrap.Install();
+        ServerHookBootstrap.Install(this, this.hooks);
 
         // 避免影响本地配置
         var options = Options.Class.load();
@@ -162,18 +164,7 @@ internal sealed class ServerRuntime : Module<ServerRuntime>,
                 await this.sessionTask;
             await session.GameContext;
         }
-        try
-        {
-            this.hookBootstrap?.Dispose();
-        }
-        catch (Exception ex)
-        {
-            Log.Error(ex, "Server hook dispose failed");
-        }
-        finally
-        {
-            this.hookBootstrap = null;
-            AppDomain.CurrentDomain.ProcessExit -= this.OnProcessExit;
-        }
+        this.hooks.Dispose();
+        AppDomain.CurrentDomain.ProcessExit -= this.OnProcessExit;
     }
 }

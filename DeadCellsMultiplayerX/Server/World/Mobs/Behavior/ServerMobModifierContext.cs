@@ -15,7 +15,7 @@ internal sealed class ServerMobModifierContext(
     long tick,
     ServerEntityRegistry entities,
     Func<int> getEpoch, Func<long> getTime,
-    ServerTeamManager teams,
+    ServerHeroManager heroes,
     IServerMobAttackRouter attacks,
     IServerMobEventOutbox events) : IMobModifierContext
 {
@@ -39,7 +39,7 @@ internal sealed class ServerMobModifierContext(
     /// <summary>
     /// Ghost 队伍管理器。
     /// </summary>
-    public ServerTeamManager Teams { get; } = teams;
+    public ServerHeroManager Heroes { get; } = heroes;
 
     /// <summary>
     /// 服务端 mob 攻击释放路由。
@@ -59,9 +59,9 @@ internal sealed class ServerMobModifierContext(
             return (T)(object)this.Entities;
         }
 
-        if (typeof(T) == typeof(ServerTeamManager))
+        if (typeof(T) == typeof(ServerHeroManager))
         {
-            return (T)(object)this.Teams;
+            return (T)(object)this.Heroes;
         }
 
         if (typeof(T) == typeof(IServerMobAttackRouter))

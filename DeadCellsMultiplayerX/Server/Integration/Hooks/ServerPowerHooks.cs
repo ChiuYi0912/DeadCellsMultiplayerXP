@@ -1,14 +1,18 @@
 namespace DeadCellsMultiplayerX.Server.Integration.Hooks;
 
+using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using dc;
-using DeadCellsMultiplayerX.Engine.Hooks.Server;
 
 /// <summary>
 /// Power Hook 路由：清理 owner 已销毁的 Ghost Power。
 /// </summary>
-internal sealed class ServerPowerHookRouter : IServerPowerHookSink
+internal sealed class ServerPowerHooks
 {
-    public void OnUpdate(Hook_Power.orig_update orig, Power self)
+    internal void RegisterHooks(HookGroup group) => group.Subscribe(
+            () => Hook_Power.update += this.Hook_Power_update,
+            () => Hook_Power.update -= this.Hook_Power_update);
+
+    private void Hook_Power_update(Hook_Power.orig_update orig, Power self)
     {
         if (self == null)
         {

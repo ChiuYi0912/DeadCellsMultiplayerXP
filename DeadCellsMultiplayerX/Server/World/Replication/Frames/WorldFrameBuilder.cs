@@ -2,7 +2,6 @@ namespace DeadCellsMultiplayerX.Server.World.Replication.Frames;
 
 using DeadCellsMultiplayerX.Contracts.EntityEvents;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Server.World;
 using DeadCellsMultiplayerX.Server.World.Replication.Areas;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using Serilog;
@@ -40,7 +39,7 @@ internal sealed class WorldFrameBuilder
     /// <summary>
     /// 本帧待广播的英雄动作
     /// </summary>
-    private readonly ServerActorRuntime ghosts;
+    private readonly IServerHeroFrameSource heroes;
 
     /// <summary>
     /// 服务端动态关卡区域
@@ -68,15 +67,16 @@ internal sealed class WorldFrameBuilder
     public WorldFrameBuilder(
         ClientFrameCollector collector,
         EntityFrameBuilder entityBuilder,
-        ServerActorRuntime ghosts,
+        IServerHeroFrameSource heroes,
+        IServerEntityEventSource entityEvents,
         ServerLevelAreaAffectRegistry areaAffects)
     {
         this.collector = collector;
         this.entityBuilder = entityBuilder;
-        this.ghosts = ghosts;
+        this.heroes = heroes;
         this.areaAffects = areaAffects;
 
-        this.RegisterEventSource(ghosts);
+        this.RegisterEventSource(entityEvents);
     }
 
     /// <summary>
@@ -237,7 +237,7 @@ internal sealed class WorldFrameBuilder
     /// </summary>
     private WorldFrame BuildFrame(long serverTimeMs)
     {
-        this.ghosts.SyncEquipment();
+        this.heroes.SyncEquipment();
 
         var entities = this.entityBuilder.Collect(serverTimeMs);
         List<(IServerEntityEventSource Source, int Count)> pending = [];
@@ -252,7 +252,7 @@ internal sealed class WorldFrameBuilder
             Entities = entities.Entities,
             SpawnedEntities = entities.Spawned,
             DespawnedEntities = entities.Despawned,
-            HeroEvents = this.ghosts.PeekHeroEvents(),
+            HeroEvents = this.heroes.PeekHeroEvents(),
             AreaAffects = this.areaAffects.Collect(serverTimeMs),
             EntityEvents = this.CollectEntityEvents(pending),
         };
@@ -260,7 +260,7 @@ internal sealed class WorldFrameBuilder
         // Native reads finish before any queue is consumed.
         this.entityBuilder.Commit(serverTimeMs, entities);
         this.collector.CommitChanges(frame.Spawned.Count, frame.Despawned.Count);
-        this.ghosts.CommitHeroEvents(frame.HeroEvents.Count);
+        this.heroes.CommitHeroEvents(frame.HeroEvents.Count);
         foreach (var (source, count) in pending)
         {
             source.CommitEntityEvents(count);

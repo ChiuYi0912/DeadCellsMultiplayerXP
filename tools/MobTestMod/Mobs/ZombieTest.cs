@@ -1,6 +1,7 @@
 namespace DeadCellsMultiplayerX.Tools.MobTestMod.Mobs;
 
 using System;
+using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -23,14 +24,34 @@ using HaxeProxy.Runtime;
 using ModCore.Utilities;
 using DeadCellsMultiplayerX.Tools.MobTestMod.Utilities;
 
-public class ZombieTest : MobTestBase<Zombie>
+public class ZombieTest : MobTestBase<Zombie>, IDisposable
 {
+    private readonly HookGroup hooks = new();
+    private bool initialized;
+
     private readonly ConditionalWeakTable<Zombie, OldMobSkill> skills = new();
 
     public override void InitHook()
     {
-        Hook_Zombie.fixedUpdate += Hook_Zombie_fixedUpdate;
-        Hook_Zombie.initSkills += Hook_Zombie_initSkills;
+        if (this.initialized)
+        {
+            return;
+        }
+        this.initialized = true;
+        this.hooks.Subscribe(
+            () => Hook_Zombie.fixedUpdate += Hook_Zombie_fixedUpdate,
+            () => Hook_Zombie.fixedUpdate -= Hook_Zombie_fixedUpdate);
+        this.hooks.Subscribe(
+            () => Hook_Zombie.initSkills += Hook_Zombie_initSkills,
+            () => Hook_Zombie.initSkills -= Hook_Zombie_initSkills);
+    }
+
+    public override void DisposeHook() => this.Dispose();
+
+    public void Dispose()
+    {
+        this.hooks.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     private void Hook_Zombie_initSkills(Hook_Zombie.orig_initSkills orig, Zombie self)

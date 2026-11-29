@@ -3,14 +3,18 @@ namespace DeadCellsMultiplayerX;
 using DeadCellsMultiplayerX.Diagnostics;
 using System.Runtime.ExceptionServices;
 using dc;
+using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using ModCore.Events.Interfaces.Game;
 using DeadCellsMultiplayerX.Composition;
 using ModCore.Events.Interfaces;
 using ModCore.Mods;
 using ModCore.Modules;
 using ModCore.Utilities;
 
-internal sealed class ModEntry(ModInfo info) : ModBase(info), IOnAfterLoadingAssets
+internal sealed class ModEntry(ModInfo info) : ModBase(info), IOnAfterLoadingAssets, IOnGameExit, IDisposable
 {
+    private readonly HookGroup hooks = new();
+
     public static ModEntry Instance { get; private set; } = null!;
     /// <summary>
     /// 初始化
@@ -39,8 +43,18 @@ internal sealed class ModEntry(ModInfo info) : ModBase(info), IOnAfterLoadingAss
 
         //可以捕获到奇怪的报错
 #if DEBUG
-        Hook_Boot.mainLoop += this.Hook_Boot_mainLoop;
+        this.hooks.Subscribe(
+            () => Hook_Boot.mainLoop += this.Hook_Boot_mainLoop,
+            () => Hook_Boot.mainLoop -= this.Hook_Boot_mainLoop);
 #endif
+    }
+
+    void IOnGameExit.OnGameExit() => this.Dispose();
+
+    public void Dispose()
+    {
+        this.hooks.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     private void TaskScheduler_UnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)

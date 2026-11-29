@@ -1,37 +1,46 @@
 namespace DeadCellsMultiplayerX.Client.Integration.Hooks;
 
+using DeadCellsMultiplayerX.Client.Integration.Events;
+using DeadCellsMultiplayerX.Client.UI.DebugTools;
 using DeadCellsMultiplayerX.Diagnostics;
-using dc;
+using DeadCellsMultiplayerX.Engine.Adapters.Levels;
+using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using HaxeProxy.Runtime;
+using ModCore.Events;
+using ModCore.Utilities;
+using Serilog;
 using dc.cine;
 using dc.en;
 using dc.level;
 using dc.pr;
 using dc.tool;
-using DeadCellsMultiplayerX.Client.Integration.Events;
-using DeadCellsMultiplayerX.Client.UI.DebugTools;
-using DeadCellsMultiplayerX.Engine.Adapters.Levels;
-using HaxeProxy.Runtime;
-using ModCore.Events;
-using ModCore.Utilities;
-using Serilog;
+using dc;
 
-internal sealed class GuestGameHookAdapter(
-    ILogger logger,
-    Func<bool> isStopping,
-    Func<bool> isInitialLoading,
-    Func<string?> authorizedLevelId,
-    Func<string, Task> submitLevelVote,
-    Func<LevelTransition, string, (long Generation, Game Game)?> tryBeginLevelTransition,
-    Action<long, LevelTransition, Game, string> onLevelConstructed,
-    Action quit) : IDisposable
+internal sealed class GuestGameHookAdapter(IGuestGameHookHost host, ILogger logger) : IDisposable
 {
-    private readonly ILogger logger = logger
-            ?? throw new ArgumentNullException(nameof(logger));
-    private readonly Action quit = quit
-            ?? throw new ArgumentNullException(nameof(quit));
+    private readonly IGuestGameHookHost host = host;
+    private readonly ILogger logger = logger;
     private Game? ownedGame;
     private HlAction<Hero>? heroInitialized;
 
+    internal void RegisterHooks(HookGroup group)
+    {
+        group.Subscribe(
+            () => Hook_Game.onDispose += this.Hook_Game_onDispose,
+            () => Hook_Game.onDispose -= this.Hook_Game_onDispose);
+
+        group.Subscribe(
+            () => Hook_Game.init += this.Hook_Game_init,
+            () => Hook_Game.init -= this.Hook_Game_init);
+
+        group.Subscribe(
+            () => Hook_LevelTransition.loadNewLevel += Hook_LevelTransition_loadNewLevel,
+            () => Hook_LevelTransition.loadNewLevel -= Hook_LevelTransition_loadNewLevel);
+
+        group.Subscribe(
+            () => Hook__LevelTransition.__constructor__ += this.Hook__LevelTransition___constructor__,
+            () => Hook__LevelTransition.__constructor__ -= this.Hook__LevelTransition___constructor__);
+    }
     public void Dispose() => this.RemovePreviousSignal();
 
     private void RemovePreviousSignal()
@@ -53,10 +62,10 @@ internal sealed class GuestGameHookAdapter(
         }
     }
 
-    public void GameInit(Hook_Game.orig_init orig, Game self)
+    private void Hook_Game_init(Hook_Game.orig_init orig, Game self)
     {
         orig(self);
-        if (isStopping())
+        if (this.host.IsStopping)
         {
             return;
         }
@@ -67,7 +76,7 @@ internal sealed class GuestGameHookAdapter(
         self.infection.destroy();
         this.heroInitialized = new HlAction<Hero>(hero =>
         {
-            if (!isStopping() && this.ownedGame == self)
+            if (!this.host.IsStopping && this.ownedGame == self)
             {
                 EventSystem.BroadcastEvent<IOnLocalHeroInitDone, Hero>(hero);
             }
@@ -81,7 +90,7 @@ internal sealed class GuestGameHookAdapter(
 #endif
     }
 
-    public void GameDispose(Hook_Game.orig_onDispose orig, Game self)
+    private void Hook_Game_onDispose(Hook_Game.orig_onDispose orig, Game self)
     {
         var ownsGame = this.ownedGame == self;
         if (ownsGame)
@@ -94,14 +103,14 @@ internal sealed class GuestGameHookAdapter(
         {
             // cleanUser before the initial launch disposes an unowned game.
             // Disposing our own game, even while it is loading, is an exit.
-            if (ownsGame && !isStopping())
+            if (ownsGame && !this.host.IsStopping)
             {
-                this.quit();
+                this.host.Quit();
             }
         }
     }
 
-    public void LevelTransitionCtor(
+    private void Hook__LevelTransition___constructor__(
         Hook__LevelTransition.orig___constructor__ orig,
         LevelTransition self,
         String mainId,
@@ -110,7 +119,7 @@ internal sealed class GuestGameHookAdapter(
         CPoint heroPosAfterBossRuneReload,
         Ref<bool> noLoadingData)
     {
-        if (mainId is null || isStopping() || isInitialLoading())
+        if (mainId is null || this.host.IsStopping || this.host.IsInitialLoading)
         {
             // Saved-game entry and sub-levels keep their native path.
             orig(self, mainId, map, linkId, heroPosAfterBossRuneReload, noLoadingData);
@@ -118,7 +127,7 @@ internal sealed class GuestGameHookAdapter(
         }
 
         var levelId = mainId.ToString() ?? string.Empty;
-        var authorized = authorizedLevelId();
+        var authorized = this.host.AuthorizedLevelId;
         if (authorized == null)
         {
             _ = this.SubmitVoteAsync(levelId);
@@ -130,17 +139,17 @@ internal sealed class GuestGameHookAdapter(
             this.logger.Warning("Ignoring unauthorized level: {LevelId}; expected {Authorized}", levelId, authorized);
             return;
         }
-        var context = tryBeginLevelTransition(self, levelId);
+        var context = this.host.TryBeginLevelTransition(self, levelId);
         if (context == null)
         {
             return;
         }
 
         orig(self, mainId, map, linkId, heroPosAfterBossRuneReload, noLoadingData);
-        onLevelConstructed(context.Value.Generation, self, context.Value.Game, levelId);
+        this.host.OnLevelConstructed(context.Value.Generation, self, context.Value.Game, levelId);
     }
 
-    public static void LevelTransition_loadNewLevel(
+    private static void Hook_LevelTransition_loadNewLevel(
         Hook_LevelTransition.orig_loadNewLevel _, LevelTransition self)
         => NativeLevelTransition.Load(self);
 
@@ -148,9 +157,9 @@ internal sealed class GuestGameHookAdapter(
     {
         try
         {
-            await submitLevelVote(levelId);
+            await this.host.SubmitLevelVote(levelId);
         }
-        catch (Exception ex) when (isStopping())
+        catch (Exception ex) when (this.host.IsStopping)
         {
             this.logger.Debug(ex, "Level vote canceled during exit");
         }

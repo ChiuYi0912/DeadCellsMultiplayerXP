@@ -1,28 +1,53 @@
 namespace DeadCellsMultiplayerX.Client.Integration.Hooks;
 
-using System.Diagnostics;
-using dc.tool;
+using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using Hashlink.Proxy.Clousre;
 using ModCore.Utilities;
+using ModCore;
+using System.Diagnostics;
+using dc.tool;
 
-
-internal sealed class GuestSaveHookAdapter(Func<byte[]?> saveData)
+internal sealed class GuestSaveHookAdapter(IGuestSaveHookHost host)
 {
-    private readonly Func<byte[]?> saveData = saveData
-            ?? throw new ArgumentNullException(nameof(saveData));
+    private readonly IGuestSaveHookHost host = host;
 
-    public static void Save(Hook__Save.orig_save _, dc.User __, bool ___)
+    internal void RegisterHooks(HookGroup group)
+    {
+        group.Subscribe(
+            () => Hook__Save.save += Hook__Save_save,
+            () => Hook__Save.save -= Hook__Save_save);
+
+        group.Subscribe(
+            () => Hook__File.getBytes += this.Hook__File_getBytes,
+            () => Hook__File.getBytes -= this.Hook__File_getBytes);
+
+        if (GameInfo.Platform == GameInfo.PlatformKind.Steam)
+        {
+            group.Add(new RawHookLease(
+                ModCore.Modules.HashlinkHooks.Instance.CreateHook(
+                    "tool.$File",
+                    "getSteamCloudStatus",
+                    GuestSaveHookAdapter.Hook__File_getSteamCloudStatus)));
+
+            group.Add(new RawHookLease(
+                ModCore.Modules.HashlinkHooks.Instance.CreateHook(
+                    "tool.$File",
+                    "saveSteamCloudStatus",
+                    GuestSaveHookAdapter.Hook__File_saveSteamCloudStatus)));
+        }
+    }
+    private static void Hook__Save_save(Hook__Save.orig_save _, dc.User __, bool ___)
     {
     }
 
-    public dc.haxe.io.Bytes FileGetBytes(
+    private dc.haxe.io.Bytes Hook__File_getBytes(
         Hook__File.orig_getBytes orig,
         dc.String file)
     {
         var fn = file.ToString();
         if (fn.StartsWith("user", StringComparison.Ordinal))
         {
-            var data = this.saveData();
+            var data = this.host.SaveData;
             Debug.Assert(data != null);
 
             var bytes = dc.haxe.io.Bytes.Class.alloc(data.Length);
@@ -33,9 +58,9 @@ internal sealed class GuestSaveHookAdapter(Func<byte[]?> saveData)
         return orig(file);
     }
 
-    public static bool? GetSteamCloudStatus(HashlinkClosure _) => null;
+    private static bool? Hook__File_getSteamCloudStatus(HashlinkClosure _) => null;
 
-    public static void SaveSteamCloudStatus(HashlinkClosure _)
+    private static void Hook__File_saveSteamCloudStatus(HashlinkClosure _)
     {
     }
 }

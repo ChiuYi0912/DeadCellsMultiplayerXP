@@ -13,6 +13,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../../DeadCellsMultiplayerX/Engine/Hooks/Shared/HookGroup.cs" Link="Hooks/HookGroup.cs" />
+    <Compile Include="../../DeadCellsMultiplayerX/Engine/Hooks/Shared/HookLease.cs" Link="Hooks/HookLease.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="DeadCellsCoreModding.MDK" Version="1.0.1" />
   </ItemGroup>
 </Project>

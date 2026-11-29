@@ -8,8 +8,7 @@ internal sealed class SpawnSynchronizer(ClientFrameCollector frames)
 
     public void Sync(ServerHero hero)
     {
-        var ghost = hero.Ghost;
-        if (ghost == null)
+        if (!hero.IsAlive)
         {
             return;
         }
@@ -23,11 +22,11 @@ internal sealed class SpawnSynchronizer(ClientFrameCollector frames)
         _ = hero.Loadout.Apply(spawn.Loadout);
 
         if (spawn.Loadout != null
-            && (ghost.Hero.brutalityTier != spawn.Loadout.BrutalityTier
-                || ghost.Hero.survivalTier != spawn.Loadout.SurvivalTier
-                || ghost.Hero.tacticTier != spawn.Loadout.TacticTier))
+            && (hero.Hero.brutalityTier != spawn.Loadout.BrutalityTier
+                || hero.Hero.survivalTier != spawn.Loadout.SurvivalTier
+                || hero.Hero.tacticTier != spawn.Loadout.TacticTier))
         {
-            ghost.SetTiers(
+            hero.SetTiers(
                 spawn.Loadout.BrutalityTier,
                 spawn.Loadout.SurvivalTier,
                 spawn.Loadout.TacticTier);
@@ -40,14 +39,14 @@ internal sealed class SpawnSynchronizer(ClientFrameCollector frames)
 
         if (spawn.Loadout != null)
         {
-            _ = ghost.Inventory.EquipLoadout(spawn.Loadout);
+            _ = hero.Inventory.EquipLoadout(spawn.Loadout);
         }
 
         hero.MarkSpawnApplied(spawn.Version);
     }
 
     /// <summary>
-    /// 同步当前世界中所有 ServerHeroCombatProxy
+    /// 同步当前世界中所有 ServerHero
     /// </summary>
     public void SyncAll(IEnumerable<ServerHero> heroes)
     {

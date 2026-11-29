@@ -84,19 +84,16 @@ internal sealed partial class GuestGameSession
             this.eventsRegistered = false;
         }
 
-        this.Cleanup(this.localActions.Dispose, "action recorder");
+        this.localActions.Dispose();
         this.Cleanup(this.ReleaseWorld, "replicated world");
 
         // World teardown still needs the mob/death hooks and their world lookup.
-        this.Cleanup(() => this.sessionHooks?.Dispose(), "session hooks");
-        this.sessionHooks = null;
-        this.Cleanup(() => this.gameHookAdapter?.Dispose(), "game signal");
-        this.gameHookAdapter = null;
+        this.sessionHooks.Dispose();
 
         this.Cleanup(this.Combat.ClearDeathPermissions, "death permissions");
         this.Cleanup(this.Uploader.Clear, "upload buffer");
 
-        this.Cleanup(() => this.debugHud?.Dispose(), "debug HUD");
+        this.debugHud?.Dispose();
         this.debugHud = null;
 
         await this.CleanupAsync(this.Clock.CompleteAsync, "clock sample");

@@ -221,7 +221,7 @@ internal sealed class ServerSession : IEventReceiver, IOnFrameUpdate,
         this.timeSystem.Tick();
         try
         {
-            var frame = this.worlds?.CurrentWorld?.Tick(dt, this.ConnectedGuestIds);
+            var frame = this.worlds?.CurrentWorld?.Tick(dt);
             if (frame != null)
             {
                 foreach (var guest in this.guests.Values.ToArray())

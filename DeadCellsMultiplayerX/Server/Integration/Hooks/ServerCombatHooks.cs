@@ -1,20 +1,24 @@
 namespace DeadCellsMultiplayerX.Server.Integration.Hooks;
 
+using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using dc;
 using dc.en;
 using dc.tool.atk;
-using DeadCellsMultiplayerX.Engine.Hooks.Server;
 using Serilog;
 
 /// <summary>
-/// 战斗结算 Hook 路由。
+/// 战斗结算 Hook 注册与原生回调。
 /// </summary>
-internal sealed class ServerCombatHookRouter : IServerCombatHookSink
+internal sealed class ServerCombatHooks
 {
-    private static readonly ILogger Logger =
-        Log.ForContext("SourceContext", "ServerCombatHookRouter");
+    internal void RegisterHooks(HookGroup group) => group.Subscribe(
+            () => Hook__AttackUtils.applyHitResult += this.Hook__AttackUtils_applyHitResult,
+            () => Hook__AttackUtils.applyHitResult -= this.Hook__AttackUtils_applyHitResult);
 
-    public void OnApplyHitResult(
+    private static readonly ILogger Logger =
+        Log.ForContext("SourceContext", "ServerCombatHooks");
+
+    private void Hook__AttackUtils_applyHitResult(
         Hook__AttackUtils.orig_applyHitResult orig,
         AttackData atk,
         Entity target)

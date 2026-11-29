@@ -1,17 +1,14 @@
 namespace DeadCellsMultiplayerX.Server.World.Heroes;
 
-using dc;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Networking.HeroMessages;
 using DeadCellsMultiplayerX.Server.World.Heroes.Actions;
 
 /// <summary>
-/// 服务端 Ghost 世界
+/// 服务端动作的 epoch、事件编号与待广播结果；不持有 Hero。
 /// </summary>
 internal sealed class ServerActorState
 {
-    private readonly Dictionary<string, ServerHero> actors = [with(StringComparer.Ordinal)];
-
     private readonly HeroEventJournal events = new();
 
     private long nextEventId;
@@ -45,65 +42,6 @@ internal sealed class ServerActorState
     }
 
     /// <summary>
-    /// 实际持有 ServerHeroCombatProxy 的数量
-    /// </summary>
-    public int Count => this.actors.Values.Count(actor => actor.Ghost != null);
-
-    /// <summary>
-    /// 全部客户端 Hero，供 spawn 同步遍历
-    /// </summary>
-    public IReadOnlyCollection<ServerHero> Actors => this.actors.Values;
-
-    /// <summary>
-    /// 按 guid 查找
-    /// </summary>
-    public ServerHero? Find(string guid)
-    {
-        if (string.IsNullOrEmpty(guid))
-        {
-            return null;
-        }
-
-        return this.actors.TryGetValue(guid, out var hero) ? hero : null;
-    }
-
-    /// <summary>
-    /// 按底层可命中实体反查 Hero。
-    /// </summary>
-    public ServerHero? FindByHero(Entity? entity)
-    {
-        if (entity == null)
-        {
-            return null;
-        }
-
-        foreach (var hero in this.actors.Values)
-        {
-            if (ReferenceEquals(hero.Ghost?.Hero, entity))
-            {
-                return hero;
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// 获取或创建客户端 Hero
-    /// </summary>
-    public ServerHero GetOrCreate(string guid)
-    {
-        if (this.actors.TryGetValue(guid, out var hero))
-        {
-            return hero;
-        }
-
-        hero = new ServerHero(guid);
-        this.actors[guid] = hero;
-        return hero;
-    }
-
-    /// <summary>
     /// 开始新 epoch
     /// </summary>
     public void BeginEpoch(int epoch)
@@ -113,34 +51,12 @@ internal sealed class ServerActorState
     }
 
     /// <summary>
-    /// 清空 ServerHeroCombatProxy 与事件
+    /// 清空当前 epoch 的待广播事件。
     /// </summary>
     public void Reset()
     {
-        foreach (var hero in this.actors.Values)
-        {
-            hero.Dispose();
-        }
-
-        this.actors.Clear();
         this.events.Clear();
         this.nextEventId = 0;
-    }
-
-    /// <summary>
-    /// 断线清理
-    /// </summary>
-    public void RemoveGuest(string guid)
-    {
-        if (string.IsNullOrEmpty(guid))
-        {
-            return;
-        }
-
-        if (this.actors.Remove(guid, out var hero))
-        {
-            hero.Dispose();
-        }
     }
 
     /// <summary>

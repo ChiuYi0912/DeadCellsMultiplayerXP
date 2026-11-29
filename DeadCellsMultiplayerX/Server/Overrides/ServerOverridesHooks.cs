@@ -10,10 +10,8 @@ using DeadCellsMultiplayerX.Server.Overrides.Weapons;
 
 internal static class ServerOverridesHooks
 {
-    public static IDisposable Install()
+    public static void Register(HookGroup hooks)
     {
-        var hooks = new HookGroup();
-
         MultiplayerWeaponsHooks.Register(hooks);
         ServerWeaponsHooks.Register(hooks);
 
@@ -23,6 +21,5 @@ internal static class ServerOverridesHooks
         MultiplayerActiveSkillsHooks.Register(hooks);
         ServerActiveSkillsHooks.Register(hooks);
 
-        return hooks;
     }
 }

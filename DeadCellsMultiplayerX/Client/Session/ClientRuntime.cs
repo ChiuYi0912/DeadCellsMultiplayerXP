@@ -1,25 +1,19 @@
 namespace DeadCellsMultiplayerX.Client.Session;
 
-using DeadCellsMultiplayerX.Diagnostics;
-using dc.en;
+using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using dc.pr;
-using dc.shader;
-using DeadCellsMultiplayerX.Client.Integration.Events;
-using DeadCellsMultiplayerX.Client.Integration.Hooks;
 using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Client.Session.Host;
 using DeadCellsMultiplayerX.Client.UI;
-using DeadCellsMultiplayerX.Engine.Hooks.Client;
 using DeadCellsMultiplayerX.Foundation.Processes;
 using DeadCellsMultiplayerX.Networking.Transport.Quic;
 using Hashlink.Virtuals;
 using HaxeProxy.Runtime;
 using ModCore;
-using ModCore.Events;
 using ModCore.Utilities;
 using Microsoft.VisualStudio.Threading;
 
-internal sealed partial class ClientRuntime : Module<ClientRuntime>, IClientLifecycleHookSink
+internal sealed partial class ClientRuntime : Module<ClientRuntime>
 {
     /// <summary>
     /// 服务端 Worker 启动器；由 Composition 注入
@@ -29,7 +23,7 @@ internal sealed partial class ClientRuntime : Module<ClientRuntime>, IClientLife
     /// <summary>
     /// 进程级 Hook 的租约
     /// </summary>
-    private ClientHookBootstrap? hookBootstrap;
+    private readonly HookGroup hooks = new();
 
     private readonly SemaphoreSlim startGate = new(1, 1);
     private CancellationTokenSource? pendingStart;
@@ -55,38 +49,13 @@ internal sealed partial class ClientRuntime : Module<ClientRuntime>, IClientLife
     {
         this.serverProcessLauncher = launcher;
 
-        this.hookBootstrap = new ClientHookBootstrap(this);
         AppDomain.CurrentDomain.ProcessExit += this.OnProcessExit;
+        this.RegisterHooks(this.hooks);
     }
 
     private void OnProcessExit(object? sender, EventArgs e)
     {
-        this.hookBootstrap?.Dispose();
-        this.hookBootstrap = null;
-    }
-
-    private static void Hook_Hero_postUpdate(Hook_Hero.orig_postUpdate orig, Hero self)
-    {
-        orig(self);
-        EventSystem.BroadcastEvent<IOnLocalHeroPostUpdate, Hero>(self);
-    }
-
-    private static void Hook_TitleScreen_onDispose(Hook_TitleScreen.orig_onDispose orig, TitleScreen self)
-    {
-        orig(self);
-        EventSystem.BroadcastEvent<IOnLobbyMenuDisposed>();
-    }
-
-    private static void Hook_GlowKey_applyGlowData(Hook_GlowKey.orig_applyGlowData orig, GlowKey self,
-        int i, virtual_animationIntensity_animationScale_animationSpeed_animationTextureMask_inner_key_outer_power_ glowData)
-    {
-        if (self.colorsCount__ <= i)
-        {
-            self.colorsCount__ = i + 1;
-            self.constModified = true;
-        }
-
-        orig(self, i, glowData);
+        this.hooks.Dispose();
     }
 
     public void CleanupClient()
@@ -300,34 +269,6 @@ internal sealed partial class ClientRuntime : Module<ClientRuntime>, IClientLife
             TaskScheduler.Default);
 
     #region Menu
-
-    private static void Hook__TitleScreen__constructor__(Hook__TitleScreen.orig___constructor__ orig, TitleScreen arg1, bool? playMusic) => orig(arg1, playMusic);
-
-    private void Hook_TitleScreen_mainMenu(
-        Hook_TitleScreen.orig_mainMenu orig, TitleScreen self)
-    {
-        orig(self);
-
-        const int index = 1;
-
-        var color = (255 << 16) | (215 << 8) | 0;
-        BuildMenuChild("Online", this.OpenLobby, color: color);
-
-        var wrapper = self.menuItemsWrapper;
-        var menu = wrapper.children.getDyn(wrapper.children.length - 1);
-        wrapper.removeChild(menu);
-        wrapper.addChildAt(menu, index);
-
-        var item = self.menuItems.pop();
-        self.menuItems.insert(index, item);
-
-        self.fControlLabel.reflow();
-        self.select(0, default);
-
-#if DEBUG
-        DebugLauncher.TriggerAutoJoin();
-#endif
-    }
 
     private void OpenLobby()
     {

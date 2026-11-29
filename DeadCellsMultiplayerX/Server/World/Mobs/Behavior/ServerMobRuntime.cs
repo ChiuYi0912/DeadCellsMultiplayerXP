@@ -1,52 +1,114 @@
 namespace DeadCellsMultiplayerX.Server.World.Mobs.Behavior;
 
-using dc;
 using dc.en;
+using dc.pr;
 using dc.tool;
 using dc.tool._Cooldown;
 using dc.tool.atk;
 using dc.tool.skill;
+using DeadCellsMultiplayerX.Contracts.EntityEvents;
+using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using DeadCellsMultiplayerX.Server.World.Heroes;
 using DeadCellsMultiplayerX.Server.World.Mobs.Combat;
+using DeadCellsMultiplayerX.Server.World.Replication.Entities;
+using DeadCellsMultiplayerX.Server.World.Replication.Frames;
 
 /// <summary>
 /// 服务端 mob 运行时：把 Hook 的 Mob 生命周期、AI、伤害与技能事件
 /// 收敛为单一入口，Hook 路由只负责适配原版签名。
 /// </summary>
-internal sealed class ServerMobRuntime(
-    ServerMobModifierRegistry modifiers,
-    ServerAggroManager aggro,
-    Func<long> clock)
+internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEventSource, IServerMobHookHost
 {
     private const int AI_LOCK_ID = 54525952;
     private const double INFINITE_FRAMES = double.MaxValue;
 
-    private readonly ServerMobModifierRegistry modifiers = modifiers
-            ?? throw new ArgumentNullException(nameof(modifiers));
-    private readonly ServerAggroManager aggro = aggro
-            ?? throw new ArgumentNullException(nameof(aggro));
-    private readonly Func<long> clock = clock
-            ?? throw new ArgumentNullException(nameof(clock));
+    private readonly ServerMobModifierRegistry modifiers;
+    private readonly ServerEntityRegistry entities;
+    private readonly ServerMobEventOutbox events;
+    private readonly ServerMobAttackRouter attacks;
+    private readonly ServerAggroManager aggro;
+    private readonly Func<long> clock;
+    private readonly HookGroup hooks = new();
 
-    public void TryAttach(Mob mob) => this.modifiers.TryAttach(mob, this.clock());
+    public ServerMobRuntime(ServerEntityRegistry entities, Func<int> getEpoch, Func<long> clock,
+        ServerHeroManager heroes, ServerAggroManager aggro)
+    {
+        this.entities = entities;
+        this.aggro = aggro;
+        this.clock = clock;
+        this.events = new ServerMobEventOutbox();
+        this.attacks = new ServerMobAttackRouter(events: this.events);
+        this.modifiers = new ServerMobModifierRegistry(entities, getEpoch, clock, heroes, this.attacks, this.events);
+        new ServerMobHooks(this).RegisterHooks(this.hooks);
+    }
+
+    void IServerMobHookHost.RegisterMob(Mob mob, dc.level.Mob? descriptor, Level level)
+        => this.entities.Register(mob, descriptor, level);
+    void IServerMobHookHost.MarkMobDead(Mob mob) => this.entities.MarkDead(mob);
+    void IServerMobHookHost.UnregisterMob(Mob mob) => this.entities.Unregister(mob);
+
+    public void TryAttach(Mob mob)
+    {
+        if (!this.IsDisposed)
+        {
+            this.modifiers.TryAttach(mob, this.clock());
+        }
+    }
 
     public void Detach(Mob mob) => this.modifiers.Detach(mob);
 
-    public void Tick(long nowMs) => this.modifiers.Tick(nowMs);
+    protected override void OnTick(long nowMs)
+    {
+        this.modifiers.Tick(nowMs);
+        if (!this.IsDisposed)
+        {
+            _ = this.attacks.Tick(nowMs);
+        }
+    }
 
-    public void Clear() => this.modifiers.Clear();
+    protected override void OnBeginEpoch(int epoch) => this.Clear();
+
+    protected override void MyDispose()
+    {
+        this.hooks.Dispose();
+        this.Clear();
+    }
+
+    IReadOnlyList<EntityEvent> IServerEntityEventSource.PeekEntityEvents() => this.events.Peek();
+
+    void IServerEntityEventSource.CommitEntityEvents(int count) => this.events.Commit(count);
+
+    private void Clear()
+    {
+        try
+        {
+            this.modifiers.Clear();
+        }
+        finally
+        {
+            this.events.Clear();
+            this.attacks.Clear();
+        }
+    }
 
     /// <summary>
     /// mob 死亡：先通知修改器，再在对应 Ghost 的 Hero 上下文里执行原版死亡。
     /// </summary>
     public void OnMobDied(Mob mob, Action original)
     {
-        this.modifiers.DispatchMobDied(mob, this.clock());
+        if (!this.IsDisposed)
+        {
+            this.modifiers.DispatchMobDied(mob, this.clock());
+        }
         this.aggro.RunAsMobHero(mob, original);
     }
 
     public void OnPreUpdate(Mob mob, Action original)
     {
-        this.modifiers.DispatchPreUpdate(mob, this.clock());
+        if (!this.IsDisposed)
+        {
+            this.modifiers.DispatchPreUpdate(mob, this.clock());
+        }
         this.aggro.RunAsMobHero(mob, original);
     }
 
@@ -55,6 +117,12 @@ internal sealed class ServerMobRuntime(
     /// </summary>
     public bool OnFixedUpdate(Mob mob, Action original)
     {
+        if (this.IsDisposed)
+        {
+            this.aggro.RunAsMobHero(mob, original);
+            return false;
+        }
+
         var tick = this.clock();
         if (this.modifiers.DispatchFixedUpdateHandled(mob, tick))
         {
@@ -69,7 +137,10 @@ internal sealed class ServerMobRuntime(
     public void OnPostUpdate(Mob mob, Action original)
     {
         this.aggro.RunAsMobHero(mob, original);
-        this.modifiers.DispatchPostUpdate(mob, this.clock());
+        if (!this.IsDisposed)
+        {
+            this.modifiers.DispatchPostUpdate(mob, this.clock());
+        }
     }
 
     public void OnDamage(Mob mob, AttackData atk, Action original)
@@ -79,26 +150,21 @@ internal sealed class ServerMobRuntime(
         this.aggro.RunAsHero(hero, original);
     }
 
-    public void OnDirectHitFromHero(Mob mob, AttackData atk, Action original) => this.OnDamage(mob, atk, original);
-
-    public void OnThreatUpdated(Mob mob) => this.aggro.OnThreatUpdated(mob);
-
-    /// <summary>
-    /// 阻止 mob 硬锁定服务端假人；返回 true 表示调用方需要改用 <paramref name="target"/>。
-    /// </summary>
-    public bool TryRedirectNemesis(
-        Mob mob, Entity? requested, out Entity? target) => this.aggro.TryRedirectNemesis(mob, requested, out target);
-
     /// <summary>
     /// 返回 true 表示修改器已接管 AI 行为。
     /// </summary>
-    public bool OnBehaviourAi(Mob mob) => this.modifiers.DispatchBehaviourAi(mob, this.clock());
+    public bool OnBehaviourAi(Mob mob) => !this.IsDisposed && this.modifiers.DispatchBehaviourAi(mob, this.clock());
 
     /// <summary>
     /// 是否把原版 AI 锁定；修改器要求锁定时写入无限冷却。
     /// </summary>
     public bool OnAiLocked(Mob mob, Func<bool> original)
     {
+        if (this.IsDisposed)
+        {
+            return original();
+        }
+
         var handled = this.modifiers.DispatchAiLocked(mob, this.clock());
 
         if (handled is null or false)
@@ -128,7 +194,7 @@ internal sealed class ServerMobRuntime(
     /// </summary>
     public void OnSkillPrepare(OldSkill skill, int? data)
     {
-        if (skill?.owner is not Mob mob)
+        if (this.IsDisposed || skill?.owner is not Mob mob)
         {
             return;
         }
@@ -142,7 +208,7 @@ internal sealed class ServerMobRuntime(
     /// </summary>
     public void OnSkillExecute(OldMobSkill skill)
     {
-        if (skill?.owner is not Mob mob)
+        if (this.IsDisposed || skill?.owner is not Mob mob)
         {
             return;
         }

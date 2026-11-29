@@ -16,6 +16,7 @@ using DeadCellsMultiplayerX.Contracts.Protocol;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Diagnostics;
 using DeadCellsMultiplayerX.Engine.Adapters.Levels;
+using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Foundation.Versioning;
 using DeadCellsMultiplayerX.Networking.HeroMessages;
 using DeadCellsMultiplayerX.Networking.Rpc.Contracts;
@@ -31,7 +32,11 @@ using StreamJsonRpc;
 
 /// <summary>Owns one game session, including startup, game state and resource lifetimes.</summary>
 internal sealed partial class GuestGameSession
-    : IEventReceiver,
+    : IGuestGameHookHost,
+      IGuestCombatHookHost,
+      IGuestMobHookHost,
+      IGuestSaveHookHost,
+      IEventReceiver,
       IOnFrameUpdate,
       IOnLocalHeroPostUpdate,
       IOnLocalHeroInitDone,
@@ -65,8 +70,7 @@ internal sealed partial class GuestGameSession
 
     // Game bindings and local actions
     private readonly LocalHeroActionRecorder localActions;
-    private GuestSessionHooks? sessionHooks;
-    private GuestGameHookAdapter? gameHookAdapter;
+    private readonly HookGroup sessionHooks = new();
     private bool eventsRegistered;
     private DebugHUD? debugHud;
 
@@ -264,29 +268,13 @@ internal sealed partial class GuestGameSession
 
     private void InstallGameBindings()
     {
-        this.gameHookAdapter = new GuestGameHookAdapter(
-            this.Logger,
-            () => this.IsDisposed,
-            () => this.levelLifecycle.Phase == GuestLevelPhase.InitialLoading,
-            () => this.serverTransitionTarget,
-            this.SubmitLevelVote,
-            this.TryBeginNativeLevelTransition,
-            this.OnNativeLevelConstructed,
-            () => this.requestStop(false));
-
-        this.sessionHooks = new GuestSessionHooks(
-            new GuestCombatHookAdapter(
-                mob => this.ClientWorld?.IsRemoteMob(mob) == true,
-                () => this.ClientWorld?.IsApplyingServerAreaAffect == true,
-                this.Combat),
-            new GuestMobHookAdapter(
-                () => this.ClientWorld?.MobModifiers,
-                mob => this.ClientWorld?.IsRemoteMob(mob) == true,
-                mob => this.ClientWorld?.IsDeathSuppressed(mob) == true,
-                () => this.SyncedTimeMs,
-                this.Combat),
-            new GuestSaveHookAdapter(() => this.saveData),
-            this.gameHookAdapter);
+        var game = new GuestGameHookAdapter(this, this.Logger);
+        // Added first so its game signal is released after all native hooks.
+        this.sessionHooks.Add(game);
+        new GuestSaveHookAdapter(this).RegisterHooks(this.sessionHooks);
+        game.RegisterHooks(this.sessionHooks);
+        new GuestMobHookAdapter(this).RegisterHooks(this.sessionHooks);
+        new GuestCombatHookAdapter(this).RegisterHooks(this.sessionHooks);
 
         this.localActions.Init();
         this.eventsRegistered = true;

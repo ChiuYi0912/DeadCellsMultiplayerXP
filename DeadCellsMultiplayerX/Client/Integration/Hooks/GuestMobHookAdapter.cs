@@ -1,41 +1,70 @@
 namespace DeadCellsMultiplayerX.Client.Integration.Hooks;
 
-using dc;
-using dc.en;
-using dc.en.inter;
-using dc.pr;
-using dc.tool.skill;
 using DeadCellsMultiplayerX.Client.Presentation.Combat;
 using DeadCellsMultiplayerX.Client.World.Mobs.Behavior;
 using DeadCellsMultiplayerX.Engine.Adapters.Mobs;
+using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using dc.en.inter;
+using dc.en;
+using dc.pr;
+using dc.tool.skill;
+using dc;
 
-internal sealed class GuestMobHookAdapter(
-    Func<ClientMobModifierRegistry?> mobModifiers,
-    Func<Mob, bool> isRemoteMob,
-    Func<Mob, bool> isDeathSuppressed,
-    Func<long> syncedTimeMs,
-    GuestCombatPresentation combat)
+internal sealed class GuestMobHookAdapter(IGuestMobHookHost host)
 {
-    private readonly Func<ClientMobModifierRegistry?> mobModifiers = mobModifiers
-            ?? throw new ArgumentNullException(nameof(mobModifiers));
-    private readonly Func<Mob, bool> isRemoteMob = isRemoteMob
-            ?? throw new ArgumentNullException(nameof(isRemoteMob));
-    private readonly Func<Mob, bool> isDeathSuppressed = isDeathSuppressed
-            ?? throw new ArgumentNullException(nameof(isDeathSuppressed));
-    private readonly Func<long> syncedTimeMs = syncedTimeMs
-            ?? throw new ArgumentNullException(nameof(syncedTimeMs));
-    private readonly GuestCombatPresentation combat = combat
-            ?? throw new ArgumentNullException(nameof(combat));
+    private readonly IGuestMobHookHost host = host;
 
-    public void InitSkills(Hook_Mob.orig_initSkills orig, Mob self)
+    internal void RegisterHooks(HookGroup group)
+    {
+        group.Subscribe(
+            () => Hook_Mob.aiLocked += this.Hook_Mob_aiLocked,
+            () => Hook_Mob.aiLocked -= this.Hook_Mob_aiLocked);
+
+        group.Subscribe(
+            () => Hook_Mob.onDie += this.Hook_Mob_onDie,
+            () => Hook_Mob.onDie -= this.Hook_Mob_onDie);
+
+        group.Subscribe(
+            () => Hook_Mob.canUpdate += Hook_Mob_canUpdate,
+            () => Hook_Mob.canUpdate -= Hook_Mob_canUpdate);
+
+        group.Subscribe(
+            () => Hook_Mob.fixedUpdate += this.Hook_Mob_fixedUpdate,
+            () => Hook_Mob.fixedUpdate -= this.Hook_Mob_fixedUpdate);
+
+        group.Subscribe(
+            () => Hook_Mob.moveBlocked += Hook_Mob_moveBlocked,
+            () => Hook_Mob.moveBlocked -= Hook_Mob_moveBlocked);
+
+        group.Subscribe(
+            () => Hook_Mob.initSkills += this.Hook_Mob_initSkills,
+            () => Hook_Mob.initSkills -= this.Hook_Mob_initSkills);
+
+        group.Subscribe(
+            () => Hook_Level.attachMobs += Hook_Level_attachMobs,
+            () => Hook_Level.attachMobs -= Hook_Level_attachMobs);
+
+        group.Subscribe(
+            () => Hook_OldMobSkill.update += Hook_OldMobSkill_update,
+            () => Hook_OldMobSkill.update -= Hook_OldMobSkill_update);
+
+        group.Subscribe(
+            () => Hook_OldSkill.interrupt += Hook_OldSkill_interrupt,
+            () => Hook_OldSkill.interrupt -= Hook_OldSkill_interrupt);
+
+        group.Subscribe(
+            () => Hook_OldSkill.isReady += Hook_OldSkill_isReady,
+            () => Hook_OldSkill.isReady -= Hook_OldSkill_isReady);
+    }
+    private void Hook_Mob_initSkills(Hook_Mob.orig_initSkills orig, Mob self)
     {
         orig(self);
 
-        this.mobModifiers()?.DispatchInitSkills(
-            self, self.oldSkills, self.skills, this.syncedTimeMs());
+        this.host.MobModifiers?.DispatchInitSkills(
+            self, self.oldSkills, self.skills, this.host.SyncedTimeMs);
     }
 
-    public static void AttachMobs(Hook_Level.orig_attachMobs _, Level self)
+    private static void Hook_Level_attachMobs(Hook_Level.orig_attachMobs _, Level self)
     {
         var map = self.map;
         var rooms = map.rooms;
@@ -120,7 +149,7 @@ internal sealed class GuestMobHookAdapter(
         self.nbTotalMobs = nbTotal;
     }
 
-    public static void OldSkillInterrupt(Hook_OldSkill.orig_interrupt orig, OldSkill self)
+    private static void Hook_OldSkill_interrupt(Hook_OldSkill.orig_interrupt orig, OldSkill self)
     {
         if (self is not OldMobSkill)
         {
@@ -128,33 +157,33 @@ internal sealed class GuestMobHookAdapter(
         }
     }
 
-    public static bool OldSkillIsReady(Hook_OldSkill.orig_isReady _, OldSkill __) => true;
+    private static bool Hook_OldSkill_isReady(Hook_OldSkill.orig_isReady _, OldSkill __) => true;
 
-    public static void OldMobSkillUpdate(Hook_OldMobSkill.orig_update _, OldMobSkill self) => self.MobSkillUpdate();
+    private static void Hook_OldMobSkill_update(Hook_OldMobSkill.orig_update _, OldMobSkill self) => self.MobSkillUpdate();
 
-    public static bool MoveBlocked(Hook_Mob.orig_moveBlocked _, Mob __) => false;
+    private static bool Hook_Mob_moveBlocked(Hook_Mob.orig_moveBlocked _, Mob __) => false;
 
-    public void FixedUpdate(Hook_Mob.orig_fixedUpdate orig, Mob self)
+    private void Hook_Mob_fixedUpdate(Hook_Mob.orig_fixedUpdate orig, Mob self)
     {
         orig(self);
 
-        this.mobModifiers()?.OnMobFixedUpdate(self, this.syncedTimeMs());
+        this.host.MobModifiers?.OnMobFixedUpdate(self, this.host.SyncedTimeMs);
     }
 
-    public static bool CanUpdate(Hook_Mob.orig_canUpdate _, Mob __) => true;
+    private static bool Hook_Mob_canUpdate(Hook_Mob.orig_canUpdate _, Mob __) => true;
 
-    public bool AiLocked(Hook_Mob.orig_aiLocked _, Mob self) => this.mobModifiers()?.DispatchAiLocked(
-            self, this.syncedTimeMs()) ?? true;
+    private bool Hook_Mob_aiLocked(Hook_Mob.orig_aiLocked _, Mob self) => this.host.MobModifiers?.DispatchAiLocked(
+            self, this.host.SyncedTimeMs) ?? true;
 
-    public void OnDie(Hook_Mob.orig_onDie orig, Mob self)
+    private void Hook_Mob_onDie(Hook_Mob.orig_onDie orig, Mob self)
     {
-        if (this.combat.IsNativeDeathAllowed(self))
+        if (this.host.Combat.IsNativeDeathAllowed(self))
         {
             orig(self);
             return;
         }
 
-        if (this.isRemoteMob(self) || this.isDeathSuppressed(self))
+        if (this.host.IsRemoteMob(self) || this.host.IsDeathSuppressed(self))
         {
             return;
         }

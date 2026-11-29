@@ -20,25 +20,25 @@ internal sealed class ServerHeroMessages : IDisposable
 {
     private static readonly ILogger Logger = Log.ForContext<ServerHeroMessages>();
     private readonly ServerActorState actors;
-    private readonly ServerHeroSpawner spawner;
+    private readonly ServerHeroManager heroes;
     private readonly SpawnSynchronizer spawns;
     private readonly ClientFrameCollector frames;
     private readonly MobRewind rewind;
     private readonly Func<long> clock;
-    private readonly Func<Game?> game;
+    private readonly Game game;
     private readonly HeroMessageReceiver<Context, ExecutionResult> receiver;
     private bool disposed;
 
-    public ServerHeroMessages(ServerActorState actors, ServerHeroSpawner spawner, SpawnSynchronizer spawns,
+    public ServerHeroMessages(ServerActorState actors, ServerHeroManager heroes, SpawnSynchronizer spawns,
         ClientFrameCollector frames, ServerEntityRegistry entities, ServerEntityHistory history,
-        Func<long> clock, Func<Game?> game)
+        Func<long> clock)
     {
         this.actors = actors;
-        this.spawner = spawner;
+        this.heroes = heroes;
         this.spawns = spawns;
         this.frames = frames;
         this.clock = clock;
-        this.game = game;
+        this.game = Game.Class.ME;
         this.rewind = new MobRewind(entities, history);
         this.receiver = new HeroMessageReceiver<Context, ExecutionResult>(HeroMessageProtocol.Codec,
             HeroMessageDirection.ClientToServer);
@@ -60,7 +60,10 @@ internal sealed class ServerHeroMessages : IDisposable
         {
             return;
         }
-        var actor = this.actors.GetOrCreate(senderGuid);
+        if (!this.heroes.TryGet(senderGuid, out var actor))
+        {
+            return;
+        }
         if (actor.Commands.TryGetCached(command.CommandId, out var cached) && cached != null)
         {
             foreach (var message in cached)
@@ -92,7 +95,7 @@ internal sealed class ServerHeroMessages : IDisposable
                 senderGuid, command.CommandId, command.TypeId);
             result = new ExecutionResult(HeroRejection.ExecutionException);
         }
-        if (this.disposed || command.Epoch != this.actors.Epoch || !ReferenceEquals(actor, this.actors.Find(senderGuid)))
+        if (this.disposed || command.Epoch != this.actors.Epoch || (!this.heroes.TryGet(senderGuid, out var current) || !ReferenceEquals(actor, current)))
         {
             return;
         }
@@ -119,7 +122,7 @@ internal sealed class ServerHeroMessages : IDisposable
         {
             return HeroRejection.InvalidRequest;
         }
-        var game = this.game();
+        var game = this.game;
         if (game == null)
         {
             return HeroRejection.GameUnavailable;
@@ -141,10 +144,11 @@ internal sealed class ServerHeroMessages : IDisposable
         {
             return HeroRejection.LevelUnavailable;
         }
-        if (this.spawner.Ensure(game, guid, state, out _)?.Ghost == null)
+        if (state.Pos == null)
         {
             return HeroRejection.GhostUnavailable;
         }
+        this.heroes.ChangeLevel(actor, level, state.Pos);
         this.spawns.Sync(actor);
         context = new Context(actor, command, level, now);
         return HeroRejection.None;
@@ -159,7 +163,7 @@ internal sealed class ServerHeroMessages : IDisposable
         }
         using (this.rewind.Begin(context.Level, context.Command.ClientTimeMs, context.ServerTimeMs))
         {
-            rejection = context.Actor.Ghost!.Weapons.Execute(data);
+            rejection = context.Actor.Weapons.Execute(data);
         }
         if (rejection != HeroRejection.None)
         {
@@ -170,7 +174,7 @@ internal sealed class ServerHeroMessages : IDisposable
             Slot = data.Slot,
             Item = item!,
             Cycle = data.Cycle,
-            State = HeroSyncNative.CaptureExecutionState(context.Actor.Ghost.Hero),
+            State = HeroSyncNative.CaptureExecutionState(context.Actor.Hero),
         });
     }
 
@@ -181,7 +185,7 @@ internal sealed class ServerHeroMessages : IDisposable
         {
             return new ExecutionResult(rejection);
         }
-        rejection = context.Actor.Ghost!.Skills.Execute(data);
+        rejection = context.Actor.Skills.Execute(data);
         if (rejection != HeroRejection.None)
         {
             return new ExecutionResult(rejection);
@@ -190,7 +194,7 @@ internal sealed class ServerHeroMessages : IDisposable
         {
             Slot = data.Slot,
             Item = item!,
-            State = HeroSyncNative.CaptureExecutionState(context.Actor.Ghost.Hero),
+            State = HeroSyncNative.CaptureExecutionState(context.Actor.Hero),
         });
     }
 
@@ -204,7 +208,7 @@ internal sealed class ServerHeroMessages : IDisposable
         // 保留武器执行点的目标回退；发射结束即恢复，不跨弹丸飞行持有作用域。
         using (this.rewind.Begin(context.Level, context.Command.ClientTimeMs, context.ServerTimeMs))
         {
-            rejection = context.Actor.Ghost!.Weapons.Execute(data);
+            rejection = context.Actor.Weapons.Execute(data);
         }
         if (rejection != HeroRejection.None)
         {
@@ -216,7 +220,7 @@ internal sealed class ServerHeroMessages : IDisposable
             Item = item!,
             Cycle = data.Cycle,
             ChargeFrames = data.ChargeFrames,
-            State = HeroSyncNative.CaptureExecutionState(context.Actor.Ghost.Hero),
+            State = HeroSyncNative.CaptureExecutionState(context.Actor.Hero),
         });
     }
 
@@ -227,7 +231,7 @@ internal sealed class ServerHeroMessages : IDisposable
         {
             return new ExecutionResult(rejection);
         }
-        rejection = context.Actor.Ghost!.Weapons.Execute(data, context.ServerTimeMs,
+        rejection = context.Actor.Weapons.Execute(data, context.ServerTimeMs,
             Math.Max(0, context.ServerTimeMs - context.Command.ClientTimeMs));
         if (rejection != HeroRejection.None)
         {

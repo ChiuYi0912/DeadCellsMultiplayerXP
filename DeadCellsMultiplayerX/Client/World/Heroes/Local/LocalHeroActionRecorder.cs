@@ -1,5 +1,6 @@
 namespace DeadCellsMultiplayerX.Client.World.Heroes.Local;
 
+using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using dc.en;
 using dc.tool;
 using dc.tool.hero;
@@ -8,16 +9,41 @@ using dc.tool.weap;
 using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Contracts.Actions;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
-using DeadCellsMultiplayerX.Engine.Hooks.Client;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using DeadCellsMultiplayerX.Networking.HeroMessages;
 
-internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IClientActionHookSink, IDisposable
+internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDisposable
 {
+    private void RegisterHooks(HookGroup group)
+    {
+        group.Subscribe(
+            () => Hook_HeroActiveSkillsManager.onActiveSkill += this.Hook_HeroActiveSkillsManager_onActiveSkill,
+            () => Hook_HeroActiveSkillsManager.onActiveSkill -= this.Hook_HeroActiveSkillsManager_onActiveSkill);
+        group.Subscribe(
+            () => Hook_BeheadedWeaponsManager.onWeaponExecute += this.Hook_BeheadedWeaponsManager_onWeaponExecute,
+            () => Hook_BeheadedWeaponsManager.onWeaponExecute -= this.Hook_BeheadedWeaponsManager_onWeaponExecute);
+        group.Subscribe(
+            () => Hook_BaseBow.dynamicChargeExecute += this.Hook_BaseBow_dynamicChargeExecute,
+            () => Hook_BaseBow.dynamicChargeExecute -= this.Hook_BaseBow_dynamicChargeExecute);
+        group.Subscribe(
+            () => Hook_BaseShield.onShieldChargeStart += this.Hook_BaseShield_onShieldChargeStart,
+            () => Hook_BaseShield.onShieldChargeStart -= this.Hook_BaseShield_onShieldChargeStart);
+        group.Subscribe(
+            () => Hook_BaseShield.onShieldReleased += this.Hook_BaseShield_onShieldReleased,
+            () => Hook_BaseShield.onShieldReleased -= this.Hook_BaseShield_onShieldReleased);
+        group.Subscribe(
+            () => Hook_BaseShield.startParry += this.Hook_BaseShield_startParry,
+            () => Hook_BaseShield.startParry -= this.Hook_BaseShield_startParry);
+        group.Subscribe(
+            () => Hook_BaseShield.onShieldEndParry += this.Hook_BaseShield_onShieldEndParry,
+            () => Hook_BaseShield.onShieldEndParry -= this.Hook_BaseShield_onShieldEndParry);
+
+    }
+
     private readonly GuestGameSession session = session ?? throw new ArgumentNullException(nameof(session));
     private readonly Dictionary<BaseShield, ShieldState> shields = [with(ReferenceEqualityComparer.Instance)];
-    private IDisposable? hooks;
-    private bool installing;
+    private readonly HookGroup hooks = new();
+    private bool initialized;
     private bool disposed;
     private int generation;
     private BaseBow? releasingBow;
@@ -33,25 +59,12 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IClien
     public void Init()
     {
         ObjectDisposedException.ThrowIf(this.disposed || this.session.IsDisposed, this);
-        if (this.hooks != null || this.installing)
+        if (this.initialized)
         {
             return;
         }
-        this.installing = true;
-        try
-        {
-            var binding = ClientActionHookBinding.Install(this);
-            if (this.disposed || this.session.IsDisposed)
-            {
-                binding.Dispose();
-                return;
-            }
-            this.hooks = binding;
-        }
-        finally
-        {
-            this.installing = false;
-        }
+        this.initialized = true;
+        this.RegisterHooks(this.hooks);
     }
 
     internal void ObserveEpoch(int epoch)
@@ -72,7 +85,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IClien
         }
     }
 
-    public void OnActiveSkill(Hook_HeroActiveSkillsManager.orig_onActiveSkill orig,
+    private void Hook_HeroActiveSkillsManager_onActiveSkill(Hook_HeroActiveSkillsManager.orig_onActiveSkill orig,
         HeroActiveSkillsManager self, int id, double ratio)
     {
         var hero = self.hero;
@@ -86,7 +99,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IClien
         }
     }
 
-    public void OnWeaponExecute(Hook_BeheadedWeaponsManager.orig_onWeaponExecute orig,
+    private void Hook_BeheadedWeaponsManager_onWeaponExecute(Hook_BeheadedWeaponsManager.orig_onWeaponExecute orig,
         BeheadedWeaponsManager self, Weapon weapon)
     {
         // BaseBow.dynamicChargeExecute -> Weapon.onExecute 也会通知管理器；由外层统一记录。
@@ -111,13 +124,13 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IClien
         _ = this.RecordCommand(hero, new WeaponExecuteData { Slot = slot, ItemPermanentId = permanentId, Cycle = cycle });
     }
 
-    public void OnShieldChargeStart(Hook_BaseShield.orig_onShieldChargeStart orig, BaseShield self)
+    private void Hook_BaseShield_onShieldChargeStart(Hook_BaseShield.orig_onShieldChargeStart orig, BaseShield self)
     {
         orig(self);
         this.RecordShield(self, ShieldIntentKind.HoldStart);
     }
 
-    public void OnBowRelease(Hook_BaseBow.orig_dynamicChargeExecute orig, BaseBow self)
+    private void Hook_BaseBow_dynamicChargeExecute(Hook_BaseBow.orig_dynamicChargeExecute orig, BaseBow self)
     {
         var hero = self.owner;
         if (hero == null || !ReferenceEquals(hero, GuestGameSession.Game?.hero)
@@ -153,19 +166,19 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IClien
         }
     }
 
-    public void OnShieldReleased(Hook_BaseShield.orig_onShieldReleased orig, BaseShield self)
+    private void Hook_BaseShield_onShieldReleased(Hook_BaseShield.orig_onShieldReleased orig, BaseShield self)
     {
         orig(self);
         this.RecordShield(self, ShieldIntentKind.HoldEnd);
     }
 
-    public void OnStartParry(Hook_BaseShield.orig_startParry orig, BaseShield self)
+    private void Hook_BaseShield_startParry(Hook_BaseShield.orig_startParry orig, BaseShield self)
     {
         orig(self);
         this.RecordShield(self, ShieldIntentKind.ParryStart);
     }
 
-    public void OnShieldEndParry(Hook_BaseShield.orig_onShieldEndParry orig, BaseShield self)
+    private void Hook_BaseShield_onShieldEndParry(Hook_BaseShield.orig_onShieldEndParry orig, BaseShield self)
     {
         orig(self);
         this.RecordShield(self, ShieldIntentKind.ParryEnd);
@@ -259,16 +272,8 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IClien
         }
         this.disposed = true;
         this.generation++;
-        var binding = this.hooks;
-        this.hooks = null;
-        try
-        {
-            binding?.Dispose();
-        }
-        finally
-        {
-            this.Commands.Clear();
-            this.shields.Clear();
-        }
+        this.hooks.Dispose();
+        this.Commands.Clear();
+        this.shields.Clear();
     }
 }

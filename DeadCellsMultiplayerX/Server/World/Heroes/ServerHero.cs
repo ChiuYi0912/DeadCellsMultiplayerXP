@@ -1,120 +1,136 @@
 namespace DeadCellsMultiplayerX.Server.World.Heroes;
 
+using System.Diagnostics.CodeAnalysis;
 using dc;
+using dc.en.hero;
 using dc.pr;
-using DeadCellsMultiplayerX.Simulation.Actions;
+using DeadCellsMultiplayerX.Contracts.Entities;
+using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
+using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
+using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Server.Overrides.ActiveSkills;
+using DeadCellsMultiplayerX.Server.Overrides.Weapons;
 using DeadCellsMultiplayerX.Server.World.Heroes.Replication;
+using DeadCellsMultiplayerX.Simulation.Actions;
 
-/// <summary>
-/// 一个客户端在服务端的 Hero 聚合：身份、引擎体、装备镜像、命令账本与战斗视图。
-/// </summary>
+/// <summary>One client's server-side Hero, equipment, command ledger and synchronized state.</summary>
 internal sealed class ServerHero : IDisposable
 {
+    private const int ServerLife = 1_000_000;
+    private bool disposed;
+    private bool heroReleased;
     private uint? appliedSpawnVersion;
 
-    public ServerHero(string ownerGuid)
+    internal ServerHero(Game game, Level level, string ownerGuid, int cx, int cy)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerGuid);
         this.OwnerGuid = ownerGuid;
+        this.InitializeHero(game, level, cx, cy);
     }
 
-    /// <summary>
-    /// 客户端 id（连接 GUID）
-    /// </summary>
     public string OwnerGuid { get; }
-
-    /// <summary>
-    /// 当前服务端引擎体；创建失败或跨关卡时为 null
-    /// </summary>
-    public ServerHeroCombatProxy? Ghost { get; private set; }
-
-    /// <summary>
-    /// 服务端保存的装备快照；动作物品与 tiers 的解析来源。
-    /// </summary>
+    public Beheaded Hero { get; private set; }
+    public Entity Entity => this.Hero;
+    public HeroInventory Inventory { get; private set; }
+    public ServerWeaponsManager Weapons => (ServerWeaponsManager)this.Hero.weaponsManager;
+    public ServerActiveSkillsManager Skills => (ServerActiveSkillsManager)this.Hero.activeSkillsManager;
     public HeroLoadoutMirror Loadout { get; } = new();
-
-    /// <summary>
-    /// 已处理 CommandId 的结果缓存。
-    /// </summary>
     public CommandLedger Commands { get; } = new();
-
-    /// <summary>
-    /// 当前所在关卡；尚未创建引擎体时为 null。
-    /// </summary>
+    public bool IsAlive => !this.disposed && !this.heroReleased && !this.Hero.destroyed;
     public Level? Level { get; private set; }
-
-    /// <summary>
-    /// 服务端镜像的客户端生命。
-    /// </summary>
+    public LevelKey LevelKey { get; private set; }
     public int Life { get; private set; }
-
     public int MaxLife { get; private set; }
-
     public bool IsDead { get; private set; }
-
-    /// <summary>
-    /// 是否允许 mob 选中。
-    /// </summary>
     public bool CombatEnabled { get; private set; }
-
-    /// <summary>
-    /// 最近一次上传状态时间。
-    /// </summary>
     public long LastStateMs { get; private set; }
 
-    /// <summary>
-    /// 底层可命中实体。
-    /// </summary>
-    public dc.Entity? Entity => this.Ghost?.Hero;
+    public bool NeedsSpawn(uint version) => this.appliedSpawnVersion != version;
+    public void MarkSpawnApplied(uint version) => this.appliedSpawnVersion = version;
 
-    /// <summary>
-    /// 同关卡复用；任何关卡变化都销毁旧实例并重建。
-    /// </summary>
-    /// <returns>是否创建了新的 ServerHeroCombatProxy</returns>
-    public bool EnsureGhost(
-        Game game,
-        Level level,
-        int cx = 0,
-        int cy = 0)
+    public bool MatchesLevel(Level level)
+        => this.IsAlive && ReferenceEquals(this.Hero._level, level)
+            && LevelUtils.Matches(level, this.LevelKey);
+
+    /// <summary>Replace the native body on a sub-level change while retaining command identity.</summary>
+    internal void ChangeLevel(Game game, Level level, int cx, int cy)
     {
-        if (this.Ghost != null && this.Ghost.MatchesLevel(level))
-        {
-            this.Level = level;
-            return false;
-        }
-
-        this.Ghost?.Dispose();
-        this.Ghost = null;
-
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+        this.ReleaseHero();
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+        this.Level = null;
+        this.CombatEnabled = false;
         this.appliedSpawnVersion = null;
-        this.Ghost = ServerHeroCombatProxy.CreateServer(
-            game, level, this.OwnerGuid, cx, cy);
-        this.Level = this.Ghost != null ? level : null;
-        return this.Ghost != null;
+        this.InitializeHero(game, level, cx, cy);
     }
 
-    /// <summary>
-    /// 判断 spawn 版本是否尚未应用。
-    /// </summary>
-    public bool NeedsSpawn(uint version)
-        => this.appliedSpawnVersion != version;
+    public void SetServerVitals()
+    {
+        this.Hero.maxLife = ServerLife;
+        this.Hero.life = ServerLife;
+    }
 
-    /// <summary>
-    /// 记录已应用的 spawn 版本。
-    /// </summary>
-    public void MarkSpawnApplied(uint version)
-        => this.appliedSpawnVersion = version;
+    public void SetTransform(int cx, int cy, double xr, double yr, int dir, double dx, double dy)
+    {
+        this.Hero.setPosCase(cx, cy, xr, yr);
+        this.Hero.dir = dir;
+        this.Hero.dx = dx;
+        this.Hero.dy = dy;
+    }
 
-    /// <summary>
-    /// 更新客户端镜像状态。
-    /// </summary>
-    public void UpdateCombat(
-        Level level,
-        int life,
-        int maxLife,
-        bool isDead,
-        bool combatEnabled,
-        long nowMs)
+    public void SetTiers(int brutality, int survival, int tactic)
+    {
+        this.Hero.setBrutalityTier(brutality);
+        this.Hero.setSurvivalTier(survival);
+        this.Hero.setTacticTier(tactic);
+    }
+
+    public void SyncLevel()
+    {
+        this.Level = this.Hero._level;
+        this.LevelKey = LevelUtils.KeyOf(this.Level);
+    }
+
+    public void SetCombatEnabled(bool enabled)
+    {
+        if (!this.IsAlive)
+        {
+            return;
+        }
+        if (enabled)
+        {
+            this.Hero.ignoreDetection = false;
+            this.Hero.visible = true;
+            this.Hero.spr.visible = true;
+        }
+        if (this.Hero._targetable != enabled)
+        {
+            _ = this.Hero.set_targetable(enabled);
+        }
+        if (enabled)
+        {
+            this.EnsureTeamMember();
+        }
+    }
+
+    private void EnsureTeamMember()
+    {
+        var team = this.Hero._team;
+        if (team?.members == null)
+        {
+            return;
+        }
+        for (var i = 0; i < team.members.length; i++)
+        {
+            if (ReferenceEquals(AffectCodec.ToObject<Entity>(team.members.getDyn(i)), this.Hero))
+            {
+                return;
+            }
+        }
+        team.addMember(this.Hero);
+    }
+
+    public void UpdateCombat(Level level, int life, int maxLife, bool isDead, bool combatEnabled, long nowMs)
     {
         this.Level = level;
         this.Life = life;
@@ -124,20 +140,95 @@ internal sealed class ServerHero : IDisposable
         this.LastStateMs = nowMs;
     }
 
-    /// <summary>
-    /// 关闭战斗状态；断线、跨关卡或服务端假人时使用。
-    /// </summary>
     public void DisableCombat()
     {
         this.CombatEnabled = false;
-        this.Ghost?.SetCombatEnabled(false);
+        this.SetCombatEnabled(false);
     }
 
     public void Dispose()
     {
-        this.Ghost?.Dispose();
-        this.Ghost = null;
-        this.Level = null;
-        this.CombatEnabled = false;
+        if (this.disposed)
+        {
+            return;
+        }
+        this.disposed = true;
+        try
+        {
+            this.ReleaseHero();
+        }
+        finally
+        {
+            this.Level = null;
+            this.CombatEnabled = false;
+        }
+    }
+
+    private void ReleaseHero()
+    {
+        if (this.heroReleased)
+        {
+            return;
+        }
+        this.heroReleased = true;
+        try
+        {
+            this.Weapons.CloseSynchronization();
+            this.Weapons.killEntities();
+        }
+        finally
+        {
+            try
+            {
+                this.Skills.CloseSynchronization();
+                this.Skills.killEntities();
+            }
+            finally
+            {
+                HeroProxyFactory.DisposeServer(this.Hero);
+            }
+        }
+    }
+
+    [MemberNotNull(nameof(Hero), nameof(Inventory))]
+    private void InitializeHero(Game game, Level level, int cx, int cy)
+    {
+        var hero = new Beheaded(game);
+        try
+        {
+            hero.weaponsManager = new ServerWeaponsManager(hero);
+            hero.activeSkillsManager = new ServerActiveSkillsManager(hero);
+            hero._targetable = false;
+            // wakeup also registers level/team ownership and opponent signals.
+            hero.wakeup(level, cx, cy);
+            hero.setHeadDepth(Const.Class.DP_ROOM_MAIN_HERO);
+            hero.life = ServerLife;
+            hero.maxLife = ServerLife;
+            hero.visible = true;
+            hero.spr.visible = true;
+            _ = hero.set_targetable(false);
+            _ = level.savedEntities?.remove(hero);
+
+            var inventory = new HeroInventory(hero);
+            var levelKey = LevelUtils.KeyOf(level);
+            ObjectDisposedException.ThrowIf(this.disposed, this);
+            this.Hero = hero;
+            this.Inventory = inventory;
+            this.Level = level;
+            this.LevelKey = levelKey;
+            this.heroReleased = false;
+        }
+        catch (Exception initializationError)
+        {
+            try
+            {
+                HeroProxyFactory.DisposeServer(hero);
+            }
+            catch (Exception cleanupError)
+            {
+                throw new AggregateException(initializationError, cleanupError);
+            }
+            throw;
+        }
     }
 }

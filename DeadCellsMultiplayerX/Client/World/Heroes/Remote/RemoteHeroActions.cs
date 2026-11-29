@@ -9,13 +9,13 @@ using DeadCellsMultiplayerX.Contracts.Loadout;
 internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
 {
     private readonly RemoteHero owner = owner;
-    private RemoteHeroActionProxy? proxy;
+    private RemoteHeroProxy? proxy;
     private PlayerLoadout? loadout;
     private uint loadoutVersion;
     private uint? appliedLoadoutVersion;
     private bool disposed;
 
-    internal RemoteHeroActionProxy? Proxy => this.proxy is { IsAlive: true } ? this.proxy : null;
+    internal RemoteHeroProxy? Proxy => this.proxy is { IsAlive: true } ? this.proxy : null;
 
     public void ApplyLoadout(PlayerLoadout? loadout, uint version)
     {
@@ -67,10 +67,10 @@ internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
         return true;
     }
 
-    private bool CanUse(RemoteHeroActionProxy current) => !this.disposed && this.owner.IsActive
+    private bool CanUse(RemoteHeroProxy current) => !this.disposed && this.owner.IsActive
         && ReferenceEquals(current, this.proxy) && current.IsAlive;
 
-    private bool TryPrepareProxy(int slot, ItemRef? item, InventItemKind.Indexes kind, out RemoteHeroActionProxy current)
+    private bool TryPrepareProxy(int slot, ItemRef? item, InventItemKind.Indexes kind, out RemoteHeroProxy current)
     {
         current = null!;
         if (item?.Kind != (int)kind || !this.EnsureProxy() || this.Proxy is not { } proxy)
@@ -78,7 +78,7 @@ internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
             return false;
         }
         _ = proxy.Inventory.EquipItem(slot, item);
-        // 原生装备刷新可能重入并销毁代理，不能继续使用旧实例。
+
         if (!this.CanUse(proxy))
         {
             return false;
@@ -124,9 +124,8 @@ internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
             {
                 return false;
             }
-            var created = RemoteHeroActionProxy.CreateClient(level.game, level, this.owner.Guid);
-            // Native initialization can re-enter game code and destroy the owner.
-            // Keep ownership local until creation has completed and the actor is still alive.
+            var created = RemoteHeroProxy.CreateClient(level.game, level, this.owner.Guid);
+
             if (this.disposed || !this.owner.IsActive)
             {
                 created?.Dispose();

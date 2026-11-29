@@ -30,7 +30,7 @@ internal sealed class ShieldAttackArbiter(
         AttackData? sourceAtk,
         bool fullParry)
     {
-        if (hero?.Ghost == null || shield == null || shield.destroyed)
+        if (hero == null || !hero.IsAlive || shield == null || shield.destroyed)
         {
             return;
         }

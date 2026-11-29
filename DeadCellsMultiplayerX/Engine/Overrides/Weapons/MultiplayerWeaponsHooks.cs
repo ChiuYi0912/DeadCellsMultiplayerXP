@@ -12,22 +12,22 @@ internal static class MultiplayerWeaponsHooks
     public static void Register(HookGroup hooks)
     {
         hooks.Subscribe(
-            () => Manager.addWeaponLock += Manager_addWeaponLock,
-            () => Manager.addWeaponLock -= Manager_addWeaponLock
+            () => Manager.addWeaponLock += Hook_HeroWeaponsManager_addWeaponLock,
+            () => Manager.addWeaponLock -= Hook_HeroWeaponsManager_addWeaponLock
         );
 
         hooks.Subscribe(
-            () => Manager.applyHudLockFade += Manager_applyHudLockFade,
-            () => Manager.applyHudLockFade -= Manager_applyHudLockFade
+            () => Manager.applyHudLockFade += Hook_HeroWeaponsManager_applyHudLockFade,
+            () => Manager.applyHudLockFade -= Hook_HeroWeaponsManager_applyHudLockFade
         );
 
         hooks.Subscribe(
-           () => Manager.removeWeaponLock += Manager_removeWeaponLock,
-           () => Manager.removeWeaponLock -= Manager_removeWeaponLock
+           () => Manager.removeWeaponLock += Hook_HeroWeaponsManager_removeWeaponLock,
+           () => Manager.removeWeaponLock -= Hook_HeroWeaponsManager_removeWeaponLock
        );
     }
 
-    private static void Manager_removeWeaponLock(Manager.orig_removeWeaponLock orig, HeroWeaponsManager self, String str, Ref<int> id)
+    private static void Hook_HeroWeaponsManager_removeWeaponLock(Manager.orig_removeWeaponLock orig, HeroWeaponsManager self, String str, Ref<int> id)
     {
         if (self is MultiplayerWeaponsManager manager)
         {
@@ -37,7 +37,7 @@ internal static class MultiplayerWeaponsHooks
         orig(self, str, id);
     }
 
-    private static void Manager_applyHudLockFade(Manager.orig_applyHudLockFade orig, HeroWeaponsManager self)
+    private static void Hook_HeroWeaponsManager_applyHudLockFade(Manager.orig_applyHudLockFade orig, HeroWeaponsManager self)
     {
         if (self is MultiplayerWeaponsManager manager)
         {
@@ -47,7 +47,7 @@ internal static class MultiplayerWeaponsHooks
         orig(self);
     }
 
-    private static void Manager_addWeaponLock(Manager.orig_addWeaponLock orig, HeroWeaponsManager self, String str, Ref<int> id)
+    private static void Hook_HeroWeaponsManager_addWeaponLock(Manager.orig_addWeaponLock orig, HeroWeaponsManager self, String str, Ref<int> id)
     {
         if (self is MultiplayerWeaponsManager manager)
         {

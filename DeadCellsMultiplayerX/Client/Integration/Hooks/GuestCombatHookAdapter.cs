@@ -1,34 +1,56 @@
 namespace DeadCellsMultiplayerX.Client.Integration.Hooks;
 
-using dc;
-using dc.en;
-using dc.hl.types;
-using dc.tool;
-using dc.tool.atk;
-using dc.tool.weap;
 using DeadCellsMultiplayerX.Client.Presentation.Combat;
 using DeadCellsMultiplayerX.Client.World.Heroes.Remote;
 using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
+using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using dc.en;
+using dc.hl.types;
+using dc.tool.atk;
+using dc.tool.weap;
+using dc.tool;
+using dc;
 
-
-internal sealed class GuestCombatHookAdapter(
-    Func<Mob, bool> isRemoteMob,
-    Func<bool> isApplyingServerAreaAffect,
-    GuestCombatPresentation combat)
+internal sealed class GuestCombatHookAdapter(IGuestCombatHookHost host)
 {
-    private readonly Func<Mob, bool> isRemoteMob = isRemoteMob
-            ?? throw new ArgumentNullException(nameof(isRemoteMob));
-    private readonly Func<bool> isApplyingServerAreaAffect = isApplyingServerAreaAffect
-            ?? throw new ArgumentNullException(nameof(isApplyingServerAreaAffect));
-    private readonly GuestCombatPresentation combat = combat
-            ?? throw new ArgumentNullException(nameof(combat));
+    private readonly IGuestCombatHookHost host = host;
 
-    public static void CounterGrenade(
+    internal void RegisterHooks(HookGroup group)
+    {
+        group.Subscribe(
+            () => Hook_Power.update += Hook_Power_update,
+            () => Hook_Power.update -= Hook_Power_update);
+
+        group.Subscribe(
+            () => Hook__AttackUtils.applyHitResult += this.Hook__AttackUtils_applyHitResult,
+            () => Hook__AttackUtils.applyHitResult -= this.Hook__AttackUtils_applyHitResult);
+
+        group.Subscribe(
+            () => Hook__AttackUtils.postHitResultUpdate += Hook__AttackUtils_postHitResultUpdate,
+            () => Hook__AttackUtils.postHitResultUpdate -= Hook__AttackUtils_postHitResultUpdate);
+
+        group.Subscribe(
+            () => Hook__AttackUtils.createFromHeroAndHit += this.Hook__AttackUtils_createFromHeroAndHit,
+            () => Hook__AttackUtils.createFromHeroAndHit -= this.Hook__AttackUtils_createFromHeroAndHit);
+
+        group.Subscribe(
+            () => Hook_LevelAreaAffect.init += this.Hook_LevelAreaAffect_init,
+            () => Hook_LevelAreaAffect.init -= this.Hook_LevelAreaAffect_init);
+
+        group.Subscribe(
+            () => Hook_LevelAreaAffect.applyAnotherAffect += this.Hook_LevelAreaAffect_applyAnotherAffect,
+            () => Hook_LevelAreaAffect.applyAnotherAffect -= this.Hook_LevelAreaAffect_applyAnotherAffect);
+
+        group.Subscribe(
+            () => Hook_BaseShield.counterGrenade += Hook_BaseShield_counterGrenade,
+            () => Hook_BaseShield.counterGrenade -= Hook_BaseShield_counterGrenade);
+    }
+    private static void Hook_BaseShield_counterGrenade(
         Hook_BaseShield.orig_counterGrenade orig,
         BaseShield self,
         Grenade source) => ShieldGrenadeCounter.Run(self, () => orig(self, source));
 
-    public void ApplyHitResult(
+    private void Hook__AttackUtils_applyHitResult(
         Hook__AttackUtils.orig_applyHitResult orig,
         AttackData atk,
         Entity target)
@@ -39,17 +61,17 @@ internal sealed class GuestCombatHookAdapter(
                 && atk != null
                 && atk.isSuccess())
             {
-                this.combat.PlayHitVisual(atk, presentationMob);
+                this.host.Combat.PlayHitVisual(atk, presentationMob);
             }
 
             return;
         }
 
-        if (target is Mob mob && this.isRemoteMob(mob))
+        if (target is Mob mob && this.host.IsRemoteMob(mob))
         {
             if (atk != null && atk.isSuccess())
             {
-                this.combat.PlayHitVisual(atk, mob);
+                this.host.Combat.PlayHitVisual(atk, mob);
             }
 
             return;
@@ -58,7 +80,7 @@ internal sealed class GuestCombatHookAdapter(
         orig(atk, target);
     }
 
-    public static void PostHitResultUpdate(
+    private static void Hook__AttackUtils_postHitResultUpdate(
         Hook__AttackUtils.orig_postHitResultUpdate orig,
         AttackData atk,
         Entity target) => orig(atk, target);
@@ -66,7 +88,7 @@ internal sealed class GuestCombatHookAdapter(
     /// <summary>
     /// 拦截本地伤害。
     /// </summary>
-    public AttackData CreateFromHeroAndHit(
+    private AttackData Hook__AttackUtils_createFromHeroAndHit(
         Hook__AttackUtils.orig_createFromHeroAndHit orig,
         Entity parent,
         object baseDmg,
@@ -74,7 +96,7 @@ internal sealed class GuestCombatHookAdapter(
         Entity target)
     {
         var remoteTarget = target is RemoteHero
-            || (target is Mob mob && this.isRemoteMob(mob));
+            || (target is Mob mob && this.host.IsRemoteMob(mob));
 
         if (parent == null && remoteTarget)
         {
@@ -87,7 +109,7 @@ internal sealed class GuestCombatHookAdapter(
     /// <summary>
     /// 只允许服务端快照应用 LevelAreaAffect。
     /// </summary>
-    public void AreaAffectInit(
+    private void Hook_LevelAreaAffect_init(
         Hook_LevelAreaAffect.orig_init orig,
         LevelAreaAffect self,
         int x,
@@ -98,7 +120,7 @@ internal sealed class GuestCombatHookAdapter(
         double aValue,
         ArrayObj affixes)
     {
-        if (!this.isApplyingServerAreaAffect())
+        if (!this.host.IsApplyingServerAreaAffect)
         {
             return;
         }
@@ -109,7 +131,7 @@ internal sealed class GuestCombatHookAdapter(
     /// <summary>
     /// 只允许服务端快照应用。
     /// </summary>
-    public void AreaAffectApplyAnother(
+    private void Hook_LevelAreaAffect_applyAnotherAffect(
         Hook_LevelAreaAffect.orig_applyAnotherAffect orig,
         LevelAreaAffect self,
         double a,
@@ -118,7 +140,7 @@ internal sealed class GuestCombatHookAdapter(
         double affixes,
         ArrayObj prev)
     {
-        if (!this.isApplyingServerAreaAffect())
+        if (!this.host.IsApplyingServerAreaAffect)
         {
             return;
         }
@@ -126,7 +148,7 @@ internal sealed class GuestCombatHookAdapter(
         orig(self, a, aDurationS, aValue, affixes, prev);
     }
 
-    public static void PowerUpdate(Hook_Power.orig_update orig, Power self)
+    private static void Hook_Power_update(Hook_Power.orig_update orig, Power self)
     {
         if (self == null)
         {

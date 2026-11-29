@@ -6,6 +6,7 @@ using dc.pr;
 using DeadCellsMultiplayerX.Contracts.Lobby;
 using DeadCellsMultiplayerX.Server.Integration;
 using DeadCellsMultiplayerX.Server.World;
+using DeadCellsMultiplayerX.Server.World.Heroes;
 using DeadCellsMultiplayerX.Server.Session;
 using Microsoft.VisualStudio.Threading;
 using Serilog;
@@ -155,8 +156,11 @@ internal sealed class WorldCoordinator : IDisposable, System.IAsyncDisposable
 
         this.ReleaseWorld();
         this.ThrowIfStopping();
-        this.CurrentWorld = new(() => this.session.CurrentTimeStamp, ++this.Epoch);
-        foreach (var guest in this.session.ConnectedGuests)
+        var clients = this.session.ConnectedGuests.Where(client => !client.IsDisposed).ToArray();
+        var clientIds = clients.Select(client => client.ConnectionGuid).ToArray();
+        var heroes = new ServerHeroManager(clientIds, clientIds.Length);
+        this.CurrentWorld = new(() => this.session.CurrentTimeStamp, ++this.Epoch, heroes);
+        foreach (var guest in clients)
         {
             this.CurrentWorld.AddGuest(guest.ConnectionGuid, guest.RequestClientFrames);
         }
@@ -167,6 +171,10 @@ internal sealed class WorldCoordinator : IDisposable, System.IAsyncDisposable
     private void StartWorld()
     {
         var world = this.CurrentWorld ?? throw new InvalidOperationException("Native loading did not create a world.");
+        var game = Game.Class.ME;
+        var level = game.curLevel ?? throw new InvalidOperationException("Native loading has no current level.");
+        world.Heroes.Initialize(game, level);
+        this.ThrowIfStopping();
         world.Start();
         this.targetLevelId = null;
         this.worldReady.TrySetResult();

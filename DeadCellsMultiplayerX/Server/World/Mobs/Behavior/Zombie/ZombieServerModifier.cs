@@ -19,14 +19,14 @@ using GameZombie = dc.en.mob.Zombie;
 internal sealed class ZombieServerModifier(
     ServerEntityRegistry entities,
     Func<int> getEpoch, Func<long> getTime,
-    ServerTeamManager teams,
+    ServerHeroManager heroes,
     IServerMobAttackRouter attacks) : MobModifierBase<GameZombie>
 {
     private static readonly ILogger Logger =
         Log.ForContext("SourceContext", "ZombieServerModifier");
 
     private readonly ServerEntityRegistry entities = entities;
-    private readonly ServerTeamManager teams = teams;
+    private readonly ServerHeroManager heroes = heroes;
     private readonly IServerMobAttackRouter attacks = attacks;
 
     /// <inheritdoc />
@@ -40,7 +40,7 @@ internal sealed class ZombieServerModifier(
 
     private void SandSkills(MobHookContext context, OldSkill skill, Entity target, int? data)
     {
-        if (!this.teams.TryGet(target, out var combatant))
+        if (!this.heroes.TryGet(target, out var combatant))
         {
             return;
         }

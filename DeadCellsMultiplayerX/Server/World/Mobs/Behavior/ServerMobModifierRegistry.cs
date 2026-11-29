@@ -23,7 +23,7 @@ internal sealed class ServerMobModifierRegistry
     private readonly ServerEntityRegistry entities;
     private readonly Func<int> getEpoch;
     private readonly Func<long> getTime;
-    private readonly ServerTeamManager teams;
+    private readonly ServerHeroManager heroes;
     private readonly IServerMobAttackRouter attacks;
     private readonly IServerMobEventOutbox events;
     private readonly MobModifierRegistry<ServerMobModifierContext> inner = new();
@@ -31,20 +31,20 @@ internal sealed class ServerMobModifierRegistry
     public ServerMobModifierRegistry(
         ServerEntityRegistry entities,
         Func<int> getEpoch, Func<long> getTime,
-        ServerTeamManager teams,
+        ServerHeroManager heroes,
         IServerMobAttackRouter attacks,
         IServerMobEventOutbox events)
     {
         this.entities = entities;
         this.getEpoch = getEpoch;
         this.getTime = getTime;
-        this.teams = teams;
+        this.heroes = heroes;
         this.attacks = attacks;
         this.events = events;
 
         this.inner.Register<GameZombie>(
             ctx => new ZombieServerModifier(
-                ctx.Entities, () => ctx.Epoch, () => ctx.CurrentTimeStamp, ctx.Teams, ctx.Attacks));
+                ctx.Entities, () => ctx.Epoch, () => ctx.CurrentTimeStamp, ctx.Heroes, ctx.Attacks));
     }
 
     /// <summary>
@@ -68,7 +68,7 @@ internal sealed class ServerMobModifierRegistry
 
         var context = new ServerMobModifierContext(
             mob, netId, tick,
-            this.entities, this.getEpoch, this.getTime, this.teams, this.attacks, this.events);
+            this.entities, this.getEpoch, this.getTime, this.heroes, this.attacks, this.events);
 
         return this.inner.TryAttach(context);
     }
@@ -131,7 +131,7 @@ internal sealed class ServerMobModifierRegistry
         }
 
         var targetGuid = string.Empty;
-        if (this.teams.TryGet(target, out var combatant))
+        if (this.heroes.TryGet(target, out var combatant))
         {
             targetGuid = combatant.OwnerGuid;
         }

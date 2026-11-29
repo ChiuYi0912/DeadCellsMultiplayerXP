@@ -10,14 +10,9 @@ internal static class ServerHeroStateMirror
     /// <summary>
     /// 应用位置、等级与生命状态；返回该 Ghost 是否可参与战斗。
     /// </summary>
-    public static bool Apply(ServerHeroCombatProxy ghost, HeroDynamic state)
+    public static bool Apply(ServerHero hero, HeroDynamic state)
     {
-        if (ghost == null || state?.Pos == null)
-        {
-            return false;
-        }
-
-        ghost.SetTransform(
+        hero.SetTransform(
             state.Pos.CX,
             state.Pos.CY,
             state.Pos.XR,
@@ -25,11 +20,15 @@ internal static class ServerHeroStateMirror
             state.Pos.DIR,
             state.Pos.DX,
             state.Pos.DY);
-        ghost.SyncLevel();
-        ghost.SetServerVitals();
+        if (!hero.IsAlive)
+        {
+            return false;
+        }
+        hero.SyncLevel();
+        hero.SetServerVitals();
 
         var combat = !state.IsDead && state.Life > 0;
-        ghost.SetCombatEnabled(combat);
+        hero.SetCombatEnabled(combat);
         return combat;
     }
 }

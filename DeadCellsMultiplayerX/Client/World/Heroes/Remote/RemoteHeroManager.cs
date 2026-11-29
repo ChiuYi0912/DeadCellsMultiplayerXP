@@ -184,7 +184,7 @@ internal sealed class RemoteHeroManager(GuestGameSession session, LocalHeroState
         return false;
     }
 
-    public bool TryGetActionProxy(string guid, out RemoteHeroActionProxy proxy)
+    public bool TryGetActionProxy(string guid, out RemoteHeroProxy proxy)
     {
         if (this.TryGet(guid, out var hero) && hero.Actions.Proxy is { } current)
         {
@@ -220,34 +220,22 @@ internal sealed class RemoteHeroManager(GuestGameSession session, LocalHeroState
         }
         var level = GuestGameSession.Game.curLevel;
         var hero = new RemoteHero(level, history, spawn.GUID, () => session.SyncedTimeMs, interruptMobSkill);
-        try
+
+        hero.init();
+        hero.ApplySpawn(spawn);
+        hero.SnapToState(state);
+        hero.Actions.FollowOwner();
+
+        if (this.IsDisposed || this.clearing || !hero.IsActive)
         {
-            hero.init();
-            hero.ApplySpawn(spawn);
-            hero.SnapToState(state);
-            hero.Actions.FollowOwner();
-            // Native initialization can stop the world before this actor is published.
-            if (this.IsDisposed || this.clearing || !hero.IsActive)
-            {
-                hero.destroy();
-                return;
-            }
-            this.heroes.Add(spawn.GUID, hero);
-            this.Logger.Information("Created remote hero {Guid}: level={Level} position=({X},{Y})",
-                spawn.GUID, hero.CreatedLevel, hero.cx + hero.xr, hero.cy + hero.yr);
+            hero.destroy();
+            return;
         }
-        catch (Exception initializationError)
-        {
-            try
-            {
-                hero.destroy();
-            }
-            catch (Exception cleanupError)
-            {
-                throw new AggregateException(initializationError, cleanupError);
-            }
-            throw;
-        }
+
+        this.heroes.Add(spawn.GUID, hero);
+        this.Logger.Information("Created remote hero {Guid}: level={Level} position=({X},{Y})",
+            spawn.GUID, hero.CreatedLevel, hero.cx + hero.xr, hero.cy + hero.yr);
+
     }
 
     private void ClearHeroes()
@@ -266,18 +254,11 @@ internal sealed class RemoteHeroManager(GuestGameSession session, LocalHeroState
             {
                 try
                 {
-                    try
-                    {
-                        this.HeroRemoved?.Invoke(guid);
-                    }
-                    finally
-                    {
-                        hero.destroy();
-                    }
+                    this.HeroRemoved?.Invoke(guid);
                 }
-                catch (Exception ex)
+                finally
                 {
-                    this.Logger.Warning(ex, "Remote hero cleanup failed: {Guid}", guid);
+                    hero.destroy();
                 }
             }
         }

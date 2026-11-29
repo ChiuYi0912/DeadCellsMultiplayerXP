@@ -115,7 +115,7 @@ internal static class DebugConsoleCommands
             return;
         }
 
-        world.Actors.Journal.Dump(writer, count);
+        world.Actors.DumpHeroCommandJournal(writer, count);
     }
 
     [ConsoleMethod("dcmp-worldframe-stats", "打印客户端世界帧统计")]

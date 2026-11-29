@@ -6,7 +6,6 @@ using dc.pr;
 using dc.tool.atk;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
-using Serilog;
 using DeadCellsMultiplayerX.Server.World.Heroes;
 
 /// <summary>
@@ -15,23 +14,63 @@ using DeadCellsMultiplayerX.Server.World.Heroes;
 /// <remarks>
 /// 绑定 Ghost 队伍、mob 注册表与游戏实例
 /// </remarks>
-internal sealed class ServerAggroManager(
-    ServerTeamManager teams,
-    ServerEntityRegistry mobs,
-    Func<Game?> gameProvider)
+internal sealed class ServerAggroManager : ServerActorComponent
 {
+    private void RegisterHooks(HookGroup group)
+    {
+        group.Subscribe(
+            () => Hook_Mob.updateThreat += this.Hook_Mob_updateThreat,
+            () => Hook_Mob.updateThreat -= this.Hook_Mob_updateThreat);
+        group.Subscribe(
+            () => Hook_Mob.setNemesisTarget += this.Hook_Mob_setNemesisTarget,
+            () => Hook_Mob.setNemesisTarget -= this.Hook_Mob_setNemesisTarget);
+
+    }
+
     /// <summary>
     /// 目标巡检间隔
     /// </summary>
     private const long THINK_INTERVAL_MS = 100;
 
-    private static readonly ILogger Logger = Log.ForContext("SourceContext", "ServerAggroManager");
-
-    private readonly ServerTeamManager teams = teams;
-    private readonly ServerEntityRegistry mobs = mobs;
-    private readonly Func<Game?> gameProvider = gameProvider;
+    private readonly ServerHeroManager heroes;
+    private readonly ServerEntityRegistry mobs;
+    private readonly Func<Game?> gameProvider;
+    private readonly HookGroup hooks = new();
 
     private long nextThinkMs;
+
+    public ServerAggroManager(ServerHeroManager heroes, ServerEntityRegistry mobs, Func<Game?> gameProvider)
+    {
+        this.heroes = heroes;
+        this.mobs = mobs;
+        this.gameProvider = gameProvider;
+        this.RegisterHooks(this.hooks);
+    }
+
+    private void Hook_Mob_updateThreat(Hook_Mob.orig_updateThreat orig, Mob self)
+    {
+        orig(self);
+        if (!this.IsDisposed)
+        {
+            this.OnThreatUpdated(self);
+        }
+    }
+
+    private void Hook_Mob_setNemesisTarget(Hook_Mob.orig_setNemesisTarget orig, Mob self, Entity target)
+    {
+        if (!this.IsDisposed && this.TryRedirectNemesis(self, target, out var redirected))
+        {
+            if (redirected == null)
+            {
+                self.clearNemesisTarget();
+                return;
+            }
+
+            target = redirected;
+        }
+
+        orig(self, target);
+    }
 
     /// <summary>
     /// 在 mob 原版 AI 已经锁定 Ghost 时，临时把 game.hero 指向该 Ghost
@@ -60,7 +99,7 @@ internal sealed class ServerAggroManager(
             }
             catch (Exception ex)
             {
-                Logger.Warning(ex,
+                this.Logger.Warning(ex,
                     "Mob hero-context failed: hero={Hero}", hero?.type);
             }
         }
@@ -77,7 +116,7 @@ internal sealed class ServerAggroManager(
         }
 
         var target = mob.aTarget as Hero ?? mob.nemesisTarget as Hero;
-        return this.IsUsableGhostHero(target) ? target : null;
+        return this.IsUsableClientHero(target) ? target : null;
     }
 
     /// <summary>
@@ -86,7 +125,7 @@ internal sealed class ServerAggroManager(
     public Hero? ResolveAttackerHero(AttackData? atk)
     {
         var entity = atk?.carrier ?? atk?.source;
-        return entity is Hero hero && this.IsUsableGhostHero(hero)
+        return entity is Hero hero && this.IsUsableClientHero(hero)
             ? hero
             : null;
     }
@@ -94,7 +133,7 @@ internal sealed class ServerAggroManager(
     /// <summary>
     /// 清理跨关卡/死亡/断线的 Ghost 目标
     /// </summary>
-    public void Tick(long nowMs)
+    protected override void OnTick(long nowMs)
     {
         if (nowMs < this.nextThinkMs)
         {
@@ -104,7 +143,7 @@ internal sealed class ServerAggroManager(
         this.nextThinkMs = nowMs + THINK_INTERVAL_MS;
 
         var game = this.gameProvider();
-        if (game == null || this.teams.Combatants.Count == 0)
+        if (game == null || this.heroes.Heroes.Count == 0)
         {
             return;
         }
@@ -121,10 +160,10 @@ internal sealed class ServerAggroManager(
     /// <summary>
     /// 原版 updateThreat 之后调用，只做目标校验，不改变正常选择
     /// </summary>
-    public void OnThreatUpdated(Mob mob)
+    private void OnThreatUpdated(Mob mob)
     {
         var game = this.gameProvider();
-        if (game == null || this.teams.Combatants.Count == 0)
+        if (game == null || this.heroes.Heroes.Count == 0)
         {
             return;
         }
@@ -135,7 +174,7 @@ internal sealed class ServerAggroManager(
     /// <summary>
     /// 阻止 mob 硬锁定服务端假人；Ghost 目标只校验有效性
     /// </summary>
-    public bool TryRedirectNemesis(
+    private bool TryRedirectNemesis(
         Mob mob, Entity? requested, out Entity? target)
     {
         target = requested;
@@ -147,7 +186,7 @@ internal sealed class ServerAggroManager(
 
         // 先按 Ghost 校验, mob 上下文里 game.hero 会被临时指向 Ghost，
         // 不能再把这个 Ghost 当成服务端假人改掉
-        if (this.teams.TryGet(requested, out var hero))
+        if (this.heroes.TryGet(requested, out var hero))
         {
             if (IsValidTarget(mob, hero))
             {
@@ -192,7 +231,7 @@ internal sealed class ServerAggroManager(
             return;
         }
 
-        if (this.teams.TryGet(target, out var hero))
+        if (this.heroes.TryGet(target, out var hero))
         {
             if (!IsValidTarget(mob, hero))
             {
@@ -223,7 +262,7 @@ internal sealed class ServerAggroManager(
 
         // Ghost 在 mob 上下文里可能就是 game.hero
         // 必须先用 Ghost 身份校验
-        if (this.teams.TryGet(nemesis, out var hero))
+        if (this.heroes.TryGet(nemesis, out var hero))
         {
             if (!IsValidTarget(mob, hero))
             {
@@ -242,24 +281,25 @@ internal sealed class ServerAggroManager(
     /// <summary>
     /// Hero 是否为当前可参与战斗的 Ghost
     /// </summary>
-    private bool IsUsableGhostHero(Hero? hero)
+    private bool IsUsableClientHero(Hero? hero)
         => hero != null
             && !hero.destroyed
-            && this.teams.TryGet(hero, out var found)
-            && IsValidGhost(found);
+            && this.heroes.TryGet(hero, out var found)
+            && IsValidClientHero(found);
 
     /// <summary>
     /// Ghost 是否可作为该 mob 的合法目标（存活、同关卡）
     /// </summary>
     private static bool IsValidTarget(Mob mob, ServerHero hero)
-        => IsValidGhost(hero)
+        => IsValidClientHero(hero)
             && ReferenceEquals(hero.Level, mob._level);
 
     /// <summary>
     /// Ghost 是否处于可被 mob 选中的战斗状态
     /// </summary>
-    private static bool IsValidGhost(ServerHero hero)
+    private static bool IsValidClientHero(ServerHero hero)
         => hero != null
+            && hero.IsAlive
             && hero.CombatEnabled
             && !hero.IsDead
             && hero.Life > 0
@@ -272,5 +312,13 @@ internal sealed class ServerAggroManager(
     {
         mob.removeAllThreatFor(target);
         mob.setAttackTarget(null);
+    }
+
+    protected override void OnBeginEpoch(int epoch) => this.nextThinkMs = 0;
+
+    protected override void MyDispose()
+    {
+        this.hooks.Dispose();
+        this.nextThinkMs = 0;
     }
 }
