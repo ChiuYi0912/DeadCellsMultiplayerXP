@@ -5,6 +5,9 @@ using dc.en;
 using DeadCellsMultiplayerX.Client.Integration.Hooks;
 using DeadCellsMultiplayerX.Client.Presentation.Combat;
 using DeadCellsMultiplayerX.Client.World.Mobs.Behavior;
+using DeadCellsMultiplayerX.Contracts.Levels;
+using DeadCellsMultiplayerX.Engine.Adapters.Levels;
+using Microsoft.VisualStudio.Threading;
 
 internal sealed partial class GuestGameSession
 {
@@ -14,17 +17,78 @@ internal sealed partial class GuestGameSession
 
     string? IGuestGameHookHost.AuthorizedLevelId => this.serverTransitionTarget;
 
-    Task IGuestGameHookHost.SubmitLevelVote(string levelId) => this.SubmitLevelVote(levelId);
+    async Task IGuestGameHookHost.SubmitLevelVote(string levelId)
+    {
+        await this.gameContext;
+        ObjectDisposedException.ThrowIf(this.IsDisposed, this);
+        ArgumentException.ThrowIfNullOrEmpty(levelId);
+
+        if (this.levelLifecycle.Phase == GuestLevelPhase.Ready)
+        {
+            if (!this.levelLifecycle.TryBeginWaitingForServer(levelId, this.ClientWorld?.Epoch ?? -1, out var generation))
+            {
+                return;
+            }
+            this.levelVoteTask = null;
+            var game = Game;
+            if (game?.hero != null)
+            {
+                game.controller.manualLock = true;
+                game.hero._targetable = false;
+            }
+            this.Logger.Information("Guest waiting for level selection: generation={Generation} vote={LevelId}", generation, levelId);
+        }
+        else if (this.levelLifecycle.Phase != GuestLevelPhase.WaitingForServer
+            || !string.Equals(levelId, this.levelLifecycle.TargetLevelId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (this.levelVoteTask == null || (this.levelVoteTask.IsCompleted && !this.levelVoteTask.IsCompletedSuccessfully))
+        {
+            this.levelVoteTask = this.Server.SubmitLevelVote(new LevelVote
+            {
+                PlyerID = this.LocalGuid,
+                NextLevelID = levelId,
+                LevelSelected = true,
+                Epoch = this.levelLifecycle.MinimumEpochExclusive,
+            });
+        }
+        await this.levelVoteTask;
+    }
 
     (long Generation, dc.pr.Game Game)? IGuestGameHookHost.TryBeginLevelTransition(
         LevelTransition transition, string levelId)
-        => this.TryBeginNativeLevelTransition(transition, levelId);
+    {
+        var game = Game;
+        if (this.IsDisposed || game == null || !this.levelLifecycle.TryBeginNativeTransition(
+            levelId, this.ClientWorld?.Epoch ?? -1, transition, out var generation))
+        {
+            return null;
+        }
+        this.Logger.Information("Guest native level loading: generation={Generation} target={LevelId}", generation, levelId);
+        this.ReleaseWorld();
+        if (this.IsDisposed || this.levelLifecycle.Generation != generation)
+        {
+            return null;
+        }
+        return (generation, game);
+    }
 
     void IGuestGameHookHost.OnLevelConstructed(
         long generation, LevelTransition transition, dc.pr.Game game, string levelId)
-        => this.OnNativeLevelConstructed(generation, transition, game, levelId);
+    {
+        if (this.IsDisposed || this.levelLifecycle.Generation != generation || game != Game)
+        {
+            return;
+        }
 
-    void IGuestGameHookHost.Quit() => this.requestStop(false);
+        this.ClearLevelEntrySubscription();
+        this.levelEntrySubscription = new LevelEntrySubscription(transition,
+            () => this.OnNativeLevelEntered(generation, transition, game, levelId));
+    }
+
+    void IGuestGameHookHost.Quit() => this.host.RequestStop(false);
 
     bool IGuestCombatHookHost.IsRemoteMob(Mob mob) => this.ClientWorld?.IsRemoteMob(mob) == true;
 

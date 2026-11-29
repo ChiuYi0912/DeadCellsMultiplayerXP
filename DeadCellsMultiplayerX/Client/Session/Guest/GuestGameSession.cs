@@ -36,6 +36,8 @@ internal sealed partial class GuestGameSession
       IGuestCombatHookHost,
       IGuestMobHookHost,
       IGuestSaveHookHost,
+      IGuestClockSyncHost,
+      IGuestFrameUploaderHost,
       IEventReceiver,
       IOnFrameUpdate,
       IOnLocalHeroPostUpdate,
@@ -50,7 +52,7 @@ internal sealed partial class GuestGameSession
     private readonly CancellationTokenSource lifetime = new();
     private readonly SynchronizationContext gameContext;
     private readonly Stream serverStream;
-    private readonly Action<bool> requestStop;
+    private readonly IGuestGameSessionHost host;
     private readonly GuestGameRpc rpcTarget;
     private readonly TaskCompletionSource startupCompleted =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -83,40 +85,21 @@ internal sealed partial class GuestGameSession
     private TaskCompletionSource? worldReleaseCompleted;
     private long worldGeneration;
 
-    public GuestGameSession(
-        string localGuid,
-        LobbyInfo lobbyInfo,
-        Stream serverStream,
-        SynchronizationContext gameContext,
-        Action<bool> requestStop)
+    public GuestGameSession(IGuestGameSessionHost host, Stream serverStream)
     {
-        this.LocalGuid = localGuid;
-        this.LobbyInfo = lobbyInfo;
+        this.host = host;
+        this.LocalGuid = host.LocalGuid;
+        this.LobbyInfo = host.LobbyInfo;
         this.serverStream = serverStream;
-        this.gameContext = gameContext;
-        this.requestStop = requestStop;
+        this.gameContext = host.GameContext;
         this.rpcTarget = new GuestGameRpc(this);
         this.Logger = Log.ForContext<GuestGameSession>();
         this.Combat = new GuestCombatPresentation(this.Logger);
-        this.gameLoader = new GuestGameLoader(gameContext, this.Logger);
+        this.gameLoader = new GuestGameLoader(this.gameContext, this.Logger);
         this.localActions = new LocalHeroActionRecorder(this);
 
-        // Bind session methods here; they resolve Server only when invoked.
-        // Binding Server.Method directly would access RPC before RunStartupAsync.
-        this.Clock = new GuestClockSync(
-            () => this.IsDisposed,
-            () => this.protocolValidated && !this.IsDisposed,
-            this.RequestServerTimeAsync,
-            this.Logger,
-            gameContext);
-
-        this.Uploader = new GuestFrameUploader(
-            localGuid,
-            () => this.SyncedTimeMs,
-            this.UploadClientFrameAsync,
-            this.localActions.Commands.GetPending,
-            () => this.CanUploadFrames,
-            this.Logger);
+        this.Clock = new GuestClockSync(this, this.Logger);
+        this.Uploader = new GuestFrameUploader(this, this.Logger);
     }
 
     // Public properties
@@ -262,7 +245,7 @@ internal sealed partial class GuestGameSession
         if (!this.IsDisposed)
         {
             this.Logger.Error(exception, "Guest game initialization failed");
-            this.requestStop(true);
+            this.host.RequestStop(true);
         }
     }
 
@@ -290,8 +273,7 @@ internal sealed partial class GuestGameSession
         this.channel = new GuestRpcChannel(this.serverStream, "guest-server", this.Logger);
         var rpc = this.channel.Rpc;
         rpc.SynchronizationContext = this.gameContext;
-        rpc.AddLocalRpcTarget(typeof(IGuestRPC), this.rpcTarget,
-            new JsonRpcTargetOptions { DisposeOnDisconnect = false });
+        rpc.AddLocalRpcTarget(typeof(IGuestRPC), this.rpcTarget, new JsonRpcTargetOptions { DisposeOnDisconnect = false });
         this.Server = rpc.Attach<IServerRPC>();
         rpc.Disconnected += this.OnDisconnected;
         rpc.StartListening();
@@ -361,7 +343,7 @@ internal sealed partial class GuestGameSession
             if (!this.IsDisposed)
             {
                 this.Logger.Error(exception, "Guest game loading failed");
-                this.requestStop(true);
+                this.host.RequestStop(true);
             }
         }
 
@@ -470,76 +452,6 @@ internal sealed partial class GuestGameSession
         }
     }
 
-    // Level transitions
-    internal async Task SubmitLevelVote(string levelId)
-    {
-        await this.gameContext;
-        ObjectDisposedException.ThrowIf(this.IsDisposed, this);
-        ArgumentException.ThrowIfNullOrEmpty(levelId);
-
-        if (this.levelLifecycle.Phase == GuestLevelPhase.Ready)
-        {
-            if (!this.levelLifecycle.TryBeginWaitingForServer(levelId, this.ClientWorld?.Epoch ?? -1, out var generation))
-            {
-                return;
-            }
-            this.levelVoteTask = null;
-            var game = Game;
-            if (game?.hero != null)
-            {
-                game.controller.manualLock = true;
-                game.hero._targetable = false;
-            }
-            this.Logger.Information("Guest waiting for level selection: generation={Generation} vote={LevelId}", generation, levelId);
-        }
-        else if (this.levelLifecycle.Phase != GuestLevelPhase.WaitingForServer
-            || !string.Equals(levelId, this.levelLifecycle.TargetLevelId, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        // Retries share an in-flight vote; failure never implies the server did not commit it.
-        if (this.levelVoteTask == null || (this.levelVoteTask.IsCompleted && !this.levelVoteTask.IsCompletedSuccessfully))
-        {
-            this.levelVoteTask = this.Server.SubmitLevelVote(new LevelVote
-            {
-                PlyerID = this.LocalGuid,
-                NextLevelID = levelId,
-                LevelSelected = true,
-                Epoch = this.levelLifecycle.MinimumEpochExclusive,
-            });
-        }
-        await this.levelVoteTask;
-    }
-
-    private (long Generation, dc.pr.Game Game)? TryBeginNativeLevelTransition(LevelTransition transition, string levelId)
-    {
-        var game = Game;
-        if (this.IsDisposed || game == null || !this.levelLifecycle.TryBeginNativeTransition(
-            levelId, this.ClientWorld?.Epoch ?? -1, transition, out var generation))
-        {
-            return null;
-        }
-        this.Logger.Information("Guest native level loading: generation={Generation} target={LevelId}", generation, levelId);
-        this.ReleaseWorld();
-        if (this.IsDisposed || this.levelLifecycle.Generation != generation)
-        {
-            return null;
-        }
-        return (generation, game);
-    }
-
-    private void OnNativeLevelConstructed(long generation, LevelTransition transition, dc.pr.Game game, string levelId)
-    {
-        if (this.IsDisposed || this.levelLifecycle.Generation != generation || game != Game)
-        {
-            return;
-        }
-        // Install after native construction; loadNewLevel preserves this subscription.
-        this.ClearLevelEntrySubscription();
-        this.levelEntrySubscription = new LevelEntrySubscription(transition,
-            () => this.OnNativeLevelEntered(generation, transition, game, levelId));
-    }
 
     private void OnNativeLevelEntered(long generation, LevelTransition transition, dc.pr.Game game, string levelId)
     {
@@ -656,7 +568,7 @@ internal sealed partial class GuestGameSession
             {
                 this.Logger.Error(ex, "Guest world creation failed");
                 this.Dispose();
-                this.requestStop(true);
+                this.host.RequestStop(true);
             }
             throw;
         }
@@ -731,11 +643,6 @@ internal sealed partial class GuestGameSession
     }
 
     internal void ObserveServerTime(long serverTimeMs) => this.Clock.ObserveServerTime(serverTimeMs);
-
-    private Task<long> RequestServerTimeAsync() => this.Server.GetTimeStamp();
-
-    private Task UploadClientFrameAsync(ClientWorldFrame frame)
-        => this.Server.UploadClientWorldFrame(frame);
 
     private void MeasureWorldFrame(WorldFrame frame)
     {

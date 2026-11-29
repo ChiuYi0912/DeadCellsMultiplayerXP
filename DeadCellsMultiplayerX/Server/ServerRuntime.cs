@@ -4,7 +4,6 @@ using dc;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Server.Integration.Hooks;
 using DeadCellsMultiplayerX.Server.Session;
-using DeadCellsMultiplayerX.Server.World;
 using Microsoft.VisualStudio.Threading;
 using ModCore;
 using ModCore.Events.Interfaces.Game;
@@ -36,7 +35,6 @@ internal sealed partial class ServerRuntime : Module<ServerRuntime>,
 
     public Thread? GameThread { get; private set; }
 
-    private readonly string savePath = Path.GetTempFileName();
     private static readonly ILogger Log = Serilog.Log.ForContext("SourceContext", "ServerRuntime");
     private readonly HookGroup hooks = new();
     private Task? sessionTask;
@@ -49,7 +47,7 @@ internal sealed partial class ServerRuntime : Module<ServerRuntime>,
     /// <summary>
     /// 临时存档路径。
     /// </summary>
-    internal string SavePath => this.savePath;
+    internal string SavePath { get; } = Path.GetTempFileName();
 
     /// <summary>
     /// 图集路径映射。
@@ -148,7 +146,10 @@ internal sealed partial class ServerRuntime : Module<ServerRuntime>,
             throw new InvalidOperationException("Server native teardown must run on the game thread.");
         }
         if (this.shutdownTask != null)
+        {
             return;
+        }
+
         this.IsStopping = true;
         this.shutdownTask = this.FinishShutdownAsync();
     }
@@ -161,7 +162,10 @@ internal sealed partial class ServerRuntime : Module<ServerRuntime>,
         {
             await session.DisposeAsync();
             if (this.sessionTask != null)
+            {
                 await this.sessionTask;
+            }
+
             await session.GameContext;
         }
         this.hooks.Dispose();

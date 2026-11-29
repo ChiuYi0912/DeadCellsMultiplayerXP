@@ -2,31 +2,17 @@ namespace DeadCellsMultiplayerX.Client.Session.Guest;
 
 using dc.en;
 using dc.pr;
-using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Diagnostics;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using Serilog;
 
 
-internal sealed class GuestFrameUploader(
-    string guid,
-    Func<long> syncedTimeMs,
-    Func<ClientWorldFrame, Task> upload,
-    Func<long, IReadOnlyList<HeroCommandMessage>> pendingCommands,
-    Func<bool> canUploadFrames,
-    ILogger logger)
+internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger logger)
 {
-    private readonly ClientFrameSendBuffer sendBuffer = new(pendingCommands);
+    private readonly ClientFrameSendBuffer sendBuffer = new(host.GetPendingCommands);
 
-    private readonly string guid = guid
-            ?? throw new ArgumentNullException(nameof(guid));
-    private readonly Func<long> syncedTimeMs = syncedTimeMs
-            ?? throw new ArgumentNullException(nameof(syncedTimeMs));
-    private readonly Func<ClientWorldFrame, Task> upload = upload
-            ?? throw new ArgumentNullException(nameof(upload));
-    private readonly Func<bool> canUploadFrames = canUploadFrames
-            ?? throw new ArgumentNullException(nameof(canUploadFrames));
+    private readonly IGuestFrameUploaderHost host = host;
     private readonly ILogger logger = logger
             ?? throw new ArgumentNullException(nameof(logger));
 
@@ -42,7 +28,7 @@ internal sealed class GuestFrameUploader(
     /// <summary>Captures the local hero and sends at most one in-flight frame.</summary>
     public void CaptureAndUpload(Hero hero)
     {
-        if (!this.canUploadFrames() || this.disposed || this.UploadBroken)
+        if (!this.host.CanUploadFrames || this.disposed || this.UploadBroken)
         {
             return;
         }
@@ -54,11 +40,11 @@ internal sealed class GuestFrameUploader(
         }
 
         var epoch = this.sendBuffer.Epoch;
-        var capturedTimeMs = this.syncedTimeMs();
-        var (spawn, state) = HeroUtils.Collect(hero, this.guid, capturedTimeMs);
+        var capturedTimeMs = this.host.SyncedTimeMs;
+        var (spawn, state) = HeroUtils.Collect(hero, this.host.LocalGuid, capturedTimeMs);
 
         // Native reads can reenter level loading. Publish only a still-current capture.
-        if (!this.canUploadFrames() || this.disposed || this.UploadBroken
+        if (!this.host.CanUploadFrames || this.disposed || this.UploadBroken
             || this.sendBuffer.Epoch != epoch || game != Game.Class.ME
             || hero != game?.hero || hero.destroyed)
         {
@@ -100,7 +86,7 @@ internal sealed class GuestFrameUploader(
     {
         try
         {
-            await this.upload(frame).ConfigureAwait(false);
+            await this.host.UploadClientFrameAsync(frame).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

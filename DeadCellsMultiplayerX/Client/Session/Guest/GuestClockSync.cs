@@ -5,26 +5,14 @@ using Serilog;
 using Microsoft.VisualStudio.Threading;
 
 /// <summary>
-/// Owns the guest's NTP sampling and server-time offset.  It has no game
-/// object references and no RPC plumbing of its own; the session supplies a
-/// read-only clock query and its disposed flag.
+/// Owns the guest's NTP sampling and server-time offset using the session host.
 /// </summary>
-internal sealed class GuestClockSync(
-    Func<bool> isDisposed,
-    Func<bool> canRequest,
-    Func<Task<long>> requestServerTime,
-    ILogger logger,
-    SynchronizationContext gameContext)
+internal sealed class GuestClockSync(IGuestClockSyncHost host, ILogger logger)
 {
     private const long NTP_INTERVAL_MS = 500;
 
     private readonly ClientTimeSystem timeSystem = new();
-    private readonly Func<bool> isDisposed = isDisposed
-            ?? throw new ArgumentNullException(nameof(isDisposed));
-    private readonly Func<bool> canRequest = canRequest
-            ?? throw new ArgumentNullException(nameof(canRequest));
-    private readonly Func<Task<long>> requestServerTime = requestServerTime
-            ?? throw new ArgumentNullException(nameof(requestServerTime));
+    private readonly IGuestClockSyncHost host = host;
     private readonly ILogger logger = logger
             ?? throw new ArgumentNullException(nameof(logger));
 
@@ -45,7 +33,7 @@ internal sealed class GuestClockSync(
     /// <summary>Called once per game frame.</summary>
     public void Tick()
     {
-        if (!this.canRequest() || this.timeSystem.Ready)
+        if (!this.host.CanRequestServerTime || this.timeSystem.Ready)
         {
             return;
         }
@@ -68,7 +56,7 @@ internal sealed class GuestClockSync(
     /// <summary>Called for every received world frame.</summary>
     public void ObserveServerTime(long serverTimeMs)
     {
-        if (this.isDisposed() || serverTimeMs <= this.lastServerFrameTimeMs)
+        if (this.host.IsDisposed || serverTimeMs <= this.lastServerFrameTimeMs)
         {
             return;
         }
@@ -82,16 +70,16 @@ internal sealed class GuestClockSync(
         try
         {
             var t0 = ClientTimeSystem.NowMs();
-            var serverTime = await this.requestServerTime().ConfigureAwait(false);
+            var serverTime = await this.host.RequestServerTimeAsync().ConfigureAwait(false);
             var t1 = ClientTimeSystem.NowMs();
 
-            await gameContext;
-            if (!this.isDisposed())
+            await this.host.GameContext;
+            if (!this.host.IsDisposed)
             {
                 this.timeSystem.AddSample(t0, t1, serverTime);
             }
         }
-        catch (Exception) when (this.isDisposed())
+        catch (Exception) when (this.host.IsDisposed)
         {
             // Session is shutting down; ignore the in-flight sample.
         }

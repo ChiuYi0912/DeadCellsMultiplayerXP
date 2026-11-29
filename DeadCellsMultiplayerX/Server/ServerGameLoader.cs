@@ -1,4 +1,4 @@
-namespace DeadCellsMultiplayerX.Server.Integration;
+namespace DeadCellsMultiplayerX.Server.World;
 
 using dc;
 using DeadCellsMultiplayerX.Engine.Adapters.Levels;
@@ -106,6 +106,8 @@ internal sealed class ServerGameLoader(
     private void VerifyGameThread()
     {
         if (Thread.CurrentThread != gameThread)
+        {
             throw new InvalidOperationException("Native server game operations must run on the game thread.");
+        }
     }
 }

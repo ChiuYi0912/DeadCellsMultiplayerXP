@@ -196,6 +196,6 @@ internal sealed partial class GuestGameSession
             e.Description);
 
         // The parent owns stopping; an RPC callback must never await its own dispatch completion.
-        this.requestStop(true);
+        this.host.RequestStop(true);
     }
 }

@@ -2,6 +2,7 @@ namespace DeadCellsMultiplayerX.Client.Session.Guest;
 
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using DeadCellsMultiplayerX.Client.Integration.Hooks;
 using DeadCellsMultiplayerX.Contracts.Lobby;
 using DeadCellsMultiplayerX.Foundation.Versioning;
 using DeadCellsMultiplayerX.Networking.Rpc.Contracts;
@@ -14,7 +15,7 @@ using Save = dc.tool.Save;
 
 /// <summary>Owns the lobby connection and its optional game session.</summary>
 internal sealed class GuestClient(BaseNetworkConnection connection, SynchronizationContext gameContext)
-    : IDisposable, System.IAsyncDisposable
+    : IGuestGameSessionHost, IDisposable, System.IAsyncDisposable
 {
     // Fields
     private readonly Lock gate = new();
@@ -39,6 +40,22 @@ internal sealed class GuestClient(BaseNetworkConnection connection, Synchronizat
     public LobbyInfo? LobbyInfo { get; private set; }
     public string Guid { get; private set; } = string.Empty;
     internal GuestGameSession? Session { get; private set; }
+
+    string IGuestGameSessionHost.LocalGuid => this.Guid;
+    LobbyInfo IGuestGameSessionHost.LobbyInfo => this.LobbyInfo ?? throw new InvalidOperationException("Guest lobby is not initialized.");
+    SynchronizationContext IGuestGameSessionHost.GameContext => this.gameContext;
+
+    void IGuestGameSessionHost.RequestStop(bool returnToMenu)
+    {
+        if (returnToMenu)
+        {
+            this.RequestStop(true);
+        }
+        else
+        {
+            this.Quit();
+        }
+    }
 
     public GuestLifetimeState State
     {
@@ -130,9 +147,13 @@ internal sealed class GuestClient(BaseNetworkConnection connection, Synchronizat
     }
 
     public Task SubmitLevelVote(string levelId)
-        => (this.Session ?? throw new InvalidOperationException(
-                "Guest game session is not initialized."))
-            .SubmitLevelVote(levelId);
+    {
+        if (this.Session == null)
+        {
+            throw new InvalidOperationException("Guest game session is not initialized.");
+        }
+        return ((IGuestGameHookHost)this.Session).SubmitLevelVote(levelId);
+    }
 
     public void Quit()
     {
@@ -265,22 +286,7 @@ internal sealed class GuestClient(BaseNetworkConnection connection, Synchronizat
 
                     try
                     {
-                        this.Session = new GuestGameSession(
-                            this.Guid,
-                            lobby,
-                            stream,
-                            this.gameContext,
-                            returnToMenu =>
-                            {
-                                if (returnToMenu)
-                                {
-                                    this.RequestStop(true);
-                                }
-                                else
-                                {
-                                    this.Quit();
-                                }
-                            });
+                        this.Session = new GuestGameSession(this, stream);
                     }
                     catch
                     {
