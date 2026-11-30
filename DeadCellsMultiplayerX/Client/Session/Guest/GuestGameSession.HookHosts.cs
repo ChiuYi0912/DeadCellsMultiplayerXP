@@ -3,7 +3,6 @@ namespace DeadCellsMultiplayerX.Client.Session.Guest;
 using dc.cine;
 using dc.en;
 using DeadCellsMultiplayerX.Client.Integration.Hooks;
-using DeadCellsMultiplayerX.Client.Presentation.Combat;
 using DeadCellsMultiplayerX.Client.World.Mobs.Behavior;
 using DeadCellsMultiplayerX.Contracts.Levels;
 using DeadCellsMultiplayerX.Engine.Adapters.Levels;
@@ -90,19 +89,11 @@ internal sealed partial class GuestGameSession
 
     void IGuestGameHookHost.Quit() => this.host.RequestStop(false);
 
-    bool IGuestCombatHookHost.IsRemoteMob(Mob mob) => this.ClientWorld?.IsRemoteMob(mob) == true;
-
     bool IGuestCombatHookHost.IsApplyingServerAreaAffect => this.ClientWorld?.IsApplyingServerAreaAffect == true;
-
-    GuestCombatPresentation IGuestCombatHookHost.Combat => this.Combat;
 
     ClientMobModifierRegistry? IGuestMobHookHost.MobModifiers => this.ClientWorld?.MobModifiers;
 
-    bool IGuestMobHookHost.IsRemoteMob(Mob mob) => this.ClientWorld?.IsRemoteMob(mob) == true;
-
     bool IGuestMobHookHost.IsDeathSuppressed(Mob mob) => this.ClientWorld?.IsDeathSuppressed(mob) == true;
-
-    GuestCombatPresentation IGuestMobHookHost.Combat => this.Combat;
 
     byte[]? IGuestSaveHookHost.SaveData => this.saveData;
 }

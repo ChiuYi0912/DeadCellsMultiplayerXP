@@ -3,7 +3,6 @@ namespace DeadCellsMultiplayerX.Client.World.Mobs.Replication;
 using dc;
 using dc.en;
 using dc.pr;
-using DeadCellsMultiplayerX.Client.Presentation.Combat;
 using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Client.World.Entities;
 using DeadCellsMultiplayerX.Client.World.Frames;
@@ -14,6 +13,7 @@ using DeadCellsMultiplayerX.Contracts.MobBehavior;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Engine.Serialization;
 using DeadCellsMultiplayerX.Engine.Utilities;
+using HaxeProxy.Runtime;
 using Serilog;
 using LevelMob = dc.level.Mob;
 
@@ -30,7 +30,6 @@ internal sealed class ClientMobReplicator(
     private static readonly ILogger Logger = Log.ForContext("SourceContext", "ClientMobReplicator");
 
     private readonly GuestGameSession session = session;
-    private readonly GuestCombatPresentation combat = session.Combat;
     private readonly ClientMobModifierRegistry mobModifiers = mobModifiers;
     private readonly Action<string> requestResync = requestResync;
     private readonly ClientEntityStore store = store;
@@ -47,8 +46,6 @@ internal sealed class ClientMobReplicator(
         .Where(record => record.Kind == EntityKind.Mob).Select(record => record.Native).OfType<Mob>();
 
     public EntityKind Kind => EntityKind.Mob;
-
-    public bool IsRemoteMob(Mob mob) => mob != null && this.store.IsReplicated(mob);
 
     public bool IsDeathSuppressed(Mob mob) => mob != null && this.suppressedDeaths.Contains(mob);
 
@@ -95,34 +92,16 @@ internal sealed class ClientMobReplicator(
         {
             return false;
         }
+        mob.disableAllPhysics(Ref<bool>.In(true));
 
-        try
+        if (needsCleanup)
         {
-            mob.hasGravity = false;
-            mob.gravity = 0;
-            mob.collisionMode = new CollisionMode.None();
-            mob.frict = 0;
-            if (needsCleanup)
-            {
-                this.authoritativeLevels.Add(levelKey);
-            }
-            Logger.Verbose("Mob spawned on client: netId={NetId} level={LevelId}#{SubLevelIndex}",
-                spawn.NetId, spawn.LevelId, spawn.SubLevelIndex);
-            native = mob;
-            return true;
+            this.authoritativeLevels.Add(levelKey);
         }
-        catch (Exception initializationError)
-        {
-            try
-            {
-                this.Despawn(spawn.NetId, mob, EntityDespawnReason.LevelUnloaded);
-            }
-            catch (Exception cleanupError)
-            {
-                throw new AggregateException(initializationError, cleanupError);
-            }
-            throw;
-        }
+        Logger.Verbose("Mob spawned on client: netId={NetId} level={LevelId}#{SubLevelIndex}",
+            spawn.NetId, spawn.LevelId, spawn.SubLevelIndex);
+        native = mob;
+        return true;
     }
 
     /// <inheritdoc />
@@ -175,7 +154,7 @@ internal sealed class ClientMobReplicator(
                         }
                         else
                         {
-                            this.combat.ForceNativeDeath(mob);
+                            ApplyServerDeath(mob);
                         }
                     }
                 }
@@ -303,7 +282,26 @@ internal sealed class ClientMobReplicator(
                 continue;
             }
 
-            this.combat.ForceNativeDeath(mob);
+            ApplyServerDeath(mob);
+        }
+    }
+
+    private static void ApplyServerDeath(Mob mob)
+    {
+        if (mob.destroyed)
+        {
+            return;
+        }
+
+        mob.life = 0;
+        if (!mob.onDieDone)
+        {
+            mob.onDie();
+        }
+
+        if (!mob.destroyed)
+        {
+            mob.destroy();
         }
     }
 
@@ -364,7 +362,7 @@ internal sealed class ClientMobReplicator(
             for (var i = 0; i < entities.length; i++)
             {
                 if (entities.getDyn(i) is Mob mob
-                    && !this.IsRemoteMob(mob)
+                    && !this.store.IsReplicated(mob)
                     && !mob.destroyed)
                 {
                     toDestroy.Add(mob);

@@ -35,12 +35,12 @@ internal sealed class ServerMobHooks(IServerMobHookHost host)
         group.Subscribe(
             () => Hook_Mob.postUpdate += this.Hook_Mob_postUpdate,
             () => Hook_Mob.postUpdate -= this.Hook_Mob_postUpdate);
-        group.Subscribe(
-            () => Hook_Mob.onDamage += this.Hook_Mob_onDamage,
-            () => Hook_Mob.onDamage -= this.Hook_Mob_onDamage);
-        group.Subscribe(
-            () => Hook_Mob.onDirectHitFromHero += this.Hook_Mob_onDirectHitFromHero,
-            () => Hook_Mob.onDirectHitFromHero -= this.Hook_Mob_onDirectHitFromHero);
+        // group.Subscribe(
+        //     () => Hook_Mob.onDamage += this.Hook_Mob_onDamage,
+        //     () => Hook_Mob.onDamage -= this.Hook_Mob_onDamage);
+        // group.Subscribe(
+        //     () => Hook_Mob.onDirectHitFromHero += this.Hook_Mob_onDirectHitFromHero,
+        //     () => Hook_Mob.onDirectHitFromHero -= this.Hook_Mob_onDirectHitFromHero);
         group.Subscribe(
             () => Hook_Mob.behaviourAi += this.Hook_Mob_behaviourAi,
             () => Hook_Mob.behaviourAi -= this.Hook_Mob_behaviourAi);

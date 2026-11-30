@@ -1,7 +1,5 @@
 namespace DeadCellsMultiplayerX.Client.Integration.Hooks;
 
-using DeadCellsMultiplayerX.Client.Presentation.Combat;
-using DeadCellsMultiplayerX.Client.World.Mobs.Behavior;
 using DeadCellsMultiplayerX.Engine.Adapters.Mobs;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using dc.en.inter;
@@ -9,6 +7,7 @@ using dc.en;
 using dc.pr;
 using dc.tool.skill;
 using dc;
+using dc.tool.atk;
 
 internal sealed class GuestMobHookAdapter(IGuestMobHookHost host)
 {
@@ -177,17 +176,9 @@ internal sealed class GuestMobHookAdapter(IGuestMobHookHost host)
 
     private void Hook_Mob_onDie(Hook_Mob.orig_onDie orig, Mob self)
     {
-        if (this.host.Combat.IsNativeDeathAllowed(self))
+        if (!this.host.IsDeathSuppressed(self))
         {
             orig(self);
-            return;
         }
-
-        if (this.host.IsRemoteMob(self) || this.host.IsDeathSuppressed(self))
-        {
-            return;
-        }
-
-        orig(self);
     }
 }

@@ -13,7 +13,9 @@
                 "searchPaths": [
                     "${workspaceFolder}"
                 ]
-            }
+                
+            },
+            "requireExactSource": false
         },
         {
             "name": "Attach to DeadCells",

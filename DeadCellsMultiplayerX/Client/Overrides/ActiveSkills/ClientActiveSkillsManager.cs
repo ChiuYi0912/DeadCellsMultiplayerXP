@@ -44,7 +44,6 @@ internal sealed class ClientActiveSkillsManager(Hero hero) : MultiplayerActiveSk
         }
 
         var execute = this.executionOverrides.Resolve(ItemCodec.GetItemId(item), this.ExecuteDefault);
-        using var scope = HitPresentationScope.Begin();
         return execute(skill!, data);
     }
 

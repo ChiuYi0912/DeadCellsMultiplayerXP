@@ -6,12 +6,10 @@ using dc.hl.types;
 using dc.tool.atk;
 using dc.tool.skill;
 using DeadCellsMultiplayerX.Contracts.MobBehavior;
+using Hashlink.Reflection.Types;
+using HaxeProxy.Runtime;
 using Serilog;
 
-/// <summary>
-/// 按 mob CLR 类型注册修改器
-/// 服务端和客户端各持有一个实例
-/// </summary>
 internal sealed class MobModifierRegistry<TContext>
     where TContext : IMobModifierContext
 {
@@ -28,7 +26,7 @@ internal sealed class MobModifierRegistry<TContext>
 
     private static readonly ILogger Logger = Log.ForContext("SourceContext", "MobModifierRegistry");
 
-    private readonly Dictionary<System.Type, Func<TContext, IMobModifier>> factories = [];
+    private readonly Dictionary<HashlinkType, Func<TContext, IMobModifier>> factories = [];
 
     /// <summary>
     /// 实例注册
@@ -52,11 +50,11 @@ internal sealed class MobModifierRegistry<TContext>
             return;
         }
 
-        this.factories[mobType] = factory;
+        this.factories[HaxeProxyUtils.GetHashlinkType(mobType)] = factory;
     }
 
     /// <summary>
-    /// 泛型注册入口，按 CLR 类型匹配，不依赖引擎字符串 id
+    /// 泛型注册入口，通过代理类型解析对应的 HashLink 类型
     /// </summary>
     public void Register<TMob>(Func<TContext, IMobModifier> factory)
         where TMob : Mob
@@ -84,20 +82,24 @@ internal sealed class MobModifierRegistry<TContext>
             return true;
         }
 
-        System.Type mobType = mob.GetType();
+        var mobType = mob.HashlinkObj.Type;
+        if (mobType.TypeIndex >= 0)
+        {
+            mobType = mobType.Module.PreferTypes[mobType.TypeIndex];
+        }
         if (!this.factories.TryGetValue(mobType, out var factory))
         {
             return false;
         }
 
-        IMobModifier? modifier = factory(context);
-        var hooks = new MobHookRegistry();
-
+        var modifier = factory(context);
         if (modifier == null)
         {
+            Logger.Warning("Mob modifier factory returned null for {MobType}", mobType.Name);
             return false;
         }
 
+        var hooks = new MobHookRegistry();
         modifier.InitHook(hooks);
         modifier.Attach(mob, context);
 
@@ -111,9 +113,7 @@ internal sealed class MobModifierRegistry<TContext>
         return true;
     }
 
-    /// <summary>
-    /// 解绑指定 mob
-    /// </summary>
+
     public void Detach(Mob mob)
     {
         if (mob == null)

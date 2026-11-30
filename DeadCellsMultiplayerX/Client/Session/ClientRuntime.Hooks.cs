@@ -7,7 +7,6 @@ using DeadCellsMultiplayerX.Diagnostics;
 using DeadCellsMultiplayerX.Client.Integration.Events;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using Hashlink.Virtuals;
-using HaxeProxy.Runtime;
 using ModCore.Events;
 
 internal sealed partial class ClientRuntime

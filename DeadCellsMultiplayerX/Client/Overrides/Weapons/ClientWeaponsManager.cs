@@ -23,17 +23,17 @@ IHxbitSerializable<ClientWeaponsManager.IHxData>
 
     public bool Present(BowReleasedData data)
     {
-        ArgumentNullException.ThrowIfNull(data);
-        if (this.executionOverrides.IsClosed || !ReferenceEquals(this.hero.weaponsManager, this)
-            || data.Item == null || data.State == null)
+        if (this.executionOverrides.IsClosed || data.Item == null || data.State == null)
         {
             return false;
         }
+
         if (!HeroSyncNative.TryApplyExecutionState(this.hero, data.State) || this.executionOverrides.IsClosed
             || !ReferenceEquals(this.hero.weaponsManager, this))
         {
             return false;
         }
+
         var rejection = HeroSyncNative.ResolveWeapon(this.hero, data.Slot, data.Item.PermanentId, out var weapon);
         if (rejection != HeroRejection.None || weapon is not BaseBow bow
             || !HeroSyncNative.MatchesIdentity(bow.item, data.Item)
@@ -41,14 +41,12 @@ IHxbitSerializable<ClientWeaponsManager.IHxData>
         {
             return false;
         }
-        using var scope = HitPresentationScope.Begin();
         bow.dynamicChargeExecute();
         return true;
     }
 
     public bool Present(WeaponExecutedData data)
     {
-        ArgumentNullException.ThrowIfNull(data);
         if (this.executionOverrides.IsClosed || !ReferenceEquals(this.hero.weaponsManager, this)
             || data.Item == null || data.State == null)
         {
@@ -70,7 +68,6 @@ IHxbitSerializable<ClientWeaponsManager.IHxData>
 
         var execute = this.executionOverrides.Resolve(ItemCodec.GetItemId(weapon.item), ExecuteDefault);
 
-        using var scope = HitPresentationScope.Begin();
         return execute(weapon, data);
     }
 
@@ -91,9 +88,7 @@ IHxbitSerializable<ClientWeaponsManager.IHxData>
     private static bool ExecuteDefault(Weapon weapon, WeaponExecutedData data)
     {
         _ = weapon.set_cycle(data.Cycle);
-        var candidates = WeaponHitFallback.Capture(weapon, weapon.owner);
         weapon._executeImpl(1.0);
-        WeaponHitFallback.Apply(weapon, candidates);
         return true;
     }
 

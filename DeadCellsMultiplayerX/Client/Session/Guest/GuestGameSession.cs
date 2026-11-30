@@ -5,7 +5,6 @@ using dc.cine;
 using dc.en;
 using DeadCellsMultiplayerX.Client.Integration.Events;
 using DeadCellsMultiplayerX.Client.Integration.Hooks;
-using DeadCellsMultiplayerX.Client.Presentation.Combat;
 using DeadCellsMultiplayerX.Client.UI.DebugTools;
 using DeadCellsMultiplayerX.Client.World;
 using DeadCellsMultiplayerX.Client.World.Heroes.Local;
@@ -94,7 +93,6 @@ internal sealed partial class GuestGameSession
         this.gameContext = host.GameContext;
         this.rpcTarget = new GuestGameRpc(this);
         this.Logger = Log.ForContext<GuestGameSession>();
-        this.Combat = new GuestCombatPresentation(this.Logger);
         this.gameLoader = new GuestGameLoader(this.gameContext, this.Logger);
         this.localActions = new LocalHeroActionRecorder(this);
 
@@ -146,7 +144,6 @@ internal sealed partial class GuestGameSession
 
     // Internal properties
     internal ClientWorld? ClientWorld { get; private set; }
-    internal GuestCombatPresentation Combat { get; }
     internal int PendingCommands => this.localActions.Commands.PendingCount;
     internal bool CanUploadFrames => this.protocolValidated && !this.IsDisposed
         && this.levelLifecycle.CanUploadFrames;
@@ -526,7 +523,6 @@ internal sealed partial class GuestGameSession
             {
                 throw new InvalidOperationException("Guest game was replaced during initialization.");
             }
-            this.Combat.ClearDeathPermissions();
             // Native component construction may reenter game code. Do not hold
             // the session lock, and do not start network delivery in the constructor.
             world = new ClientWorld(this, this.LocalGuid, minimumEpochExclusive);

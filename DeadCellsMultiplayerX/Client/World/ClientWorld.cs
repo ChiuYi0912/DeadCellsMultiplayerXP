@@ -66,45 +66,35 @@ internal sealed class ClientWorld : Disposable
 
     public ClientWorld(GuestGameSession session, string localGuid, int minimumEpochExclusive = -1)
     {
-        try
-        {
-            this.frameReceiver = new WorldFrameReceiver(session, minimumEpochExclusive);
-            this.entityStore = new ClientEntityStore();
+        this.frameReceiver = new WorldFrameReceiver(session, minimumEpochExclusive);
+        this.entityStore = new ClientEntityStore();
 
-            this.localHeroTracker = new LocalHeroTracker(session.CanRepairHeroTargetability);
-            this.remoteHeroes = new RemoteHeroManager(session, this.localHeroTracker.State, localGuid, this.InterruptRemoteMobSkill,
-                this.frameReceiver.History, this.frameReceiver.HeroSpawns);
-            var receiver = new HeroMessageReceiver<HeroEventMessage, bool>(HeroMessageProtocol.Codec,
-                HeroMessageDirection.ServerToClient);
-            receiver.Bind<CommandResultData>(session.AcknowledgeCommand);
-            receiver.Bind<WeaponExecutedData>(this.remoteHeroes.Present);
-            receiver.Bind<BowReleasedData>(this.remoteHeroes.Present);
-            receiver.Bind<SkillUsedData>(this.remoteHeroes.Present);
-            receiver.Bind<ShieldControlledData>(this.remoteHeroes.Present);
-            receiver.Bind<ShieldBlockData>(this.remoteHeroes.Present);
-            receiver.Seal();
-            this.actionReplay = new HeroActionReplay(localGuid, receiver);
-            this.remoteHeroes.HeroRemoved += this.actionReplay.RemoveHero;
-            this.MobModifiers = new ClientMobModifierRegistry(
-                session, this.entityStore, this.remoteHeroes);
-            this.remoteMobs = new ClientMobReplicator(
-                session, this.MobModifiers, this.frameReceiver.History, this.entityStore, this.frameReceiver.RequestResync);
-            this.entityReplication = new ClientEntityReplication(this.entityStore);
-            this.entityReplication.RegisterHandler(this.remoteMobs);
-            this.entityReplication.DebugLabels.Register(new MobDebugTextProvider(session));
+        this.localHeroTracker = new LocalHeroTracker(session.CanRepairHeroTargetability);
+        this.remoteHeroes = new RemoteHeroManager(session, this.localHeroTracker.State, localGuid, this.InterruptRemoteMobSkill,
+            this.frameReceiver.History, this.frameReceiver.HeroSpawns);
+        var receiver = new HeroMessageReceiver<HeroEventMessage, bool>(HeroMessageProtocol.Codec,
+            HeroMessageDirection.ServerToClient);
+        receiver.Bind<CommandResultData>(session.AcknowledgeCommand);
+        receiver.Bind<WeaponExecutedData>(this.remoteHeroes.Present);
+        receiver.Bind<BowReleasedData>(this.remoteHeroes.Present);
+        receiver.Bind<SkillUsedData>(this.remoteHeroes.Present);
+        receiver.Bind<ShieldControlledData>(this.remoteHeroes.Present);
+        receiver.Bind<ShieldBlockData>(this.remoteHeroes.Present);
+        receiver.Seal();
+        this.actionReplay = new HeroActionReplay(localGuid, receiver);
+        this.remoteHeroes.HeroRemoved += this.actionReplay.RemoveHero;
+        this.MobModifiers = new ClientMobModifierRegistry(
+            session, this.entityStore, this.remoteHeroes);
+        this.remoteMobs = new ClientMobReplicator(
+            session, this.MobModifiers, this.frameReceiver.History, this.entityStore, this.frameReceiver.RequestResync);
+        this.entityReplication = new ClientEntityReplication(this.entityStore);
+        this.entityReplication.RegisterHandler(this.remoteMobs);
+        this.entityReplication.DebugLabels.Register(new MobDebugTextProvider(session));
 
-            this.areaAffects = new ClientAreaAffectState(session);
+        this.areaAffects = new ClientAreaAffectState(session);
 
-            this.frameReceiver.FrameDelivered += this.ApplyDeliveredFrame;
-            this.frameReceiver.BaselineDelivered += this.OnBaselineDelivered;
-        }
-        catch
-        {
-            // Native hero/level initialization can fail after some children
-            // have registered events. Roll back while this owner is reachable.
-            this.Dispose();
-            throw;
-        }
+        this.frameReceiver.FrameDelivered += this.ApplyDeliveredFrame;
+        this.frameReceiver.BaselineDelivered += this.OnBaselineDelivered;
     }
 
     /// <summary>Raised after a baseline has been applied to this world's components.</summary>
@@ -189,11 +179,6 @@ internal sealed class ClientWorld : Disposable
     /// 当前是否正在应用服务端区域效果
     /// </summary>
     internal bool IsApplyingServerAreaAffect => this.areaAffects.IsApplyingServer;
-
-    /// <summary>
-    /// 判断实体是否为服务端同步的怪物
-    /// </summary>
-    internal bool IsRemoteMob(Mob mob) => this.remoteMobs.IsRemoteMob(mob);
 
     internal bool IsDeathSuppressed(Mob mob) => this.remoteMobs.IsDeathSuppressed(mob);
 

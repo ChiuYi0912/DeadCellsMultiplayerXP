@@ -90,7 +90,6 @@ internal sealed partial class GuestGameSession
         // World teardown still needs the mob/death hooks and their world lookup.
         this.sessionHooks.Dispose();
 
-        this.Cleanup(this.Combat.ClearDeathPermissions, "death permissions");
         this.Cleanup(this.Uploader.Clear, "upload buffer");
 
         this.debugHud?.Dispose();
