@@ -21,6 +21,24 @@ internal static class LevelUtils
         return subLevelId;
     }
 
+    public static bool ContainsSubLevel(Game game, Level level)
+    {
+        var subLevels = game.subLevels;
+        if (subLevels == null)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < subLevels.length; i++)
+        {
+            if (subLevels.getDyn(i) is Level loaded && loaded.HashlinkPointer == level.HashlinkPointer)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// <summary>
     /// Stable key for a level instance.
     /// </summary>

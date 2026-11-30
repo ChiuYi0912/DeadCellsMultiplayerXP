@@ -89,17 +89,17 @@ internal sealed class EntityFrameBuilder(
 
         foreach (var entry in this.registry.Entries)
         {
-            if (!entry.SpawnSerialized)
-            {
-                continue;
-            }
-
             if (!this.handlers.TryGet(entry.Kind, out var handler))
             {
                 continue;
             }
 
             if (!handler.IsAlive(entry))
+            {
+                continue;
+            }
+
+            if (!entry.SpawnSerialized && !handler.TryPrepareSpawn(entry))
             {
                 continue;
             }

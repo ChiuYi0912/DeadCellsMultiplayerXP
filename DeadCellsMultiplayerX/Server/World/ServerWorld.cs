@@ -86,6 +86,7 @@ internal sealed class ServerWorld : IDisposable
         {
             return null;
         }
+        this.loot.RegisterRoomEquipment();
         var now = this.getTime();
         this.ClientFrames.Tick(now);
         this.Actors.Tick(now);
@@ -109,6 +110,7 @@ internal sealed class ServerWorld : IDisposable
     public void Start()
     {
         this.VerifyActive();
+        this.loot.RegisterRoomEquipment();
         this.IsRunning = true;
     }
 

@@ -3,6 +3,7 @@ namespace DeadCellsMultiplayerX.Client.World.Loot;
 using dc;
 using dc.en;
 using dc.en.inter;
+using dc.pr;
 using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Contracts.Loot;
 using DeadCellsMultiplayerX.Engine.Adapters.Loot;
@@ -17,6 +18,10 @@ internal sealed class GuestLootGenerationHooks(GuestGameSession session)
     public void RegisterHooks(HookGroup hooks)
     {
         this.capture.RegisterHooks(hooks);
+        hooks.Subscribe(
+            () => Hook_Level.attachRoomLoots += this.Hook_Level_attachRoomLoots,
+            () => Hook_Level.attachRoomLoots -= this.Hook_Level_attachRoomLoots
+        );
         hooks.Subscribe(
             () => Hook_Mob.onDie += this.Hook_Mob_onDie,
             () => Hook_Mob.onDie -= this.Hook_Mob_onDie
@@ -33,6 +38,20 @@ internal sealed class GuestLootGenerationHooks(GuestGameSession session)
             () => Hook_GoldNugget.onActivate += this.Hook_GoldNugget_onActivate,
             () => Hook_GoldNugget.onActivate -= this.Hook_GoldNugget_onActivate
         );
+    }
+
+    private void Hook_Level_attachRoomLoots(Hook_Level.orig_attachRoomLoots orig, Level self)
+    {
+        orig(self);
+
+
+        this.capture.Run(self, () => orig(self), entity =>
+        {
+            if (!session.IsDisposed && entity is ItemDrop drop && NativeLoot.IsPlainRoomEquipment(self, drop))
+            {
+                drop.destroy();
+            }
+        });
     }
 
     private void Hook_GoldNugget_onDie(Hook_GoldNugget.orig_onDie orig, NativeGoldNugget self)

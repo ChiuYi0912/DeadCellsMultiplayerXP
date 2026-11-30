@@ -5,6 +5,7 @@ using dc.en;
 using dc.en.inter;
 using dc.en.loot;
 using dc.h2d;
+using dc.level;
 using dc.pr;
 using dc.tool;
 using dc.tool._Cooldown;
@@ -13,6 +14,7 @@ using DeadCellsMultiplayerX.Engine.Adapters.Items;
 using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
 using Hashlink.Virtuals;
 using HaxeProxy.Runtime;
+using ModCore.Utilities;
 using Serilog;
 
 internal static class NativeLoot
@@ -23,6 +25,37 @@ internal static class NativeLoot
 
     public static bool IsEquipment(InventItem item)
         => item.kind is InventItemKind.Weapon or InventItemKind.Active;
+
+    public static bool IsPlainRoomEquipment(Level level, ItemDrop drop)
+    {
+        if (!ReferenceEquals(drop._level, level) || drop is not
+            {
+                isNew: true, inArmory: false, allowSale: false, pickLocked: false,
+                pickOnTouch: false, wasHidden: false, item: { } item,
+            }
+            || !IsEquipment(item) || string.IsNullOrEmpty(ItemCodec.GetItemId(item)))
+        {
+            return false;
+        }
+
+        var room = level.map?.getRoomAt(drop.cx, drop.cy);
+        if (room?.loots is not { } placements || room.rType?.ToString() is "Entrance" or "MultiTreasure" or "ScoringTreasure")
+        {
+            return false;
+        }
+
+        // The room placement owns the original InventItem. A matching ID or tile alone cannot establish its source.
+        for (var i = 0; i < placements.length; i++)
+        {
+            if (placements.getDyn(i) is RoomLoot.FreeItem { Param3: false, Param2: { } placedItem } placement
+                && placedItem.HashlinkPointer == item.HashlinkPointer
+                && !room.hasMarkerAt("FixedBlueprint".AsHaxeString(), placement.Param0, placement.Param1))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     public static bool IsSharedDelayedDrop(LootType? kind) => kind switch
     {
@@ -94,25 +127,9 @@ internal static class NativeLoot
         {
             return null;
         }
-        try
-        {
-            entity.init();
-        }
-        catch
-        {
-            if (!entity.destroyed)
-            {
-                try
-                {
-                    entity.destroy();
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error(ex, "Native loot initialization rollback failed: kind={Kind}", data.Kind);
-                }
-            }
-            throw;
-        }
+
+        entity.init();
+
         return entity;
     }
 

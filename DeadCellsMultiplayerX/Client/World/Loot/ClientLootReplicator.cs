@@ -17,7 +17,6 @@ using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using HaxeProxy.Runtime;
 using MessagePack;
-using Serilog;
 using NativePickup = dc.en.Loot;
 using NativeGoldNugget = dc.en.inter.GoldNugget;
 
@@ -26,7 +25,6 @@ internal sealed partial class ClientLootReplicator(
     : IClientEntityKindHandler, IDisposable
 {
     private const long RetryMs = 750;
-    private static readonly ILogger Logger = Log.ForContext<ClientLootReplicator>();
     private readonly HookGroup hooks = new();
     private readonly GuestGameSession session = session;
     private readonly ClientEntityStore store = store;

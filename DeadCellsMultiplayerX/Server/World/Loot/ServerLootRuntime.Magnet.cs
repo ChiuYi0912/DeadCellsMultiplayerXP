@@ -9,7 +9,6 @@ using DeadCellsMultiplayerX.Contracts.Loot;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Engine.Adapters.Loot;
 using DeadCellsMultiplayerX.Server.World.Heroes;
-using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using DeadCellsMultiplayerX.Server.World.Replication.Frames;
 using NativePickup = dc.en.Loot;
 
@@ -108,17 +107,9 @@ internal sealed partial class ServerLootRuntime
 
         if (assignment.Arrived && assignment.Published && nowMs >= state.RetryAtMs)
         {
-            try
-            {
-                if (this.CommitPickup(target, loot, state.Spawn, netId, level) != HeroRejection.None)
-                {
-                    state.RetryAtMs = nowMs + MagnetRetryMs;
-                }
-            }
-            catch (Exception ex)
+            if (this.CommitPickup(target, loot, state.Spawn, netId, level) != HeroRejection.None)
             {
                 state.RetryAtMs = nowMs + MagnetRetryMs;
-                Logger.Error(ex, "Authoritative loot pickup failed: loot={NetId} player={Player}", netId, target.OwnerGuid);
             }
         }
     }
@@ -167,73 +158,51 @@ internal sealed partial class ServerLootRuntime
         var children = new List<(NativePickup Loot, uint NetId)>();
         var prepared = false;
         this.claiming.Add(netId);
-        try
-        {
-            for (var i = 0; i < this.candidates.Count; i++)
-            {
-                var amount = LootShares.AmountFor(spawn.Amount, this.candidates.Count, i, firstRemainder);
-                if (amount == 0)
-                {
-                    continue;
-                }
-                var data = new LootSpawnData
-                {
-                    Kind = spawn.Kind, Amount = amount, Combo = spawn.Combo, Cx = source.cx, Cy = source.cy,
-                    CellColor = spawn.CellColor, CellScale = spawn.CellScale, CellHasLight = spawn.CellHasLight,
-                    CellDisableStats = spawn.CellDisableStats,
-                };
-                if (NativeLoot.Create(source._level, data) is not NativePickup { destroyed: false } child)
-                {
-                    return false;
-                }
-                children.Add((child, 0));
-                NativeLoot.CopyDropMotion(source, child);
-                var childId = this.Register(child, data, maySplit: false);
-                children[^1] = (child, childId);
-                if (!this.entities.TryGet(childId, out var entry) || entry.Descriptor is not ServerLootState childState)
-                {
-                    return false;
-                }
-                AssignMagnet(child, childState, this.candidates[i]);
-            }
 
-            prepared = true;
-            source.destroy();
-        }
-        catch (Exception ex)
+        for (var i = 0; i < this.candidates.Count; i++)
         {
-            Logger.Error(ex, "Shared loot split failed: loot={NetId}", netId);
-        }
-        finally
-        {
-            this.claiming.Remove(netId);
-            if (prepared && source.destroyed)
+            var amount = LootShares.AmountFor(spawn.Amount, this.candidates.Count, i, firstRemainder);
+            if (amount == 0)
             {
-                this.UnregisterLoot(source, netId, EntityDespawnReason.Split);
+                continue;
             }
-            else
+            var data = new LootSpawnData
             {
-                foreach (var (child, childId) in children)
-                {
-                    try
-                    {
-                        child.destroy();
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger.Error(ex, "Shared loot split rollback failed: loot={NetId}", childId);
-                    }
-                    this.UnregisterLoot(child, childId, EntityDespawnReason.Removed);
-                }
+                Kind = spawn.Kind,
+                Amount = amount,
+                Combo = spawn.Combo,
+                Cx = source.cx,
+                Cy = source.cy,
+                CellColor = spawn.CellColor,
+                CellScale = spawn.CellScale,
+                CellHasLight = spawn.CellHasLight,
+                CellDisableStats = spawn.CellDisableStats,
+            };
+            if (NativeLoot.Create(source._level, data) is not NativePickup { destroyed: false } child)
+            {
+                return false;
             }
+            children.Add((child, 0));
+            NativeLoot.CopyDropMotion(source, child);
+            var childId = this.Register(child, data, maySplit: false);
+            children[^1] = (child, childId);
+            if (!this.entities.TryGet(childId, out var entry) || entry.Descriptor is not ServerLootState childState)
+            {
+                return false;
+            }
+            AssignMagnet(child, childState, this.candidates[i]);
         }
+
+        prepared = true;
+        source.destroy();
+
         return prepared && source.destroyed;
     }
 
     private static void AssignMagnet(NativePickup loot, ServerLootState state, ServerHero target)
     {
         state.Assign(target);
-        // The native fixed update starts the flight when the original drop lock expires.
+
         loot.allocateTo(target.Hero);
     }
 
@@ -250,18 +219,30 @@ internal sealed partial class ServerLootRuntime
 
     private void RegisterMagnetHooks()
     {
-        this.hooks.Subscribe(() => Hook_Loot.canBePickedUpBy += this.Hook_Loot_canBePickedUpBy,
-            () => Hook_Loot.canBePickedUpBy -= this.Hook_Loot_canBePickedUpBy);
-        this.hooks.Subscribe(() => Hook_Loot.pickMagnetTarget += this.Hook_Loot_pickMagnetTarget,
-            () => Hook_Loot.pickMagnetTarget -= this.Hook_Loot_pickMagnetTarget);
-        this.hooks.Subscribe(() => Hook_Loot.allocateTo += this.Hook_Loot_allocateTo,
-            () => Hook_Loot.allocateTo -= this.Hook_Loot_allocateTo);
-        this.hooks.Subscribe(() => Hook_Loot.startMagnet += this.Hook_Loot_startMagnet,
-            () => Hook_Loot.startMagnet -= this.Hook_Loot_startMagnet);
-        this.hooks.Subscribe(() => Hook_Loot.pickUpdate += this.Hook_Loot_pickUpdate,
-            () => Hook_Loot.pickUpdate -= this.Hook_Loot_pickUpdate);
-        this.hooks.Subscribe(() => Hook_GenericCell.pickUp += this.Hook_GenericCell_pickUp,
-            () => Hook_GenericCell.pickUp -= this.Hook_GenericCell_pickUp);
+        this.hooks.Subscribe(
+            () => Hook_Loot.canBePickedUpBy += this.Hook_Loot_canBePickedUpBy,
+            () => Hook_Loot.canBePickedUpBy -= this.Hook_Loot_canBePickedUpBy
+        );
+        this.hooks.Subscribe(
+            () => Hook_Loot.pickMagnetTarget += this.Hook_Loot_pickMagnetTarget,
+            () => Hook_Loot.pickMagnetTarget -= this.Hook_Loot_pickMagnetTarget
+        );
+        this.hooks.Subscribe(
+            () => Hook_Loot.allocateTo += this.Hook_Loot_allocateTo,
+            () => Hook_Loot.allocateTo -= this.Hook_Loot_allocateTo
+        );
+        this.hooks.Subscribe(
+            () => Hook_Loot.startMagnet += this.Hook_Loot_startMagnet,
+            () => Hook_Loot.startMagnet -= this.Hook_Loot_startMagnet
+        );
+        this.hooks.Subscribe(
+            () => Hook_Loot.pickUpdate += this.Hook_Loot_pickUpdate,
+            () => Hook_Loot.pickUpdate -= this.Hook_Loot_pickUpdate
+        );
+        this.hooks.Subscribe(
+            () => Hook_GenericCell.pickUp += this.Hook_GenericCell_pickUp,
+            () => Hook_GenericCell.pickUp -= this.Hook_GenericCell_pickUp
+        );
     }
 
     private bool Hook_Loot_canBePickedUpBy(Hook_Loot.orig_canBePickedUpBy orig, NativePickup self, Entity other)
@@ -302,8 +283,8 @@ internal sealed partial class ServerLootRuntime
     private void Hook_Loot_startMagnet(Hook_Loot.orig_startMagnet orig, NativePickup self, Entity target)
     {
         if (this.FindLootState(self) is not { } state
-            || state.Assignment is { } assignment && ReferenceEquals(assignment.Body, target)
-                && !self.magneting && !NativeLoot.IsDropLocked(self))
+            || (state.Assignment is { } assignment && ReferenceEquals(assignment.Body, target)
+                && !self.magneting && !NativeLoot.IsDropLocked(self)))
         {
             orig(self, target);
         }
@@ -324,7 +305,6 @@ internal sealed partial class ServerLootRuntime
         this.probingPickup = self;
         try
         {
-            // The native distance/terrain check reaches canBePickedUpBy before granting anything.
             orig(self);
         }
         finally
@@ -336,7 +316,7 @@ internal sealed partial class ServerLootRuntime
     private void Hook_GenericCell_pickUp(Hook_GenericCell.orig_pickUp orig, GenericCell self, Hero hero)
     {
         if (this.FindLootState(self) is not { } state
-            || this.committingNativePickup is { } commit && ReferenceEquals(commit.Loot, self) && ReferenceEquals(commit.Hero, hero))
+            || (this.committingNativePickup is { } commit && ReferenceEquals(commit.Loot, self) && ReferenceEquals(commit.Hero, hero)))
         {
             orig(self, hero);
         }

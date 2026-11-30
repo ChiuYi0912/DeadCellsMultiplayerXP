@@ -6,7 +6,7 @@ using DeadCellsMultiplayerX.Contracts.Loot;
 internal sealed class LootAwardLedger
 {
     private const int MaxPendingPerPlayer = 128;
-    private readonly Dictionary<string, List<LootAward>> pendingByPlayer = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<LootAward>> pendingByPlayer = [with(StringComparer.Ordinal)];
     private long nextId;
 
     public bool CanRecord(string player) => this.pendingByPlayer.GetValueOrDefault(player)?.Count is null or < MaxPendingPerPlayer;
@@ -21,7 +21,7 @@ internal sealed class LootAwardLedger
         pending.Add(new LootAward { Id = ++this.nextId, WinnerGuid = player, Reward = reward });
     }
 
-    public List<LootAward> Collect() => this.pendingByPlayer.Values.SelectMany(awards => awards).ToList();
+    public List<LootAward> Collect() => [.. this.pendingByPlayer.Values.SelectMany(awards => awards)];
 
     public void Acknowledge(string player, long appliedAward)
     {
