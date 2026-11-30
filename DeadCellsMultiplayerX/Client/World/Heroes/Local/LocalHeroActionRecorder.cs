@@ -229,7 +229,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
         }
     }
 
-    private bool RecordCommand<TData>(Hero hero, TData data) where TData : class
+    internal bool RecordCommand<TData>(Hero hero, TData data) where TData : class
     {
         var world = this.session.ClientWorld;
         if (!this.CanRecord(hero) || world == null || world.Epoch < 0)

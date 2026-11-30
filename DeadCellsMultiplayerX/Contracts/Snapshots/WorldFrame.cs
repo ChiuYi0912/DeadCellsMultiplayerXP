@@ -2,6 +2,7 @@ namespace DeadCellsMultiplayerX.Contracts.Snapshots;
 
 using DeadCellsMultiplayerX.Contracts.EntityEvents;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
+using DeadCellsMultiplayerX.Contracts.Loot;
 using MessagePack;
 
 /// <summary>
@@ -69,4 +70,8 @@ public class WorldFrame
     /// 本帧统一路由的实体事件
     /// </summary>
     [Key(11)] public List<EntityEvent> EntityEvents { get; set; } = [];
+
+    [Key(12)] public List<LootAward> LootAwards { get; set; } = [];
+
+    [Key(13)] public List<GoldNuggetPosition> BrokenGoldNuggets { get; set; } = [];
 }

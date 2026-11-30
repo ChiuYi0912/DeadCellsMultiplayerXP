@@ -3,6 +3,7 @@ namespace DeadCellsMultiplayerX.Diagnostics;
 #if DEBUG
 
 using DeadCellsMultiplayerX.Client.Session;
+using DeadCellsMultiplayerX.Contracts.Loot;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using DeadCellsMultiplayerX.Server;
 using IngameDebugConsole;
@@ -116,6 +117,17 @@ internal static class DebugConsoleCommands
         }
 
         world.Actors.DumpHeroCommandJournal(writer, count);
+    }
+
+    [ConsoleMethod("dcmp-server-spawn-gold", "在服务端当前关卡按格子坐标生成共享金币")]
+    public static void SpawnServerGold(TextWriter writer, int cx, int cy, int amount = 100)
+    {
+        var world = ServerRuntime.Instance?.Worlds?.CurrentWorld;
+        var level = dc.pr.Game.Class.ME?.curLevel;
+        var netId = world == null || level == null || amount is < 1 or > 10000
+            ? 0
+            : world.SpawnLoot(level, new LootSpawnData { Kind = LootKind.Gold, Cx = cx, Cy = cy, Amount = amount });
+        writer.WriteLine(netId == 0 ? "Loot spawn rejected." : $"Gold loot created: netId={netId}");
     }
 
     [ConsoleMethod("dcmp-worldframe-stats", "打印客户端世界帧统计")]

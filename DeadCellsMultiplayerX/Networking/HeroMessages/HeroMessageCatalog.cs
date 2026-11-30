@@ -2,6 +2,7 @@ namespace DeadCellsMultiplayerX.Networking.HeroMessages;
 
 using System.Security.Cryptography;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
+using DeadCellsMultiplayerX.Contracts.Loot;
 using MessagePack;
 
 internal sealed class HeroMessageCatalog
@@ -24,6 +25,9 @@ internal sealed class HeroMessageCatalog
         catalog.Register<SkillUseData>(HeroMessageIds.SkillUse, HeroMessageDirection.ClientToServer);
         catalog.Register<ShieldControlData>(HeroMessageIds.ShieldControl, HeroMessageDirection.ClientToServer);
         catalog.Register<BowReleaseData>(HeroMessageIds.BowRelease, HeroMessageDirection.ClientToServer);
+        catalog.Register<LootPickupData>(HeroMessageIds.LootPickup, HeroMessageDirection.ClientToServer, maxPayloadBytes: 32);
+        catalog.Register<MobLootRequestData>(HeroMessageIds.MobLootRequest, HeroMessageDirection.ClientToServer, maxPayloadBytes: 32);
+        catalog.Register<GoldNuggetRequestData>(HeroMessageIds.GoldNuggetRequest, HeroMessageDirection.ClientToServer, maxPayloadBytes: 32);
         catalog.Register<CommandResultData>(HeroMessageIds.CommandResult, HeroMessageDirection.ServerToClient);
         catalog.Register<WeaponExecutedData>(HeroMessageIds.WeaponExecuted, HeroMessageDirection.ServerToClient,
             delivery: HeroMessageDelivery.PresentationTimeline);

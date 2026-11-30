@@ -8,6 +8,7 @@ using DeadCellsMultiplayerX.Client.Integration.Hooks;
 using DeadCellsMultiplayerX.Client.UI.DebugTools;
 using DeadCellsMultiplayerX.Client.World;
 using DeadCellsMultiplayerX.Client.World.Heroes.Local;
+using DeadCellsMultiplayerX.Client.World.Loot;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Levels;
 using DeadCellsMultiplayerX.Contracts.Lobby;
@@ -255,6 +256,7 @@ internal sealed partial class GuestGameSession
         game.RegisterHooks(this.sessionHooks);
         new GuestMobHookAdapter(this).RegisterHooks(this.sessionHooks);
         new GuestCombatHookAdapter(this).RegisterHooks(this.sessionHooks);
+        new GuestLootGenerationHooks(this).RegisterHooks(this.sessionHooks);
 
         this.localActions.Init();
         this.eventsRegistered = true;
@@ -627,6 +629,9 @@ internal sealed partial class GuestGameSession
     /// </summary>
     internal bool AcknowledgeCommand(HeroEventMessage message, CommandResultData result)
         => !this.IsDisposed && this.localActions.Commands.Acknowledge(message, result, this.LocalGuid);
+
+    internal bool RecordHeroCommand<TData>(Hero hero, TData data) where TData : class
+        => this.localActions.RecordCommand(hero, data);
 
     internal void ObserveWorldEpoch(int epoch)
     {

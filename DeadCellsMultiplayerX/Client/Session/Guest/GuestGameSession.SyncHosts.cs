@@ -18,4 +18,6 @@ internal sealed partial class GuestGameSession
 
     Task IGuestFrameUploaderHost.UploadClientFrameAsync(ClientWorldFrame frame)
         => this.Server.UploadClientWorldFrame(frame);
+
+    long IGuestFrameUploaderHost.AppliedLootAward => this.ClientWorld?.AppliedLootAward ?? 0;
 }

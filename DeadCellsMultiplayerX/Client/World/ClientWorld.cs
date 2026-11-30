@@ -9,6 +9,7 @@ using DeadCellsMultiplayerX.Client.World.Frames;
 using DeadCellsMultiplayerX.Client.World.Heroes.Local;
 using DeadCellsMultiplayerX.Client.World.Heroes.Remote;
 using DeadCellsMultiplayerX.Client.World.Heroes.Replay;
+using DeadCellsMultiplayerX.Client.World.Loot;
 using DeadCellsMultiplayerX.Client.World.Mobs.Behavior;
 using DeadCellsMultiplayerX.Client.World.Mobs.Replication;
 using DeadCellsMultiplayerX.Contracts.Entities;
@@ -47,6 +48,7 @@ internal sealed class ClientWorld : Disposable
     /// Mob 同步装置，负责服务端怪物的生成、状态同步与销毁
     /// </summary>
     private readonly ClientMobReplicator remoteMobs;
+    private readonly ClientLootReplicator loot;
 
     /// <summary>
     /// 本地英雄状态
@@ -68,6 +70,7 @@ internal sealed class ClientWorld : Disposable
     {
         this.frameReceiver = new WorldFrameReceiver(session, minimumEpochExclusive);
         this.entityStore = new ClientEntityStore();
+        this.loot = new ClientLootReplicator(session, this.entityStore, this.frameReceiver.History);
 
         this.localHeroTracker = new LocalHeroTracker(session.CanRepairHeroTargetability);
         this.remoteHeroes = new RemoteHeroManager(session, this.localHeroTracker.State, localGuid, this.InterruptRemoteMobSkill,
@@ -89,6 +92,7 @@ internal sealed class ClientWorld : Disposable
             session, this.MobModifiers, this.frameReceiver.History, this.entityStore, this.frameReceiver.RequestResync);
         this.entityReplication = new ClientEntityReplication(this.entityStore);
         this.entityReplication.RegisterHandler(this.remoteMobs);
+        this.entityReplication.RegisterHandler(this.loot);
         this.entityReplication.DebugLabels.Register(new MobDebugTextProvider(session));
 
         this.areaAffects = new ClientAreaAffectState(session);
@@ -124,6 +128,7 @@ internal sealed class ClientWorld : Disposable
         ObjectDisposedException.ThrowIf(this.IsDisposed, this);
 
         this.started = true;
+        this.loot.Start();
         this.frameReceiver.Start();
     }
 
@@ -169,6 +174,7 @@ internal sealed class ClientWorld : Disposable
     /// 当前世界帧 epoch
     /// </summary>
     internal int Epoch => this.frameReceiver.Epoch;
+    internal long AppliedLootAward => this.loot.AppliedAward;
 
     /// <summary>
     /// 客户端 mob 修改器入口
@@ -181,6 +187,8 @@ internal sealed class ClientWorld : Disposable
     internal bool IsApplyingServerAreaAffect => this.areaAffects.IsApplyingServer;
 
     internal bool IsDeathSuppressed(Mob mob) => this.remoteMobs.IsDeathSuppressed(mob);
+    internal uint GetMobNetId(Mob mob) => this.remoteMobs.GetNetId(mob);
+    internal void RequestGoldNugget(dc.en.inter.GoldNugget nugget) => this.loot.RequestGoldNugget(nugget);
 
     /// <summary>
     /// 查询 NetId 对应的远端 mob。
@@ -309,6 +317,7 @@ internal sealed class ClientWorld : Disposable
             this.Logger.Warning(ex, "Mob modifier cleanup failed");
         }
         this.DisposeSafely(this.entityReplication, "entity replication");
+        this.DisposeSafely(this.loot, "loot hooks");
         this.DisposeSafely(this.areaAffects, "area affects");
         this.DisposeSafely(this.remoteHeroes, "remote heroes");
         this.DisposeSafely(this.localHeroTracker, "local hero tracker");

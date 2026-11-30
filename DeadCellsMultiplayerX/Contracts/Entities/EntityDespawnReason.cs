@@ -10,4 +10,5 @@ public enum EntityDespawnReason : byte
     PickedUp = 2,
     Reconciled = 3,
     LevelUnloaded = 4,
+    Split = 5,
 }

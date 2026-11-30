@@ -39,4 +39,6 @@ public class ClientWorldFrame
     /// 给服务端发送的动作数据
     /// </summary>
     [Key(5)] public List<HeroCommandMessage> Commands { get; set; } = [];
+
+    [Key(6)] public long AppliedLootAward { get; set; }
 }

@@ -1,6 +1,7 @@
 namespace DeadCellsMultiplayerX.Contracts.Snapshots;
 
 using DeadCellsMultiplayerX.Contracts.Entities;
+using DeadCellsMultiplayerX.Contracts.Loot;
 using MessagePack;
 
 /// <summary>
@@ -58,4 +59,6 @@ public class EntityDynamic
     /// 类型相关的附加状态
     /// </summary>
     [Key(9)] public byte[]? Extra { get; set; }
+
+    [Key(10)] public LootMagnetState? LootMagnet { get; set; }
 }

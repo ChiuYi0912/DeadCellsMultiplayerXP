@@ -89,7 +89,7 @@ internal sealed class ClientFrameSendBuffer(Func<long, IReadOnlyList<HeroCommand
     /// <summary>
     /// 用最近一次采集构建世界帧,分配序号并写入发送历史
     /// </summary>
-    public ClientWorldFrame? BuildFrameAndRecord()
+    public ClientWorldFrame? BuildFrameAndRecord(long appliedLootAward)
     {
         if (this.capturedDynamic == null)
         {
@@ -126,6 +126,7 @@ internal sealed class ClientFrameSendBuffer(Func<long, IReadOnlyList<HeroCommand
             FrameId = frame,
             Heroes = [upload],
             Commands = [.. this.pendingCommands(this.capturedTimeMs)],
+            AppliedLootAward = appliedLootAward,
         };
 
         this.history.Add(result);

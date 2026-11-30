@@ -58,7 +58,7 @@ internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger l
             return;
         }
 
-        var frame = this.sendBuffer.BuildFrameAndRecord();
+        var frame = this.sendBuffer.BuildFrameAndRecord(this.host.AppliedLootAward);
         if (frame == null)
         {
             return;

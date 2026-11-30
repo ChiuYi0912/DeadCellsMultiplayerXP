@@ -1,6 +1,7 @@
 namespace DeadCellsMultiplayerX.Contracts.Snapshots;
 
 using MessagePack;
+using DeadCellsMultiplayerX.Contracts.Loot;
 
 /// <summary>
 /// 全量世界基线,用于历史帧已被淘汰或首次同步
@@ -32,4 +33,8 @@ public class WorldResync
     /// 全量动态关卡区域
     /// </summary>
     [Key(7)] public List<LevelAreaAffectState> AreaAffects { get; set; } = [];
+
+    [Key(8)] public List<LootAward> LootAwards { get; set; } = [];
+
+    [Key(9)] public List<GoldNuggetPosition> BrokenGoldNuggets { get; set; } = [];
 }

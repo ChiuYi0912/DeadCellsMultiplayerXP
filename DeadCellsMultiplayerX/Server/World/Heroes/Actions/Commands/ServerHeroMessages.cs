@@ -5,12 +5,15 @@ using dc.pr;
 using DeadCellsMultiplayerX.Contracts.Actions;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Loadout;
+using DeadCellsMultiplayerX.Contracts.Loot;
+using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Diagnostics;
 using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using DeadCellsMultiplayerX.Networking.HeroMessages;
 using DeadCellsMultiplayerX.Server.World.Heroes.Actions.Execution;
 using DeadCellsMultiplayerX.Server.World.Heroes.Replication;
+using DeadCellsMultiplayerX.Server.World.Loot;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using DeadCellsMultiplayerX.Server.World.Replication.Frames;
 using MessagePack;
@@ -26,18 +29,20 @@ internal sealed class ServerHeroMessages : IDisposable
     private readonly MobRewind rewind;
     private readonly Func<long> clock;
     private readonly Game game;
+    private readonly ServerLootRuntime loot;
     private readonly HeroMessageReceiver<Context, ExecutionResult> receiver;
     private bool disposed;
 
     public ServerHeroMessages(ServerActorState actors, ServerHeroManager heroes, SpawnSynchronizer spawns,
         ClientFrameCollector frames, ServerEntityRegistry entities, ServerEntityHistory history,
-        Func<long> clock)
+        Func<long> clock, ServerLootRuntime loot)
     {
         this.actors = actors;
         this.heroes = heroes;
         this.spawns = spawns;
         this.frames = frames;
         this.clock = clock;
+        this.loot = loot;
         this.game = Game.Class.ME;
         this.rewind = new MobRewind(entities, history);
         this.receiver = new HeroMessageReceiver<Context, ExecutionResult>(HeroMessageProtocol.Codec,
@@ -46,6 +51,9 @@ internal sealed class ServerHeroMessages : IDisposable
         this.receiver.Bind<BowReleaseData>(this.ReleaseBow);
         this.receiver.Bind<SkillUseData>(this.ExecuteSkill);
         this.receiver.Bind<ShieldControlData>(this.ExecuteShield);
+        this.receiver.Bind<LootPickupData>(this.PickUpLoot);
+        this.receiver.Bind<MobLootRequestData>(this.RequestMobLoot);
+        this.receiver.Bind<GoldNuggetRequestData>(this.BreakGoldNugget);
         this.receiver.Seal();
     }
 
@@ -150,9 +158,31 @@ internal sealed class ServerHeroMessages : IDisposable
         }
         this.heroes.ChangeLevel(actor, level, state.Pos);
         this.spawns.Sync(actor);
-        context = new Context(actor, command, level, now);
+        context = new Context(actor, command, level, now, state.Pos);
         return HeroRejection.None;
     }
+
+    private ExecutionResult PickUpLoot(Context context, LootPickupData data)
+    {
+        SyncLootPosition(context);
+        return new ExecutionResult(this.loot.PickUp(context.Actor, context.Level, data.NetId));
+    }
+
+    private ExecutionResult BreakGoldNugget(Context context, GoldNuggetRequestData data)
+    {
+        SyncLootPosition(context);
+        return new ExecutionResult(this.loot.BreakGoldNugget(context.Actor, context.Level, data));
+    }
+
+    private static void SyncLootPosition(Context context)
+    {
+        var pos = context.Position;
+        context.Actor.SetTransform(pos.CX, pos.CY, pos.XR, pos.XY, pos.DIR, pos.DX, pos.DY);
+    }
+
+    private ExecutionResult RequestMobLoot(Context context, MobLootRequestData data)
+        => new(this.loot.HasNativeMobDrop(context.Level, data.SourceNetId)
+            ? HeroRejection.None : HeroRejection.NotReady);
 
     private ExecutionResult ExecuteWeapon(Context context, WeaponExecuteData data)
     {
@@ -263,6 +293,6 @@ internal sealed class ServerHeroMessages : IDisposable
         this.Journal.Clear();
     }
 
-    private sealed record Context(ServerHero Actor, HeroCommandMessage Command, Level Level, long ServerTimeMs);
+    private sealed record Context(ServerHero Actor, HeroCommandMessage Command, Level Level, long ServerTimeMs, PosVector Position);
     private readonly record struct ExecutionResult(HeroRejection Rejection, HeroEventMessage? Presentation = null);
 }

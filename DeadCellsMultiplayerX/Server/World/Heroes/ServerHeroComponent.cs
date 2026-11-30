@@ -9,6 +9,7 @@ using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Server.World.Heroes.Actions.Commands;
 using DeadCellsMultiplayerX.Server.World.Heroes.Replication;
 using DeadCellsMultiplayerX.Server.World.Heroes.Shield;
+using DeadCellsMultiplayerX.Server.World.Loot;
 using DeadCellsMultiplayerX.Server.World.Mobs.Combat;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using DeadCellsMultiplayerX.Server.World.Replication.Frames;
@@ -28,7 +29,8 @@ internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFra
     private readonly HookGroup hooks = new();
 
     public ServerHeroComponent(ServerHeroManager heroes, ClientFrameCollector frames,
-        ServerEntityRegistry entities, ServerEntityHistory history, Func<long> getTime, ServerAggroManager aggro)
+        ServerEntityRegistry entities, ServerEntityHistory history, Func<long> getTime, ServerAggroManager aggro,
+        ServerLootRuntime loot)
     {
         this.heroes = heroes;
         this.aggro = aggro;
@@ -36,7 +38,7 @@ internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFra
         this.spawns = new SpawnSynchronizer(frames);
         this.shield = new ShieldAttackArbiter(this.actorState, entities, getTime);
         this.messages = new ServerHeroMessages(this.actorState, heroes, this.spawns,
-            frames, entities, history, getTime);
+            frames, entities, history, getTime, loot);
 
         this.hooks.Subscribe(() => this.frames.CommandsReceived += this.HandleCommands,
             () => this.frames.CommandsReceived -= this.HandleCommands);

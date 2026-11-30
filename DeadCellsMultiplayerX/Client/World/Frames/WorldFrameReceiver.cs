@@ -429,6 +429,8 @@ internal sealed class WorldFrameReceiver : IDisposable
             DespawnedEntities = [],
             EntityEvents = [],
             AreaAffects = resync.AreaAffects ?? [],
+            LootAwards = resync.LootAwards ?? [],
+            BrokenGoldNuggets = resync.BrokenGoldNuggets ?? [],
         };
 
         this.sequencer.ApplyDirect(baseline);

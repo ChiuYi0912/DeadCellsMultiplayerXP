@@ -42,6 +42,7 @@ internal sealed class ClientMobReplicator(
     private readonly HashSet<uint> confirmedDead = [];
 
     private bool loggedFirstMob;
+    private (Mob Native, uint NetId)? applyingDeath;
 
     public IEnumerable<Mob> All => this.store.Records
         .Where(record => record.Kind == EntityKind.Mob)
@@ -51,6 +52,21 @@ internal sealed class ClientMobReplicator(
     public EntityKind Kind => EntityKind.Mob;
 
     public bool IsDeathSuppressed(Mob mob) => mob != null && this.suppressedDeaths.Contains(mob);
+
+    public uint GetNetId(Mob mob)
+    {
+        if (this.store.TryGetNetId(mob, out var netId))
+        {
+            return netId;
+        }
+
+        if (this.applyingDeath is { } death && ReferenceEquals(death.Native, mob))
+        {
+            return death.NetId;
+        }
+
+        return 0;
+    }
 
     /// <inheritdoc />
     public bool TryCreate(EntitySpawn spawn, [NotNullWhen(true)] out HaxeProxyBase? native)
@@ -153,7 +169,7 @@ internal sealed class ClientMobReplicator(
                         }
                         else
                         {
-                            ApplyServerDeath(mob);
+                            this.KillOnServer(mob, netId);
                         }
                     }
                 }
@@ -192,8 +208,6 @@ internal sealed class ClientMobReplicator(
                 this.confirmedDead.Remove(state.NetId);
             }
         }
-
-        this.ForceFrameDeadMobs(frame);
 
         this.RepairDestroyedMobs(frame, tryRecreate);
 
@@ -259,30 +273,7 @@ internal sealed class ClientMobReplicator(
         this.loggedFirstMob = false;
     }
 
-    /// <summary>
-    /// 执行由服务端发送的 mob 死亡指令
-    /// </summary>
-    private void ForceFrameDeadMobs(WorldFrame frame)
-    {
-        foreach (var dynamic in frame.Entities)
-        {
-            if (dynamic == null
-                || dynamic.Kind != EntityKind.Mob
-                || dynamic.Life > 0)
-            {
-                continue;
-            }
-
-            if (this.store.Get(dynamic.NetId) is not Mob { destroyed: false } mob)
-            {
-                continue;
-            }
-
-            ApplyServerDeath(mob);
-        }
-    }
-
-    private static void ApplyServerDeath(Mob mob)
+    private void KillOnServer(Mob mob, uint netId)
     {
         if (mob.destroyed)
         {
@@ -292,12 +283,16 @@ internal sealed class ClientMobReplicator(
         mob.life = 0;
         if (!mob.onDieDone)
         {
-            mob.onDie();
-        }
-
-        if (!mob.destroyed)
-        {
-            mob.destroy();
+            var previous = this.applyingDeath;
+            this.applyingDeath = (mob, netId);
+            try
+            {
+                mob.onDie();
+            }
+            finally
+            {
+                this.applyingDeath = previous;
+            }
         }
     }
 
@@ -317,7 +312,7 @@ internal sealed class ClientMobReplicator(
             {
                 continue;
             }
-            // Policy belongs here; native ownership and replacement stay in the entity pipeline.
+
             if (tryRecreate(dynamic.NetId) && this.store.Get(dynamic.NetId) is Mob mob)
             {
                 this.states.ApplyImmediate(dynamic, mob);

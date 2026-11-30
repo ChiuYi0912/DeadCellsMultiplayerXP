@@ -1,8 +1,10 @@
 namespace DeadCellsMultiplayerX.Server.World;
 
 using dc.pr;
+using DeadCellsMultiplayerX.Contracts.Loot;
 using DeadCellsMultiplayerX.Foundation.Lifecycle;
 using DeadCellsMultiplayerX.Server.World.Heroes;
+using DeadCellsMultiplayerX.Server.World.Loot;
 using DeadCellsMultiplayerX.Server.World.Mobs.Behavior;
 using DeadCellsMultiplayerX.Server.World.Mobs.Combat;
 using DeadCellsMultiplayerX.Server.World.Replication.Areas;
@@ -21,13 +23,13 @@ internal sealed class ServerActorRuntime : Disposable
     private readonly ServerActorComponent[] tickOrder = [];
 
     public ServerActorRuntime(ServerHeroManager heroes, ClientFrameCollector frames, ServerEntityRegistry entities,
-        ServerEntityHistory history, Func<long> getTime, Func<int> getEpoch)
+        ServerEntityHistory history, Func<long> getTime, Func<int> getEpoch, ServerLootRuntime loot)
     {
         try
         {
             var aggro = new ServerAggroManager(heroes, entities, () => Game.Class.ME);
             this.components.Add(aggro);
-            this.heroes = new ServerHeroComponent(heroes, frames, entities, history, getTime, aggro);
+            this.heroes = new ServerHeroComponent(heroes, frames, entities, history, getTime, aggro, loot);
             this.components.Add(this.heroes);
             this.mobs = new ServerMobRuntime(entities, getEpoch, getTime, heroes, aggro);
             this.components.Add(this.mobs);
@@ -44,10 +46,12 @@ internal sealed class ServerActorRuntime : Disposable
 
     /// <summary>把组件直接接入组帧器；管理器不参与事件的读取或消费。</summary>
     public WorldFrameBuilder CreateFrameBuilder(ClientFrameCollector frames, EntityFrameBuilder entities,
-        ServerLevelAreaAffectRegistry areaAffects)
+        ServerLevelAreaAffectRegistry areaAffects, Func<List<LootAward>> collectLootAwards,
+        Func<List<GoldNuggetPosition>> collectBrokenGoldNuggets)
     {
         ObjectDisposedException.ThrowIf(this.IsDisposed, this);
-        return new WorldFrameBuilder(frames, entities, this.heroes, this.mobs, areaAffects);
+        return new WorldFrameBuilder(frames, entities, this.heroes, this.mobs, areaAffects,
+            collectLootAwards, collectBrokenGoldNuggets);
     }
 
     public void BeginEpoch(int epoch)

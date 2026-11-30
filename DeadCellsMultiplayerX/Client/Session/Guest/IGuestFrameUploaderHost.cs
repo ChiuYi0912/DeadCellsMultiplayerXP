@@ -9,6 +9,7 @@ internal interface IGuestFrameUploaderHost
     string LocalGuid { get; }
     long SyncedTimeMs { get; }
     bool CanUploadFrames { get; }
+    long AppliedLootAward { get; }
     IReadOnlyList<HeroCommandMessage> GetPendingCommands(long nowMs);
     Task UploadClientFrameAsync(ClientWorldFrame frame);
 }

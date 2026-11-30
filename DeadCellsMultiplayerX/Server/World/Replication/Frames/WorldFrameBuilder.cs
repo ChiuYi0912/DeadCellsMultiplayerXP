@@ -2,6 +2,7 @@ namespace DeadCellsMultiplayerX.Server.World.Replication.Frames;
 
 using DeadCellsMultiplayerX.Contracts.EntityEvents;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
+using DeadCellsMultiplayerX.Contracts.Loot;
 using DeadCellsMultiplayerX.Server.World.Replication.Areas;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using Serilog;
@@ -45,6 +46,8 @@ internal sealed class WorldFrameBuilder
     /// 服务端动态关卡区域
     /// </summary>
     private readonly ServerLevelAreaAffectRegistry areaAffects;
+    private readonly Func<List<LootAward>> collectLootAwards;
+    private readonly Func<List<GoldNuggetPosition>> collectBrokenGoldNuggets;
 
     /// <summary>
     /// 各类实体的事件来源
@@ -69,12 +72,16 @@ internal sealed class WorldFrameBuilder
         EntityFrameBuilder entityBuilder,
         IServerHeroFrameSource heroes,
         IServerEntityEventSource entityEvents,
-        ServerLevelAreaAffectRegistry areaAffects)
+        ServerLevelAreaAffectRegistry areaAffects,
+        Func<List<LootAward>> collectLootAwards,
+        Func<List<GoldNuggetPosition>> collectBrokenGoldNuggets)
     {
         this.collector = collector;
         this.entityBuilder = entityBuilder;
         this.heroes = heroes;
         this.areaAffects = areaAffects;
+        this.collectLootAwards = collectLootAwards;
+        this.collectBrokenGoldNuggets = collectBrokenGoldNuggets;
 
         this.RegisterEventSource(entityEvents);
     }
@@ -196,6 +203,8 @@ internal sealed class WorldFrameBuilder
             Entities = entities.Entities,
             EntitySpawns = entities.Spawned,
             AreaAffects = this.areaAffects.Collect(serverTimeMs),
+            LootAwards = this.collectLootAwards(),
+            BrokenGoldNuggets = this.collectBrokenGoldNuggets(),
         };
     }
 
@@ -255,6 +264,8 @@ internal sealed class WorldFrameBuilder
             HeroEvents = this.heroes.PeekHeroEvents(),
             AreaAffects = this.areaAffects.Collect(serverTimeMs),
             EntityEvents = this.CollectEntityEvents(pending),
+            LootAwards = this.collectLootAwards(),
+            BrokenGoldNuggets = this.collectBrokenGoldNuggets(),
         };
 
         // Native reads finish before any queue is consumed.

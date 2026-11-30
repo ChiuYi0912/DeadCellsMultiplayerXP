@@ -11,7 +11,7 @@ using Serilog;
 /// 并通过 NACK 请求补发
 /// 每帧都是全量状态 因此缺口不影响最新状态的正确性
 /// </summary>
-internal sealed class ClientFrameCollector
+internal sealed class ClientFrameCollector(Func<long> getTime)
 {
     /// <summary>
     /// 单个客户端的接收通道
@@ -27,6 +27,7 @@ internal sealed class ClientFrameCollector
         /// 最近已交付的完整帧
         /// </summary>
         public ClientWorldFrame? Latest { get; set; }
+        public long LastDeliveryMs { get; set; }
 
         /// <summary>
         /// 上次记录的静态数据
@@ -178,6 +179,7 @@ internal sealed class ClientFrameCollector
         {
             channel.Sequencer.Reset();
             channel.Latest = null;
+            channel.LastDeliveryMs = 0;
             channel.LastSpawn = null;
             channel.SpawnVersion = 0;
         }
@@ -243,6 +245,16 @@ internal sealed class ClientFrameCollector
             }
         }
 
+        state = null!;
+        return false;
+    }
+
+    public bool TryGetFreshHeroState(string guid, long nowMs, long maxAgeMs, out HeroDynamic state)
+    {
+        if (this.channels.TryGetValue(guid, out var channel) && nowMs - channel.LastDeliveryMs <= maxAgeMs)
+        {
+            return this.TryGetHeroState(guid, out state);
+        }
         state = null!;
         return false;
     }
@@ -346,6 +358,7 @@ internal sealed class ClientFrameCollector
     private void Accept(ClientChannel channel, ClientWorldFrame frame)
     {
         channel.Latest = frame;
+        channel.LastDeliveryMs = getTime();
 
         var upload = frame.Heroes?.FirstOrDefault(h => h?.Dynamic != null);
         if (upload != null)
