@@ -3,10 +3,6 @@ namespace DeadCellsMultiplayerX.Client.World.Entities;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 
-/// <summary>
-/// 客户端通用实体记录
-/// Native 为 null 表示生成数据已到但实体尚未创建
-/// </summary>
 internal sealed class ClientEntityRecord
 {
     public required EntitySpawn Spawn { get; init; }

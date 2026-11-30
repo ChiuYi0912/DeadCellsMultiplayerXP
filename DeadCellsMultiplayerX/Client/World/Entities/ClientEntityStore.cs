@@ -68,7 +68,7 @@ internal sealed class ClientEntityStore
         {
             return null;
         }
-        // Retain Native until the lifetime owner releases this detached record.
+
         if (record.Native != null)
         {
             this.byNative.Remove(record.Native);

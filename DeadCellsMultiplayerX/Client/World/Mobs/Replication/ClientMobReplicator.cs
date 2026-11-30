@@ -50,8 +50,7 @@ internal sealed class ClientMobReplicator(
     public bool IsDeathSuppressed(Mob mob) => mob != null && this.suppressedDeaths.Contains(mob);
 
     /// <inheritdoc />
-    public bool TryCreate(
-        EntitySpawn spawn, out object native)
+    public bool TryCreate(EntitySpawn spawn, out object native)
     {
         native = null!;
 
@@ -75,7 +74,6 @@ internal sealed class ClientMobReplicator(
 
         if (needsCleanup)
         {
-            // A sub-level can become available after the initial world takeover.
             this.ClearLocalMobs([level]);
         }
 
@@ -194,13 +192,10 @@ internal sealed class ClientMobReplicator(
             }
         }
 
-        // 服务端帧已给出 Life<=0 但还没进 DespawnedEntities，补充死亡
         this.ForceFrameDeadMobs(frame);
 
-        // 本地预测致死后服务端仍存活，使用 NetId 重建
         this.RepairDestroyedMobs(frame, tryRecreate);
 
-        // 有动态状态但没有本地实体也没有待生成数据时请求重同步
         foreach (var dynamic in frame.Entities)
         {
             if (dynamic == null || dynamic.Kind != EntityKind.Mob)
@@ -370,37 +365,19 @@ internal sealed class ClientMobReplicator(
             }
         }
 
-        // Keep every selected mob suppressed until the entire cleanup pass has finished.
         foreach (var mob in toDestroy)
         {
             this.suppressedDeaths.Add(mob);
         }
 
-        List<Exception>? errors = null;
-        try
+        foreach (var mob in toDestroy)
         {
-            foreach (var mob in toDestroy)
-            {
-                try
-                {
-                    mob.destroy();
-                }
-                catch (Exception ex)
-                {
-                    (errors ??= []).Add(ex);
-                }
-            }
+            mob.destroy();
         }
-        finally
+
+        foreach (var mob in toDestroy)
         {
-            foreach (var mob in toDestroy)
-            {
-                this.suppressedDeaths.Remove(mob);
-            }
-        }
-        if (errors != null)
-        {
-            throw new AggregateException("Local mob cleanup failed", errors);
+            this.suppressedDeaths.Remove(mob);
         }
     }
 }

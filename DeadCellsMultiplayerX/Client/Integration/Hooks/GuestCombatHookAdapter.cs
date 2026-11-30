@@ -30,24 +30,13 @@ internal sealed class GuestCombatHookAdapter(IGuestCombatHookHost host)
             () => Hook_BaseShield.counterGrenade += Hook_BaseShield_counterGrenade,
             () => Hook_BaseShield.counterGrenade -= Hook_BaseShield_counterGrenade);
     }
-    private static void Hook_BaseShield_counterGrenade(
-        Hook_BaseShield.orig_counterGrenade orig,
-        BaseShield self,
-        Grenade source) => ShieldGrenadeCounter.Run(self, () => orig(self, source));
+    private static void Hook_BaseShield_counterGrenade(Hook_BaseShield.orig_counterGrenade orig, BaseShield self, Grenade source)
+                => ShieldGrenadeCounter.Run(self, () => orig(self, source));
 
     /// <summary>
-    /// 只允许服务端快照应用 LevelAreaAffect。
+    /// 只允许服务端快照应用 LevelAreaAffect
     /// </summary>
-    private void Hook_LevelAreaAffect_init(
-        Hook_LevelAreaAffect.orig_init orig,
-        LevelAreaAffect self,
-        int x,
-        int y,
-        double durationS,
-        int a,
-        double aDurationS,
-        double aValue,
-        ArrayObj affixes)
+    private void Hook_LevelAreaAffect_init(Hook_LevelAreaAffect.orig_init orig, LevelAreaAffect self, int x, int y, double durationS, int a, double aDurationS, double aValue, ArrayObj affixes)
     {
         if (!this.host.IsApplyingServerAreaAffect)
         {
@@ -57,17 +46,7 @@ internal sealed class GuestCombatHookAdapter(IGuestCombatHookHost host)
         orig(self, x, y, durationS, a, aDurationS, aValue, affixes);
     }
 
-    /// <summary>
-    /// 只允许服务端快照应用。
-    /// </summary>
-    private void Hook_LevelAreaAffect_applyAnotherAffect(
-        Hook_LevelAreaAffect.orig_applyAnotherAffect orig,
-        LevelAreaAffect self,
-        double a,
-        int aDurationS,
-        double aValue,
-        double affixes,
-        ArrayObj prev)
+    private void Hook_LevelAreaAffect_applyAnotherAffect(Hook_LevelAreaAffect.orig_applyAnotherAffect orig, LevelAreaAffect self, double a, int aDurationS, double aValue, double affixes, ArrayObj prev)
     {
         if (!this.host.IsApplyingServerAreaAffect)
         {
@@ -77,6 +56,7 @@ internal sealed class GuestCombatHookAdapter(IGuestCombatHookHost host)
         orig(self, a, aDurationS, aValue, affixes, prev);
     }
 
+    //暂时修复
     private static void Hook_Power_update(Hook_Power.orig_update orig, Power self)
     {
         if (self == null)
@@ -93,7 +73,7 @@ internal sealed class GuestCombatHookAdapter(IGuestCombatHookHost host)
             }
             catch
             {
-                // 无法安全销毁时跳过 update
+
             }
 
             return;

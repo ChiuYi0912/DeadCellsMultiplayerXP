@@ -36,13 +36,8 @@ internal sealed class GuestSaveHookAdapter(IGuestSaveHookHost host)
                     GuestSaveHookAdapter.Hook__File_saveSteamCloudStatus)));
         }
     }
-    private static void Hook__Save_save(Hook__Save.orig_save _, dc.User __, bool ___)
-    {
-    }
 
-    private dc.haxe.io.Bytes Hook__File_getBytes(
-        Hook__File.orig_getBytes orig,
-        dc.String file)
+    private dc.haxe.io.Bytes Hook__File_getBytes(Hook__File.orig_getBytes orig, dc.String file)
     {
         var fn = file.ToString();
         if (fn.StartsWith("user", StringComparison.Ordinal))
@@ -60,7 +55,7 @@ internal sealed class GuestSaveHookAdapter(IGuestSaveHookHost host)
 
     private static bool? Hook__File_getSteamCloudStatus(HashlinkClosure _) => null;
 
-    private static void Hook__File_saveSteamCloudStatus(HashlinkClosure _)
-    {
-    }
+    private static void Hook__File_saveSteamCloudStatus(HashlinkClosure _) { }
+
+    private static void Hook__Save_save(Hook__Save.orig_save _, dc.User __, bool ___) { }
 }

@@ -15,6 +15,7 @@ using dc.level;
 using dc.pr;
 using dc.tool;
 using dc;
+using DeadCellsMultiplayerX.Engine.Utilities;
 
 internal sealed class GuestGameHookAdapter(IGuestGameHookHost host, ILogger logger) : IDisposable
 {
@@ -51,14 +52,7 @@ internal sealed class GuestGameHookAdapter(IGuestGameHookHost host, ILogger logg
         this.heroInitialized = null;
         if (game != null && callback != null)
         {
-            try
-            {
-                game.gameSignals.heroInitDone.remove(callback);
-            }
-            catch (Exception ex)
-            {
-                this.logger.Warning(ex, "Guest hero signal unsubscribe failed");
-            }
+            game.gameSignals.heroInitDone.remove(callback);
         }
     }
 
@@ -97,40 +91,35 @@ internal sealed class GuestGameHookAdapter(IGuestGameHookHost host, ILogger logg
         {
             this.RemovePreviousSignal();
         }
-        try
-        { orig(self); }
-        finally
+
+        orig(self);
+
+        if (ownsGame && !this.host.IsStopping)
         {
-            // cleanUser before the initial launch disposes an unowned game.
-            // Disposing our own game, even while it is loading, is an exit.
-            if (ownsGame && !this.host.IsStopping)
-            {
-                this.host.Quit();
-            }
+            this.host.Quit();
         }
     }
 
-    private void Hook__LevelTransition___constructor__(
-        Hook__LevelTransition.orig___constructor__ orig,
-        LevelTransition self,
-        String mainId,
-        LevelMap map,
-        int? linkId,
-        CPoint heroPosAfterBossRuneReload,
-        Ref<bool> noLoadingData)
+    private void Hook__LevelTransition___constructor__(Hook__LevelTransition.orig___constructor__ orig, LevelTransition self, String mainId, LevelMap map, int? linkId, CPoint heroPosAfterBossRuneReload, Ref<bool> noLoadingData)
     {
         if (mainId is null || this.host.IsStopping || this.host.IsInitialLoading)
         {
-            // Saved-game entry and sub-levels keep their native path.
             orig(self, mainId, map, linkId, heroPosAfterBossRuneReload, noLoadingData);
             return;
         }
 
         var levelId = mainId.ToString() ?? string.Empty;
         var authorized = this.host.AuthorizedLevelId;
+
         if (authorized == null)
         {
-            _ = this.SubmitVoteAsync(levelId);
+            _ = this.host.SubmitLevelVote(levelId).ContinueWith(
+                t => this.LogVoteFailure(t, levelId),
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default
+            );
+
             return;
         }
 
@@ -139,6 +128,7 @@ internal sealed class GuestGameHookAdapter(IGuestGameHookHost host, ILogger logg
             this.logger.Warning("Ignoring unauthorized level: {LevelId}; expected {Authorized}", levelId, authorized);
             return;
         }
+
         var context = this.host.TryBeginLevelTransition(self, levelId);
         if (context == null)
         {
@@ -149,24 +139,25 @@ internal sealed class GuestGameHookAdapter(IGuestGameHookHost host, ILogger logg
         this.host.OnLevelConstructed(context.Value.Generation, self, context.Value.Game, levelId);
     }
 
-    private static void Hook_LevelTransition_loadNewLevel(
-        Hook_LevelTransition.orig_loadNewLevel _, LevelTransition self)
+    private static void Hook_LevelTransition_loadNewLevel(Hook_LevelTransition.orig_loadNewLevel _, LevelTransition self)
         => NativeLevelTransition.Load(self);
 
-    private async Task SubmitVoteAsync(string levelId)
+    private void LogVoteFailure(Task t, string levelId)
     {
-        try
+        if (!t.IsFaulted && !t.IsCanceled)
         {
-            await this.host.SubmitLevelVote(levelId);
+            return;
         }
-        catch (Exception ex) when (this.host.IsStopping)
+
+        var ex = t.Exception?.InnerException ?? new TaskCanceledException(t);
+
+        if (this.host.IsStopping)
         {
-            this.logger.Debug(ex, "Level vote canceled during exit");
+            Dialog.ReportError(ex.ToString(), "Level vote canceled during exit");
         }
-        catch (Exception ex)
+        else
         {
-            // A failed response does not prove that the server rejected the vote.
-            this.logger.Warning(ex, "Level vote failed; still waiting for server selection: {LevelId}", levelId);
+            Dialog.ReportError(ex.ToString(), $"Level vote failed; still waiting for server selection: {levelId}");
         }
     }
 }

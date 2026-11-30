@@ -174,7 +174,6 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IDispos
         }
         try
         {
-            // Modifiers need the NetId mapping during their initialization.
             handler.OnCreated(record.Spawn, native);
             if (!this.IsActive(current) || !ReferenceEquals(record.Native, native))
             {
@@ -246,7 +245,7 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IDispos
         }
         var current = this.generation;
         var authoritative = entities.Where(entity => entity != null).Select(entity => entity.NetId).ToHashSet();
-        // Preserve the existing policy: pending records wait for their level.
+
         foreach (var record in this.Store.Records.Where(record => record.Created
             && !authoritative.Contains(record.NetId)).ToArray())
         {

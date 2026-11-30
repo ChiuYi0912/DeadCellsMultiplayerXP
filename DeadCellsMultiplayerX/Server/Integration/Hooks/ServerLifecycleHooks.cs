@@ -15,9 +15,6 @@ using Hashlink.Proxy.Clousre;
 using HaxeProxy.Runtime;
 using ModCore.Utilities;
 
-/// <summary>
-/// 进程级生命周期、资源与存档 Hook 注册与原生回调。
-/// </summary>
 internal sealed class ServerLifecycleHooks(IServerLifecycleHookHost host)
 {
     private readonly IServerLifecycleHookHost host = host;
@@ -52,66 +49,25 @@ internal sealed class ServerLifecycleHooks(IServerLifecycleHookHost host)
                 "tool.$File", "saveSteamCloudStatus", this.Hook__File_saveSteamCloudStatus)));
         }
     }
-    /// <summary>
-    /// 服务端窗口不需要全屏切换。
-    /// </summary>
-    private void Hook_Window_setFullScreen(Hook_Window.orig_setFullScreen orig, Window self, bool v)
-    {
-    }
 
-    /// <summary>
-    /// 减少不必要的资源加载。
-    /// </summary>
-    private Resource Hook_Loader_loadCache(
-        Hook_Loader.orig_loadCache orig,
-        Loader self,
-        dc.String path,
-        dc.hl.Class c)
+    private Resource Hook_Loader_loadCache(Hook_Loader.orig_loadCache orig, Loader self, dc.String path, dc.hl.Class c)
     {
         if (c == Sound.Class)
         {
-            return this.soundEmpty ??= new Sound(
-                self.load("sfx/noSound_Error.wav".AsHaxeString()).entry);
+            return this.soundEmpty ??= new Sound(self.load("sfx/noSound_Error.wav".AsHaxeString()).entry);
         }
 
         return orig(self, path, c);
     }
 
-    /// <summary>
-    /// 服务端不需要释放纹理。
-    /// </summary>
-    private void Hook_Texture_dispose(Hook_Texture.orig_dispose orig, Texture self)
-    {
-    }
-
-    /// <summary>
-    /// 记录图集路径，供快照使用。
-    /// </summary>
-    private SpriteLib Hook__Atlas_load(
-        dc.libs.heaps.slib.assets.Hook__Atlas.orig_load orig,
-        dc.String atlasPath,
-        HlAction onReload,
-        ArrayObj notZeroBaseds,
-        ArrayObj properties)
+    private SpriteLib Hook__Atlas_load(dc.libs.heaps.slib.assets.Hook__Atlas.orig_load orig, dc.String atlasPath, HlAction onReload, ArrayObj notZeroBaseds, ArrayObj properties)
     {
         var lib = orig(atlasPath, onReload, notZeroBaseds, properties);
         this.host.RecordAtlas(lib, atlasPath.ToString());
         return lib;
     }
 
-    /// <summary>
-    /// 使用临时存档文件名，避免影响本地存档。
-    /// </summary>
-    private dc.String Hook__Save_fileName(Hook__Save.orig_fileName orig, int? slot) => global::System.IO.Path.GetFileName(this.host.SavePath).AsHaxeString();
-
-    /// <summary>
-    /// 首个 TitleScreen 初始化时创建服务端会话。
-    /// </summary>
-    private void Hook_TitleScreen_initTitleScreen(
-        Hook_TitleScreen.orig_initTitleScreen orig,
-        TitleScreen self,
-        SpriteLib titleLib,
-        Ref<int> bgType)
+    private void Hook_TitleScreen_initTitleScreen(Hook_TitleScreen.orig_initTitleScreen orig, TitleScreen self, SpriteLib titleLib, Ref<int> bgType)
     {
         orig(self, titleLib, bgType);
 
@@ -124,9 +80,15 @@ internal sealed class ServerLifecycleHooks(IServerLifecycleHookHost host)
         this.host.AttachSession(session);
     }
 
-    private bool? Hook__File_getSteamCloudStatus(HashlinkClosure orig) => null;
+    private dc.String Hook__Save_fileName(Hook__Save.orig_fileName orig, int? slot)
+        => global::System.IO.Path.GetFileName(this.host.SavePath).AsHaxeString();
 
-    private void Hook__File_saveSteamCloudStatus(HashlinkClosure orig)
-    {
-    }
+    private bool? Hook__File_getSteamCloudStatus(HashlinkClosure orig)
+        => null;
+
+    private void Hook__File_saveSteamCloudStatus(HashlinkClosure orig) { }
+
+    private void Hook_Window_setFullScreen(Hook_Window.orig_setFullScreen orig, Window self, bool v) { }
+
+    private void Hook_Texture_dispose(Hook_Texture.orig_dispose orig, Texture self) { }
 }

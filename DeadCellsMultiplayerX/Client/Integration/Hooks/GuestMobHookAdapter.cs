@@ -7,7 +7,6 @@ using dc.en;
 using dc.pr;
 using dc.tool.skill;
 using dc;
-using dc.tool.atk;
 
 internal sealed class GuestMobHookAdapter(IGuestMobHookHost host)
 {
@@ -59,8 +58,7 @@ internal sealed class GuestMobHookAdapter(IGuestMobHookHost host)
     {
         orig(self);
 
-        this.host.MobModifiers?.DispatchInitSkills(
-            self, self.oldSkills, self.skills, this.host.SyncedTimeMs);
+        this.host.MobModifiers?.DispatchInitSkills(self, self.oldSkills, self.skills, this.host.SyncedTimeMs);
     }
 
     private static void Hook_Level_attachMobs(Hook_Level.orig_attachMobs _, Level self)
@@ -156,11 +154,13 @@ internal sealed class GuestMobHookAdapter(IGuestMobHookHost host)
         }
     }
 
-    private static bool Hook_OldSkill_isReady(Hook_OldSkill.orig_isReady _, OldSkill __) => true;
-
-    private static void Hook_OldMobSkill_update(Hook_OldMobSkill.orig_update _, OldMobSkill self) => self.MobSkillUpdate();
-
-    private static bool Hook_Mob_moveBlocked(Hook_Mob.orig_moveBlocked _, Mob __) => false;
+    private void Hook_Mob_onDie(Hook_Mob.orig_onDie orig, Mob self)
+    {
+        if (!this.host.IsDeathSuppressed(self))
+        {
+            orig(self);
+        }
+    }
 
     private void Hook_Mob_fixedUpdate(Hook_Mob.orig_fixedUpdate orig, Mob self)
     {
@@ -169,16 +169,20 @@ internal sealed class GuestMobHookAdapter(IGuestMobHookHost host)
         this.host.MobModifiers?.OnMobFixedUpdate(self, this.host.SyncedTimeMs);
     }
 
-    private static bool Hook_Mob_canUpdate(Hook_Mob.orig_canUpdate _, Mob __) => true;
+    private static bool Hook_Mob_canUpdate(Hook_Mob.orig_canUpdate _, Mob __)
+        => true;
 
-    private bool Hook_Mob_aiLocked(Hook_Mob.orig_aiLocked _, Mob self) => this.host.MobModifiers?.DispatchAiLocked(
-            self, this.host.SyncedTimeMs) ?? true;
+    private bool Hook_Mob_aiLocked(Hook_Mob.orig_aiLocked _, Mob self)
+        => this.host.MobModifiers?.DispatchAiLocked(self, this.host.SyncedTimeMs) ?? true;
 
-    private void Hook_Mob_onDie(Hook_Mob.orig_onDie orig, Mob self)
-    {
-        if (!this.host.IsDeathSuppressed(self))
-        {
-            orig(self);
-        }
-    }
+    private static bool Hook_OldSkill_isReady(Hook_OldSkill.orig_isReady _, OldSkill __)
+        => true;
+
+    private static void Hook_OldMobSkill_update(Hook_OldMobSkill.orig_update _, OldMobSkill self)
+        => self.MobSkillUpdate();
+
+    private static bool Hook_Mob_moveBlocked(Hook_Mob.orig_moveBlocked _, Mob __)
+        => false;
+
+
 }

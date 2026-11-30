@@ -3,7 +3,6 @@ namespace DeadCellsMultiplayerX.Client.Integration.Hooks;
 using dc.cine;
 using dc.pr;
 
-/// <summary>该组 Hook 使用的宿主状态与操作。</summary>
 internal interface IGuestGameHookHost
 {
     bool IsStopping { get; }
