@@ -38,7 +38,7 @@ internal sealed class ClientAreaAffectState(GuestGameSession session) : IDisposa
     /// <summary>
     /// 应用世界帧中的服务端区域快照
     /// </summary>
-    public void ApplyFrame(WorldFrame frame)
+    public void OnWorldFrame(WorldFrame frame)
     {
         if (this.disposed || frame == null)
         {
@@ -128,7 +128,7 @@ internal sealed class ClientAreaAffectState(GuestGameSession session) : IDisposa
                 }
             }
 
-            this.ApplyState(affect, level, state, remainingSec);
+            this.SyncAreaAffect(affect, level, state, remainingSec);
             // Native init can close the world before this new affect becomes owned.
             if (this.disposed)
             {
@@ -154,7 +154,7 @@ internal sealed class ClientAreaAffectState(GuestGameSession session) : IDisposa
         this.RemoveAllOwned();
     }
 
-    private void ApplyState(
+    private void SyncAreaAffect(
         LevelAreaAffect affect,
         Level level,
         LevelAreaAffectState state,

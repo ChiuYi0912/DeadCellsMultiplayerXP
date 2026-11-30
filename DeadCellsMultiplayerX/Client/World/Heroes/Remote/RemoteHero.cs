@@ -71,17 +71,17 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
         this.Appearance?.Invalidate();
     }
 
-    public void ApplySpawn(HeroSpawn spawn)
+    public void SyncSpawnState(HeroSpawn spawn)
     {
         if (!this.IsActive)
         {
             return;
         }
-        if (this.Appearance.Apply(spawn))
+        if (this.Appearance.TryRefreshFromSpawn(spawn))
         {
             this.Animation.OnSpriteChanged();
         }
-        this.Actions.ApplyLoadout(spawn.Loadout, spawn.Version);
+        this.Actions.SyncLoadout(spawn.Loadout, spawn.Version);
     }
 
     public void SnapToState(HeroDynamic state)
@@ -117,9 +117,9 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
                 Logger.Information("RemoteHero {Guid} first tick: {Level}#{SubLevel}",
                     this.Guid, next.LevelId, next.SubLevelIndex);
             }
-            this.Motion.Apply(previous.Pos, next.Pos, alpha);
-            AffectCodec.Apply(this, previous.Affects, nowSec, this.cd?.baseFps ?? 60.0);
-            this.Animation.ApplySnapshot(previous.Anim, next.Anim, renderTimeSec);
+            this.Motion.InterpolateMotion(previous.Pos, next.Pos, alpha);
+            AffectCodec.UpsertActiveAffects(this, previous.Affects, nowSec, this.cd?.baseFps ?? 60.0);
+            this.Animation.SyncAnimation(previous.Anim, next.Anim, renderTimeSec);
         }
         base.fixedUpdate();
     }

@@ -107,11 +107,11 @@ internal sealed class WorldFrameReceiver : IDisposable
             hasBaseline: false,
             requestFrames: this.RequestFramesAsync,
             requestResync: this.RequestResync,
-            applyResync: payload =>
+            installResyncBaseline: payload =>
             {
                 if (payload is WorldResync resync)
                 {
-                    this.ApplyResync(resync);
+                    this.InstallResyncBaseline(resync);
                 }
             },
             log: message => Logger.Warning("{Message}", message));
@@ -382,7 +382,7 @@ internal sealed class WorldFrameReceiver : IDisposable
     /// <summary>
     /// 应用全量世界基线
     /// </summary>
-    public void ApplyResync(WorldResync resync)
+    public void InstallResyncBaseline(WorldResync resync)
     {
         if (!this.started || this.disposed || resync == null)
         {
@@ -415,7 +415,7 @@ internal sealed class WorldFrameReceiver : IDisposable
         this.HeroSpawns.Clear();
         this.sequencer.AdoptBaseline(resync.Sequence);
 
-        // 将基线包装成普通世界帧 统一走 ApplyFrame
+        // 将基线包装成世界帧，沿用帧交付流程
         var baseline = new WorldFrame
         {
             Epoch = resync.Epoch,
@@ -433,10 +433,10 @@ internal sealed class WorldFrameReceiver : IDisposable
             BrokenGoldNuggets = resync.BrokenGoldNuggets ?? [],
         };
 
-        this.sequencer.ApplyDirect(baseline);
+        this.sequencer.DeliverDirectly(baseline);
 
         if (this.disposed || current != this.generation || this.Epoch != resync.Epoch
-            || !this.session.CanApplyWorldEpoch(resync.Epoch))
+            || !this.session.CanAcceptWorldFramesForEpoch(resync.Epoch))
         {
             return;
         }
@@ -452,7 +452,7 @@ internal sealed class WorldFrameReceiver : IDisposable
     private bool ObserveEpoch(int epoch)
     {
         if (epoch < 0 || epoch <= this.minimumEpochExclusive || epoch < this.Epoch
-            || !this.session.CanApplyWorldEpoch(epoch))
+            || !this.session.CanAcceptWorldFramesForEpoch(epoch))
         {
             this.sequencer.NoteDroppedOld();
             return false;
@@ -518,7 +518,7 @@ internal sealed class WorldFrameReceiver : IDisposable
         this.resyncTask = null;
         if (task.IsCompletedSuccessfully)
         {
-            this.ApplyResync(task.Result);
+            this.InstallResyncBaseline(task.Result);
         }
         else if (task.IsFaulted)
         {
@@ -557,7 +557,7 @@ internal sealed class WorldFrameReceiver : IDisposable
     private void DeliverFrame(WorldFrame frame)
     {
         if (this.disposed || frame == null || frame.Epoch != this.Epoch
-            || !this.session.CanApplyWorldEpoch(frame.Epoch))
+            || !this.session.CanAcceptWorldFramesForEpoch(frame.Epoch))
         {
             return;
         }
@@ -578,7 +578,7 @@ internal sealed class WorldFrameReceiver : IDisposable
 
         // 校验静态数据后通知实体做存在性对账
         this.ValidateSpawns(frame);
-        if (this.disposed || this.generation != current || !this.session.CanApplyWorldEpoch(frame.Epoch))
+        if (this.disposed || this.generation != current || !this.session.CanAcceptWorldFramesForEpoch(frame.Epoch))
         {
             return;
         }

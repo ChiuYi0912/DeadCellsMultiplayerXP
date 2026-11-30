@@ -10,7 +10,7 @@ internal static class ServerHeroStateMirror
     /// <summary>
     /// 应用位置、等级与生命状态；返回该 Ghost 是否可参与战斗。
     /// </summary>
-    public static bool Apply(ServerHero hero, HeroDynamic state)
+    public static bool SyncFromSnapshot(ServerHero hero, HeroDynamic state)
     {
         hero.SetTransform(
             state.Pos.CX,

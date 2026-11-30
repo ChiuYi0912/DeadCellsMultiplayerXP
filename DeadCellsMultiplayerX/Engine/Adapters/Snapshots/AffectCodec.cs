@@ -151,7 +151,7 @@ public static class AffectCodec
         return null;
     }
 
-    public static void Apply(
+    public static void UpsertActiveAffects(
         Entity hero,
         List<AffectEntry> entries,
         double nowSec,

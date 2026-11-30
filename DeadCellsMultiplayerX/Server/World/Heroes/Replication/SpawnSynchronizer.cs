@@ -19,7 +19,7 @@ internal sealed class SpawnSynchronizer(ClientFrameCollector frames)
         }
 
         // 动作解析需要最新的装备快照；即使 spawn 已应用也要刷新镜像。
-        _ = hero.Loadout.Apply(spawn.Loadout);
+        _ = hero.Loadout.TrySyncLoadout(spawn.Loadout);
 
         if (spawn.Loadout != null
             && (hero.Hero.brutalityTier != spawn.Loadout.BrutalityTier

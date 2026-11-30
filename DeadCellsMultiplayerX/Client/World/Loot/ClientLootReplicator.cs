@@ -89,7 +89,7 @@ internal sealed partial class ClientLootReplicator(
         }
     }
 
-    public void ApplyFrame(WorldFrame frame, Func<uint, bool> tryRecreate)
+    public void OnWorldFrame(WorldFrame frame, Func<uint, bool> tryRecreate)
     {
         foreach (var source in frame.BrokenGoldNuggets ?? [])
         {
@@ -119,7 +119,7 @@ internal sealed partial class ClientLootReplicator(
             {
                 if (entity is NativePickup loot && this.visuals.TryGetValue(state.NetId, out var visual))
                 {
-                    this.ApplyMagnetState(loot, visual, state.LootMagnet, pos);
+                    this.SyncMagnetState(loot, visual, state.LootMagnet, pos);
                 }
                 else
                 {
@@ -128,10 +128,10 @@ internal sealed partial class ClientLootReplicator(
             }
         }
 
-        this.ApplyAwards(frame);
+        this.GrantPendingLootAwards(frame);
     }
 
-    private void ApplyAwards(WorldFrame frame)
+    private void GrantPendingLootAwards(WorldFrame frame)
     {
         if (frame.Epoch != this.awardEpoch)
         {
@@ -150,16 +150,16 @@ internal sealed partial class ClientLootReplicator(
                 continue;
             }
 
-            if (!this.TryApplyNativePickup(hero, award.Reward))
+            if (!this.TryPickUpNativeLoot(hero, award.Reward))
             {
-                ApplyRewardFromReceipt(hero, award.Reward);
+                GrantLootFromReceipt(hero, award.Reward);
             }
 
             this.AppliedAward = award.Id;
         }
     }
 
-    private bool TryApplyNativePickup(Hero hero, LootPickedUpData pickup)
+    private bool TryPickUpNativeLoot(Hero hero, LootPickedUpData pickup)
     {
         if (pickup.Item != null || hero._level is not { } level
             || this.store.Get(pickup.NetId) is not NativePickup { destroyed: false, initDone: true } loot
@@ -203,7 +203,7 @@ internal sealed partial class ClientLootReplicator(
         return true;
     }
 
-    private static void ApplyRewardFromReceipt(Hero hero, LootPickedUpData pickup)
+    private static void GrantLootFromReceipt(Hero hero, LootPickedUpData pickup)
     {
         if (pickup.Item != null)
         {

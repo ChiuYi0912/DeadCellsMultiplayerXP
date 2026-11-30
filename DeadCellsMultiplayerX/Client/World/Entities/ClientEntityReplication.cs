@@ -28,7 +28,7 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IDispos
         this.handlers.Add(handler.Kind, handler);
     }
 
-    public void ApplyFrame(WorldFrame frame)
+    public void OnWorldFrame(WorldFrame frame)
     {
         if (this.disposed || this.clearing || frame == null)
         {
@@ -64,7 +64,7 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IDispos
             {
                 return;
             }
-            handler.ApplyFrame(frame, netId => this.IsActive(current) && this.TryRecreate(netId));
+            handler.OnWorldFrame(frame, netId => this.IsActive(current) && this.TryRecreate(netId));
         }
         if (frame.DespawnedEntities != null)
         {

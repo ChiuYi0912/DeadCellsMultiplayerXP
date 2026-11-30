@@ -37,12 +37,12 @@ public static class UIRenderer
         spr.addShader(dirLight);
 
         // 全局光照
-        ApplyLightDefaults(spr, dirLight);
+        SetDefaultDirectionalLighting(spr, dirLight);
 
         return spr;
     }
 
-    private static void ApplyLightDefaults(HSprite spr, DirLighted light)
+    private static void SetDefaultDirectionalLighting(HSprite spr, DirLighted light)
     {
         var globals = spr.getScene().ctx.manager.globals;
         var g = light.shader.globals;

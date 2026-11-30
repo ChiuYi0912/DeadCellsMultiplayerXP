@@ -88,7 +88,7 @@ internal static class HeroSyncNative
             && (int)item.kind.Index == snapshot.Kind
             && ItemCodec.GetItemId(item) == snapshot.ItemId;
 
-    public static bool TryApplyExecutionState(Hero hero, HeroExecutionState state)
+    public static bool TryRestoreExecutionState(Hero hero, HeroExecutionState state)
     {
         if (hero.destroyed || hero._level == null
             || !double.IsFinite(state.XR) || !double.IsFinite(state.YR)

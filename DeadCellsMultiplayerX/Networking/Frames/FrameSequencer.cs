@@ -70,19 +70,19 @@ internal readonly record struct FrameSequencerBatch<TFrame>(
 internal sealed class FrameSequencer<TFrame>(
     FrameSequencerPolicy policy,
     Func<TFrame, long> sequenceOf,
-    Action<TFrame> applyFrame,
+    Action<TFrame> deliverFrame,
     bool hasBaseline = false,
     Func<long, long, Task<FrameSequencerBatch<TFrame>>>? requestFrames = null,
     Action<string>? requestResync = null,
-    Action<object>? applyResync = null,
+    Action<object>? installResyncBaseline = null,
     Action<string>? log = null) where TFrame : class
 {
     private readonly FrameSequencerPolicy policy = policy ?? throw new ArgumentNullException(nameof(policy));
     private readonly Func<TFrame, long> sequenceOf = sequenceOf ?? throw new ArgumentNullException(nameof(sequenceOf));
-    private readonly Action<TFrame> applyFrame = applyFrame ?? throw new ArgumentNullException(nameof(applyFrame));
+    private readonly Action<TFrame> deliverFrame = deliverFrame ?? throw new ArgumentNullException(nameof(deliverFrame));
     private readonly Func<long, long, Task<FrameSequencerBatch<TFrame>>>? requestFrames = requestFrames;
     private readonly Action<string>? requestResync = requestResync;
-    private readonly Action<object>? applyResync = applyResync;
+    private readonly Action<object>? installResyncBaseline = installResyncBaseline;
     private readonly Action<string>? log = log;
 
     private readonly SortedDictionary<long, TFrame> pending = [];
@@ -151,15 +151,15 @@ internal sealed class FrameSequencer<TFrame>(
         this.GapCount++;
     }
 
-    /// <summary>Applies a baseline supplied outside the normal sequence.</summary>
-    public void ApplyDirect(TFrame frame)
+    /// <summary>Delivers a baseline frame outside the normal sequence.</summary>
+    public void DeliverDirectly(TFrame frame)
     {
         if (frame == null)
         {
             return;
         }
 
-        this.applyFrame(frame);
+        this.deliverFrame(frame);
     }
 
     /// <summary>Adopts a full baseline sequence; clears pending/gap state.</summary>
@@ -333,7 +333,7 @@ internal sealed class FrameSequencer<TFrame>(
         this.LastDelivered = sequence;
         this.NextExpected = sequence + 1;
         this.gapSinceMs = null;
-        this.applyFrame(frame);
+        this.deliverFrame(frame);
     }
 
     private void DrainContiguous()
@@ -423,7 +423,7 @@ internal sealed class FrameSequencer<TFrame>(
 
         if (batch.Resync != null)
         {
-            this.applyResync?.Invoke(batch.Resync);
+            this.installResyncBaseline?.Invoke(batch.Resync);
             return;
         }
 

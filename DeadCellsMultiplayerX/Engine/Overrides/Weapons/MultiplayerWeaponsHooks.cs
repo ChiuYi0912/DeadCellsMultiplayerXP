@@ -41,7 +41,7 @@ internal static class MultiplayerWeaponsHooks
     {
         if (self is MultiplayerWeaponsManager manager)
         {
-            manager.ApplyHudLockFade();
+            manager.RefreshWeaponLockHud();
             return;
         }
         orig(self);

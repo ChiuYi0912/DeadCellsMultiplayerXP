@@ -35,7 +35,7 @@ public abstract class MultiplayerWeaponsManager(Hero hero) : BeheadedWeaponsMana
         target.push(str);
     }
 
-    public virtual void ApplyHudLockFade()
+    public virtual void RefreshWeaponLockHud()
     {
         // for (var i = 0; i < WeaponSlotCount; i++)
         // {

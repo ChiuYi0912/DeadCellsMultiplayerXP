@@ -18,7 +18,7 @@ internal static class RemoteMobAnimator
 
     private static readonly ConditionalWeakTable<Mob, Tracker> Trackers = [];
 
-    public static void Apply(Mob mob, AnimInfo prevAnim, AnimInfo nextAnim, double renderTimeSec)
+    public static void SyncAnimation(Mob mob, AnimInfo prevAnim, AnimInfo nextAnim, double renderTimeSec)
     {
         var anim = mob?.spr?.get_anim();
         if (mob == null || anim == null)

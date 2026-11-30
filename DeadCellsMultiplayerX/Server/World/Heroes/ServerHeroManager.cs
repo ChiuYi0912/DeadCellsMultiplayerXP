@@ -161,7 +161,7 @@ internal sealed class ServerHeroManager : IDisposable
             {
                 continue;
             }
-            var combat = ServerHeroStateMirror.Apply(hero, state);
+            var combat = ServerHeroStateMirror.SyncFromSnapshot(hero, state);
             if (!hero.IsAlive)
             {
                 continue;

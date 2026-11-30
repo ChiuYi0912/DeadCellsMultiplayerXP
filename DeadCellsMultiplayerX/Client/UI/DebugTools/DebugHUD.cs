@@ -281,11 +281,11 @@ public partial class DebugHUD : IEventReceiver, IDisposable
 
         this.expectedEntityLimit = expected;
 
-        this.ApplyEntityLimit(MetricKind.ActionProxies, expected);
-        this.ApplyEntityLimit(MetricKind.Heroes, expected);
+        this.SetEntityCountColorThresholds(MetricKind.ActionProxies, expected);
+        this.SetEntityCountColorThresholds(MetricKind.Heroes, expected);
     }
 
-    private void ApplyEntityLimit(MetricKind kind, int expected)
+    private void SetEntityCountColorThresholds(MetricKind kind, int expected)
     {
         foreach (var binding in this.metrics)
         {

@@ -27,8 +27,8 @@ internal sealed class HeroActionReplay(string localGuid, HeroMessageReceiver<Her
         this.lastEpoch = frame.Epoch;
     }
 
-    public void ApplyImmediate(WorldFrame frame) => this.ReadFrame(frame, HeroMessageDelivery.Immediate);
-    public void ApplyFrame(WorldFrame frame) => this.ReadFrame(frame, HeroMessageDelivery.PresentationTimeline);
+    public void DispatchImmediateHeroMessages(WorldFrame frame) => this.ReadFrame(frame, HeroMessageDelivery.Immediate);
+    public void OnWorldFrame(WorldFrame frame) => this.ReadFrame(frame, HeroMessageDelivery.PresentationTimeline);
 
     private void ReadFrame(WorldFrame frame, HeroMessageDelivery delivery)
     {

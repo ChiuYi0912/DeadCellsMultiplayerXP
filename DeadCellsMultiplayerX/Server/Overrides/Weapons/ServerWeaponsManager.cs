@@ -65,7 +65,7 @@ internal sealed class ServerWeaponsManager : MultiplayerWeaponsManager
         {
             return HeroRejection.InvalidRequest;
         }
-        if (!ApplyShieldPhase(shield, data.Phase, elapsedMs))
+        if (!TryExecuteShieldPhase(shield, data.Phase, elapsedMs))
         {
             return HeroRejection.ExecutionFailed;
         }
@@ -73,7 +73,7 @@ internal sealed class ServerWeaponsManager : MultiplayerWeaponsManager
         return HeroRejection.None;
     }
 
-    private static bool ApplyShieldPhase(BaseShield shield, ShieldIntentKind phase, double elapsedMs)
+    private static bool TryExecuteShieldPhase(BaseShield shield, ShieldIntentKind phase, double elapsedMs)
     {
         var skill = shield.get_curSkill();
         switch (phase)
@@ -159,7 +159,7 @@ internal sealed class ServerWeaponsManager : MultiplayerWeaponsManager
         _ = weapon.set_cycle(data.Cycle);
         var candidates = WeaponHitFallback.Capture(weapon, weapon.owner);
         weapon._executeImpl(1.0);
-        WeaponHitFallback.Apply(weapon, candidates);
+        WeaponHitFallback.HitEligibleMobs(weapon, candidates);
         return HeroRejection.None;
     }
 }

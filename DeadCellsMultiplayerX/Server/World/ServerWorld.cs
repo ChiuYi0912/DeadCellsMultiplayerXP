@@ -129,13 +129,13 @@ internal sealed class ServerWorld : IDisposable
         return this.loot.Spawn(level, data);
     }
 
-    public void AcceptFrame(string guid, ClientWorldFrame frame)
+    public void ReceiveClientFrame(string guid, ClientWorldFrame frame)
     {
         this.VerifyActive();
         if (this.IsRunning && frame != null && frame.Epoch == this.Epoch)
         {
             this.loot.AcknowledgeAwards(guid, frame.AppliedLootAward);
-            this.ClientFrames.OnFrame(guid, frame);
+            this.ClientFrames.ReceiveClientFrame(guid, frame);
         }
 
     }

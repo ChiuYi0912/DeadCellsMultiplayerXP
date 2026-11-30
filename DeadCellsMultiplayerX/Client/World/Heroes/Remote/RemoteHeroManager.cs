@@ -31,7 +31,7 @@ internal sealed class RemoteHeroManager(GuestGameSession session, LocalHeroState
     private int LocalSubLevel => localHero.SubLevelIndex;
     private LevelKey LocalLevel => LevelKey.Make(this.LocalLevelId, this.LocalSubLevel);
 
-    public void ApplyFrame(WorldFrame frame)
+    public void OnWorldFrame(WorldFrame frame)
     {
         if (this.IsDisposed || this.clearing || frame == null)
         {
@@ -64,7 +64,7 @@ internal sealed class RemoteHeroManager(GuestGameSession session, LocalHeroState
                 if (spawn != null && this.TryGet(spawn.GUID, out var existing)
                     && existing.CreatedLevel == this.LocalLevel)
                 {
-                    existing.ApplySpawn(spawn);
+                    existing.SyncSpawnState(spawn);
                 }
             }
         }
@@ -112,7 +112,7 @@ internal sealed class RemoteHeroManager(GuestGameSession session, LocalHeroState
                 }
                 else
                 {
-                    hero.ApplySpawn(spawn);
+                    hero.SyncSpawnState(spawn);
                 }
             }
         }
@@ -222,7 +222,7 @@ internal sealed class RemoteHeroManager(GuestGameSession session, LocalHeroState
         var hero = new RemoteHero(level, history, spawn.GUID, () => session.SyncedTimeMs, interruptMobSkill);
 
         hero.init();
-        hero.ApplySpawn(spawn);
+        hero.SyncSpawnState(spawn);
         hero.SnapToState(state);
         hero.Actions.FollowOwner();
 

@@ -24,7 +24,7 @@ internal sealed partial class ClientLootReplicator
         public bool Interpolating { get; set; }
     }
 
-    private void ApplyMagnetState(NativePickup loot, LootVisual visual, LootMagnetState? magnet, PosVector pos)
+    private void SyncMagnetState(NativePickup loot, LootVisual visual, LootMagnetState? magnet, PosVector pos)
     {
         visual.Revision = magnet?.Revision ?? 0;
         if (magnet is not { InFlight: true })

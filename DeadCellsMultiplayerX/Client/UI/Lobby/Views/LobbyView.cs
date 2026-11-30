@@ -183,7 +183,7 @@ internal sealed class LobbyView : UIProcess
     }
 
 
-    private void ApplyFullscreenLayout()
+    private void ResizeFullscreenLayout()
     {
         if (this.mainFlow == null)
         {
@@ -204,7 +204,7 @@ internal sealed class LobbyView : UIProcess
         }
     }
 
-    private void ApplyCardFlowLayout()
+    private void ResizeCardFlow()
     {
         if (this.cardFlow == null)
         {
@@ -251,8 +251,8 @@ internal sealed class LobbyView : UIProcess
 
         this.mainFlow.getProperties(this.cardFlow).set_isAbsolute(true);
 
-        this.ApplyFullscreenLayout();
-        this.ApplyCardFlowLayout();
+        this.ResizeFullscreenLayout();
+        this.ResizeCardFlow();
 
         this.mainFlow.reflow();
         this.cardFlow.reflow();
@@ -268,8 +268,8 @@ internal sealed class LobbyView : UIProcess
             return;
         }
 
-        this.ApplyFullscreenLayout();
-        this.ApplyCardFlowLayout();
+        this.ResizeFullscreenLayout();
+        this.ResizeCardFlow();
 
         this.mainFlow.reflow();
         this.cardFlow?.reflow();

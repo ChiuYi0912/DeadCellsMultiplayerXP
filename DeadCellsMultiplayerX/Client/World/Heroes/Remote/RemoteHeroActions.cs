@@ -17,7 +17,7 @@ internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
 
     internal RemoteHeroProxy? Proxy => this.proxy is { IsAlive: true } ? this.proxy : null;
 
-    public void ApplyLoadout(PlayerLoadout? loadout, uint version)
+    public void SyncLoadout(PlayerLoadout? loadout, uint version)
     {
         if (this.disposed)
         {

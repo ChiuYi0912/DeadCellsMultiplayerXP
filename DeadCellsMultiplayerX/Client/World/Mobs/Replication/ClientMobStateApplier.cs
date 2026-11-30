@@ -16,7 +16,7 @@ internal sealed class ClientMobStateApplier(
     private readonly WorldFrameHistory history = history;
     private readonly ClientMobAffectState affectState = new();
 
-    public void ApplyInterpolated(uint netId, Mob mob, long nowMs)
+    public void InterpolateState(uint netId, Mob mob, long nowMs)
     {
         var nowSec = this.session.SyncedTimeMs / 1000.0;
 
@@ -51,10 +51,10 @@ internal sealed class ClientMobStateApplier(
         }
         if (!handled)
         {
-            RemoteMobAnimator.Apply(mob, prev.Anim, next.Anim, renderTimeSec);
+            RemoteMobAnimator.SyncAnimation(mob, prev.Anim, next.Anim, renderTimeSec);
         }
 
-        this.affectState.ApplySnapshot(
+        this.affectState.SyncAffectsFromSnapshot(
             netId, mob, next.Affects ?? prev.Affects, nowSec);
 
         var serverLife = (int)Math.Round(
@@ -64,7 +64,7 @@ internal sealed class ClientMobStateApplier(
         mob.maxLife = next.MaxLife;
     }
 
-    public void ApplyImmediate(EntityDynamic dynamic, Mob mob)
+    public void RestoreSnapshot(EntityDynamic dynamic, Mob mob)
     {
         if (mob.destroyed)
         {
@@ -91,10 +91,10 @@ internal sealed class ClientMobStateApplier(
         }
         if (!handled)
         {
-            RemoteMobAnimator.Apply(mob, dynamic.Anim, dynamic.Anim, nowSec);
+            RemoteMobAnimator.SyncAnimation(mob, dynamic.Anim, dynamic.Anim, nowSec);
         }
 
-        this.affectState.ApplySnapshot(
+        this.affectState.SyncAffectsFromSnapshot(
             dynamic.NetId, mob, dynamic.Affects, nowSec);
     }
 

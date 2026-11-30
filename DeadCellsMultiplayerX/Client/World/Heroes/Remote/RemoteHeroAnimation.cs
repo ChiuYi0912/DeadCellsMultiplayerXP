@@ -16,7 +16,7 @@ internal sealed class RemoteHeroAnimation(RemoteHero owner)
     private long lastStartTime = -1;
     private AnimInfo? lastSnapshot;
 
-    public void ApplySnapshot(AnimInfo previous, AnimInfo next, double renderTimeSec)
+    public void SyncAnimation(AnimInfo previous, AnimInfo next, double renderTimeSec)
     {
         if (!this.owner.IsActive)
         {
@@ -103,7 +103,7 @@ internal sealed class RemoteHeroAnimation(RemoteHero owner)
             return;
         }
         this.OnSpriteChanged();
-        this.ApplySnapshot(this.lastSnapshot, this.lastSnapshot, nowSec);
+        this.SyncAnimation(this.lastSnapshot, this.lastSnapshot, nowSec);
     }
 
     private void PlayParryEffects(bool withText)

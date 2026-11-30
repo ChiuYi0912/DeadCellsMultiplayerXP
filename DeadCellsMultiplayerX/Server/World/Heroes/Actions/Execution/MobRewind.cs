@@ -62,7 +62,7 @@ internal sealed class MobRewind(
             saved.Add(new RawPose(
                 mob, mob.cx, mob.cy, mob.xr, mob.yr, mob.dir));
 
-            Apply(mob, pose);
+            SetPose(mob, pose);
         }
 
         if (saved.Count == 0)
@@ -136,7 +136,7 @@ internal sealed class MobRewind(
         result.Add(mob);
     }
 
-    private static void Apply(Mob mob, EntityPose pose)
+    private static void SetPose(Mob mob, EntityPose pose)
     {
         var cx = (int)Math.Floor(pose.X);
         var cy = (int)Math.Floor(pose.Y);

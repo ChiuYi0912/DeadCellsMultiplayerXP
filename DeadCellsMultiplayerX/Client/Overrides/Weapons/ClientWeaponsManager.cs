@@ -28,7 +28,7 @@ IHxbitSerializable<ClientWeaponsManager.IHxData>
             return false;
         }
 
-        if (!HeroSyncNative.TryApplyExecutionState(this.hero, data.State) || this.executionOverrides.IsClosed
+        if (!HeroSyncNative.TryRestoreExecutionState(this.hero, data.State) || this.executionOverrides.IsClosed
             || !ReferenceEquals(this.hero.weaponsManager, this))
         {
             return false;
@@ -53,7 +53,7 @@ IHxbitSerializable<ClientWeaponsManager.IHxData>
             return false;
         }
 
-        if (!HeroSyncNative.TryApplyExecutionState(this.hero, data.State) || this.executionOverrides.IsClosed
+        if (!HeroSyncNative.TryRestoreExecutionState(this.hero, data.State) || this.executionOverrides.IsClosed
             || !ReferenceEquals(this.hero.weaponsManager, this))
         {
             return false;

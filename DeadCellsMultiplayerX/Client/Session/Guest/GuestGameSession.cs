@@ -151,8 +151,8 @@ internal sealed partial class GuestGameSession
     internal bool CanRecordActions => !this.IsDisposed && this.levelLifecycle.CanRecordActions;
     internal bool CanTickWorld => !this.IsDisposed && this.levelLifecycle.CanTickWorld;
 
-    internal bool CanApplyWorldEpoch(int epoch)
-        => !this.IsDisposed && this.levelLifecycle.CanApplyWorldEpoch(epoch);
+    internal bool CanAcceptWorldFramesForEpoch(int epoch)
+        => !this.IsDisposed && this.levelLifecycle.CanAcceptWorldFramesForEpoch(epoch);
 
     internal bool CanRepairHeroTargetability(Hero hero)
         => !this.IsDisposed && ReferenceEquals(hero, Game?.hero)
@@ -366,7 +366,7 @@ internal sealed partial class GuestGameSession
     }
 
     /// <summary>Runs the native transition authorized by the server.</summary>
-    internal void ApplyServerLevelTransition(LevelTransitionCommand command)
+    internal void EnterServerLevel(LevelTransitionCommand command)
     {
         ObjectDisposedException.ThrowIf(this.IsDisposed, this);
         if (command == null || string.IsNullOrWhiteSpace(command.LevelId)
@@ -407,7 +407,7 @@ internal sealed partial class GuestGameSession
 #endif
 
         this.levelLifecycle.ObserveServerEpoch(frame.Epoch);
-        this.ClientWorld?.OnWorldFrame(frame);
+        this.ClientWorld?.ReceiveWorldFrame(frame);
     }
 
     /// <summary>

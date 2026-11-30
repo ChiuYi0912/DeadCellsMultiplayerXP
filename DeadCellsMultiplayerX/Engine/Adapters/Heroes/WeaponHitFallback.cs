@@ -47,7 +47,7 @@ internal static class WeaponHitFallback
         }
     }
 
-    public static void Apply(Weapon weapon, List<(Mob Mob, int Life)> candidates)
+    public static void HitEligibleMobs(Weapon weapon, List<(Mob Mob, int Life)> candidates)
     {
         if (weapon.destroyed)
         {

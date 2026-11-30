@@ -12,7 +12,7 @@ internal sealed class GuestGameRpc(GuestGameSession session) : IGuestRPC
 
     public Task EnterNextLevel(LevelTransitionCommand command)
     {
-        session.ApplyServerLevelTransition(command);
+        session.EnterServerLevel(command);
         return Task.CompletedTask;
     }
 

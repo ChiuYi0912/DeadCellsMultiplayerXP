@@ -186,7 +186,7 @@ internal sealed class ClientMobReplicator(
     }
 
     /// <inheritdoc />
-    public void ApplyFrame(WorldFrame frame, Func<uint, bool> tryRecreate)
+    public void OnWorldFrame(WorldFrame frame, Func<uint, bool> tryRecreate)
     {
         if (frame.Entities == null)
         {
@@ -257,7 +257,7 @@ internal sealed class ClientMobReplicator(
         {
             if (this.store.GetByPointer(record.NativePointer) is Mob { destroyed: false } mob)
             {
-                this.states.ApplyInterpolated(record.NetId, mob, nowMs);
+                this.states.InterpolateState(record.NetId, mob, nowMs);
             }
         }
     }
@@ -315,7 +315,7 @@ internal sealed class ClientMobReplicator(
 
             if (tryRecreate(dynamic.NetId) && this.store.Get(dynamic.NetId) is Mob mob)
             {
-                this.states.ApplyImmediate(dynamic, mob);
+                this.states.RestoreSnapshot(dynamic, mob);
             }
         }
     }

@@ -188,7 +188,7 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
     /// <summary>
     /// 接收客户端上传帧
     /// </summary>
-    public void OnFrame(string guid, ClientWorldFrame frame)
+    public void ReceiveClientFrame(string guid, ClientWorldFrame frame)
     {
         if (frame == null)
         {
@@ -353,9 +353,9 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
     }
 
     /// <summary>
-    /// 处理补发响应任务
+    /// 保存通过排序器交付的客户端状态
     /// </summary>
-    private void Accept(ClientChannel channel, ClientWorldFrame frame)
+    private void OnClientFrameDelivered(ClientChannel channel, ClientWorldFrame frame)
     {
         channel.Latest = frame;
         channel.LastDeliveryMs = getTime();
@@ -405,7 +405,7 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
             return FrameSequencerBatch<ClientWorldFrame>.Empty;
         }
 
-        // Mirrors the epoch gate that OnFrame applies to normal uploads.
+        // Mirrors the epoch gate that ReceiveClientFrame applies to normal uploads.
         var frames = (bundle.Frames ?? [])
             .Where(frame => frame != null && frame.Epoch == this.Epoch)
             .ToList();
@@ -460,7 +460,7 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
                 SkipOnUnavailable = true,
             },
             frame => frame.Sequence,
-            frame => this.Accept(channel, frame),
+            frame => this.OnClientFrameDelivered(channel, frame),
             hasBaseline: true,
             requestFrames: (from, to) => this.RequestFramesAsync(channel, from, to),
             log: message => Logger.Warning(

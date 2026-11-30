@@ -71,7 +71,7 @@ internal sealed class PlayerSlotUI
         this.StatusLabel = Assets.Class.makeText("".AsHaxeString(), null, null, this.Container);
 
         this.RefreshStatus();
-        this.ApplyScale();
+        this.UpdateScale();
 
         OnChanged?.Invoke(this);
     }
@@ -113,7 +113,7 @@ internal sealed class PlayerSlotUI
 
         this.emptyBox = new Flow(this.Container);
         var text = Assets.Class.makeText("[Empty]".AsHaxeString(), 0x666666, null, this.emptyBox);
-        this.ApplyEmptyScale(text);
+        this.UpdateEmptyLabelScale(text);
     }
 
     private void HideEmpty()
@@ -165,7 +165,7 @@ internal sealed class PlayerSlotUI
     }
 
     //缩放
-    public void ApplyScale()
+    public void UpdateScale()
     {
         var scale = this.host.get_pixelScale.Invoke();
 
@@ -175,7 +175,7 @@ internal sealed class PlayerSlotUI
             {
                 if (child is dc.ui.Text t)
                 {
-                    this.ApplyEmptyScale(t, scale);
+                    this.UpdateEmptyLabelScale(t, scale);
                 }
             }
         }
@@ -197,7 +197,7 @@ internal sealed class PlayerSlotUI
         }
     }
 
-    private void ApplyEmptyScale(dc.ui.Text text, double? scale = null)
+    private void UpdateEmptyLabelScale(dc.ui.Text text, double? scale = null)
     {
         scale ??= this.host.get_pixelScale.Invoke();
         text.scaleX = text.scaleY = scale.Value * 0.25;
@@ -240,7 +240,7 @@ internal sealed class PlayerSlotPanel : UIProcess
         this.Title.set_verticalAlign(new FlowAlign.Top());
 
         this.TitleText = new HtmlText(Assets.Class.font12, this.Title);
-        this.ApplyTitleFont();
+        this.UpdateTitleFont();
 
         //卡槽容器
         this.Container = new Flow(this.Root);
@@ -257,10 +257,10 @@ internal sealed class PlayerSlotPanel : UIProcess
             this.Slots[i].OnChanged += this.OnSlotChanged;
         }
 
-        this.ApplyLayout();
+        this.ResizeSlotPanel();
 
         //订阅屏幕变化
-        host.OnScreenResized += this.ApplyLayout;
+        host.OnScreenResized += this.ResizeSlotPanel;
     }
 
 
@@ -301,7 +301,7 @@ internal sealed class PlayerSlotPanel : UIProcess
         }
     }
 
-    private void ApplyLayout()
+    private void ResizeSlotPanel()
     {
         this.Root.set_minWidth(this.host.CardW);
         this.Root.set_maxWidth(this.host.CardW);
@@ -324,11 +324,11 @@ internal sealed class PlayerSlotPanel : UIProcess
         {
             s.Container.set_minWidth(slotW);
             s.Container.set_maxWidth(slotW);
-            s.ApplyScale();
+            s.UpdateScale();
             s.Container.reflow();
         }
 
-        this.ApplyTitleFont();
+        this.UpdateTitleFont();
 
         this.Title.reflow();
         this.Container.reflow();
@@ -350,7 +350,7 @@ internal sealed class PlayerSlotPanel : UIProcess
         this.Root.remove();
     }
 
-    private void ApplyTitleFont()
+    private void UpdateTitleFont()
     {
         var pixelScale = this.host.get_pixelScale.Invoke();
         var font = pixelScale <= 3.0 ? Assets.Class.fontConf.font12
@@ -395,7 +395,7 @@ internal sealed class PlayerSlotPanel : UIProcess
 
     protected override void MyDispose()
     {
-        this.host.OnScreenResized -= this.ApplyLayout;
+        this.host.OnScreenResized -= this.ResizeSlotPanel;
 
         foreach (var s in this.Slots)
         {

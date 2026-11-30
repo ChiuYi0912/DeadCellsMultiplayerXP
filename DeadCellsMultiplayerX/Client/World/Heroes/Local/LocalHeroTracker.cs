@@ -62,7 +62,7 @@ IOnLocalHeroPostUpdate
 #endif
         if (!this.IsDisposed && ReferenceEquals(game, Game.Class.ME) && ReferenceEquals(hero, game.hero))
         {
-            LocalHeroGameRules.Apply(game, hero, this.canRepairHeroTargetability);
+            LocalHeroGameRules.RepairTeamAndTargetability(game, hero, this.canRepairHeroTargetability);
         }
     }
 }

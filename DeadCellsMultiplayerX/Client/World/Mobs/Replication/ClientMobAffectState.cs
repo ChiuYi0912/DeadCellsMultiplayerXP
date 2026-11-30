@@ -58,7 +58,7 @@ internal sealed class ClientMobAffectState
     /// 用服务端快照替换指定怪物的 affect 状态
     /// 快照为空也会清除旧的权威槽位 避免状态残留
     /// </summary>
-    public void ApplySnapshot(
+    public void SyncAffectsFromSnapshot(
         uint netId,
         Mob mob,
         List<AffectEntry>? entries,
@@ -125,7 +125,7 @@ internal sealed class ClientMobAffectState
                     }
                 }
 
-                // 开始/结束时间统一由 AffectCodec.Apply 按服务端剩余时长判断
+                // 开始/结束时间统一由 AffectCodec.UpsertActiveAffects 按服务端剩余时长判断
                 this.active.Add(e);
             }
         }
@@ -180,7 +180,7 @@ internal sealed class ClientMobAffectState
 
         if (this.active.Count > 0)
         {
-            AffectCodec.Apply(mob, this.active, nowSec, fps);
+            AffectCodec.UpsertActiveAffects(mob, this.active, nowSec, fps);
         }
     }
 

@@ -97,7 +97,7 @@ internal sealed class ClientWorld : Disposable
 
         this.areaAffects = new ClientAreaAffectState(session);
 
-        this.frameReceiver.FrameDelivered += this.ApplyDeliveredFrame;
+        this.frameReceiver.FrameDelivered += this.OnWorldFrameDelivered;
         this.frameReceiver.BaselineDelivered += this.OnBaselineDelivered;
     }
 
@@ -135,7 +135,7 @@ internal sealed class ClientWorld : Disposable
     /// <summary>
     /// 处理接收到的世界帧
     /// </summary>
-    public void OnWorldFrame(WorldFrame frame)
+    public void ReceiveWorldFrame(WorldFrame frame)
     {
         if (this.started && !this.IsDisposed)
         {
@@ -256,37 +256,37 @@ internal sealed class ClientWorld : Disposable
     }
 
     /// <summary>
-    /// 在世界帧应用完成后，将帧数据应用到远程英雄与怪物
+    /// 将有序世界帧分发给客户端世界组件
     /// </summary>
-    private void ApplyDeliveredFrame(WorldFrame frame)
+    private void OnWorldFrameDelivered(WorldFrame frame)
     {
         if (this.IsDisposed)
         {
             return;
         }
         // 确认不等待视觉重放；补发帧同样经过时间线后到达这里。
-        this.actionReplay.ApplyImmediate(frame);
+        this.actionReplay.DispatchImmediateHeroMessages(frame);
         if (this.IsDisposed)
         {
             return;
         }
         this.actionReplay.BeginFrame(frame);
-        this.remoteHeroes.ApplyFrame(frame);
+        this.remoteHeroes.OnWorldFrame(frame);
         if (this.IsDisposed)
         {
             return;
         }
-        this.areaAffects.ApplyFrame(frame);
+        this.areaAffects.OnWorldFrame(frame);
         if (this.IsDisposed)
         {
             return;
         }
-        this.actionReplay.ApplyFrame(frame);
+        this.actionReplay.OnWorldFrame(frame);
         if (this.IsDisposed)
         {
             return;
         }
-        this.entityReplication.ApplyFrame(frame);
+        this.entityReplication.OnWorldFrame(frame);
     }
 
     private void OnBaselineDelivered(int epoch)
@@ -300,7 +300,7 @@ internal sealed class ClientWorld : Disposable
     protected override void MyDispose()
     {
         this.BaselineApplied = null;
-        this.frameReceiver?.FrameDelivered -= this.ApplyDeliveredFrame;
+        this.frameReceiver?.FrameDelivered -= this.OnWorldFrameDelivered;
         this.frameReceiver?.BaselineDelivered -= this.OnBaselineDelivered;
         this.DisposeSafely(this.frameReceiver, "world frame receiver");
         if (this.remoteHeroes != null && this.actionReplay != null)

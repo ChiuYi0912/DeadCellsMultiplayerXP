@@ -19,7 +19,7 @@ internal sealed class HeroLoadoutMirror
 
     public int TacticTier => this.loadout?.TacticTier ?? 0;
 
-    public bool Apply(PlayerLoadout? value)
+    public bool TrySyncLoadout(PlayerLoadout? value)
     {
         if (value == null)
         {

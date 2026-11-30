@@ -16,7 +16,7 @@ internal interface IClientEntityKindHandler
 
     public void Despawn(uint netId, HaxeProxyBase? native, EntityDespawnReason reason);
 
-    public void ApplyFrame(WorldFrame frame, Func<uint, bool> tryRecreate) { }
+    public void OnWorldFrame(WorldFrame frame, Func<uint, bool> tryRecreate) { }
 
     public void Tick(long nowMs) { }
 

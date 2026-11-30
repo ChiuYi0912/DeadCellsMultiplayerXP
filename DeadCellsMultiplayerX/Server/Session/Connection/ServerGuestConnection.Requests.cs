@@ -178,7 +178,7 @@ internal sealed partial class ServerGuestConnection
         {
             return;
         }
-        this.worlds.CurrentWorld?.AcceptFrame(this.ConnectionGuid, frame);
+        this.worlds.CurrentWorld?.ReceiveClientFrame(this.ConnectionGuid, frame);
     }
 
     internal async Task<WorldFrameBundle> ReadWorldFramesAsync(WorldFrameRangeRequest request)

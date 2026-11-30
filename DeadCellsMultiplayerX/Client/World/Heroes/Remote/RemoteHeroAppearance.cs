@@ -15,7 +15,7 @@ internal sealed class RemoteHeroAppearance(RemoteHero owner)
 
     public void Invalidate() => this.appliedVersion = null;
 
-    public bool Apply(HeroSpawn spawn)
+    public bool TryRefreshFromSpawn(HeroSpawn spawn)
     {
         if (!this.owner.IsActive || this.appliedVersion == spawn.Version || string.IsNullOrEmpty(spawn.ColorMapModel)
             || string.IsNullOrEmpty(spawn.ColorMapSkin) || spawn.MainSprite == null)

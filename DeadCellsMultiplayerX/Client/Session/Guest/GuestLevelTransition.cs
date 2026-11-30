@@ -38,7 +38,7 @@ internal sealed class GuestLevelTransition
 
     public bool CanRecordActions => !this.IsStopped && this.Phase == GuestLevelPhase.Ready;
 
-    public bool CanApplyWorldEpoch(int epoch)
+    public bool CanAcceptWorldFramesForEpoch(int epoch)
     {
         if (this.IsStopped || epoch < 0)
         {
@@ -170,7 +170,7 @@ internal sealed class GuestLevelTransition
     /// <summary>Called only after the receiver accepts an epoch, before upload/command state advances.</summary>
     public bool TryAcceptWorldEpoch(long generation, int epoch)
     {
-        if (!this.IsCurrent(generation) || !this.CanApplyWorldEpoch(epoch))
+        if (!this.IsCurrent(generation) || !this.CanAcceptWorldFramesForEpoch(epoch))
         {
             return false;
         }

@@ -46,7 +46,7 @@ internal sealed class HeroContextScope : IDisposable
         }
 
         viewportSnapshot = ViewportSnapshot.Capture(hero);
-        viewportSnapshot.ApplyFullMap(hero);
+        viewportSnapshot.FitViewportToLevel(hero);
 
         depth = 1;
         return new HeroContextScope(true);
@@ -105,7 +105,7 @@ internal sealed class HeroContextScope : IDisposable
             };
         }
 
-        public readonly void ApplyFullMap(Hero? hero)
+        public readonly void FitViewportToLevel(Hero? hero)
         {
             if (!this.captured || this.viewport == null)
             {

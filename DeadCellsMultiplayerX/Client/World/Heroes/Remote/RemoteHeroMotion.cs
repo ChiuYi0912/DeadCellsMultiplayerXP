@@ -15,7 +15,7 @@ internal sealed class RemoteHeroMotion(RemoteHero owner)
     public const double PositionCorrectionStrength = 2.0;
     public const double VelocityResponse = 0.25;
 
-    public void Apply(PosVector previous, PosVector next, double alpha)
+    public void InterpolateMotion(PosVector previous, PosVector next, double alpha)
     {
         if (!this.owner.IsActive || previous == null || next == null)
         {

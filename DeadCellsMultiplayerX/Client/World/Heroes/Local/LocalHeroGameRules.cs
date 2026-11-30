@@ -6,7 +6,7 @@ using dc.pr;
 /// <summary>Guest-only native corrections, kept separate from state observation and action recording.</summary>
 internal static class LocalHeroGameRules
 {
-    public static void Apply(Game game, Hero hero, Func<Hero, bool> canRepairTargetability)
+    public static void RepairTeamAndTargetability(Game game, Hero hero, Func<Hero, bool> canRepairTargetability)
     {
         if (hero.destroyed || !ReferenceEquals(hero, game.hero))
         {
