@@ -209,7 +209,8 @@ internal sealed class ClientWorld : Disposable
         foreach (var record in this.entityStore.Records)
         {
             entityCount++;
-            if (record.Kind == EntityKind.Mob && record.Native is Mob { destroyed: false })
+            if (record.Kind == EntityKind.Mob
+                && this.entityStore.GetByPointer(record.NativePointer) is Mob { destroyed: false })
             {
                 mobCount++;
             }

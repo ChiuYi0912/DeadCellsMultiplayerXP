@@ -15,6 +15,7 @@ using DeadCellsMultiplayerX.Engine.Serialization;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using HaxeProxy.Runtime;
 using Serilog;
+using System.Diagnostics.CodeAnalysis;
 using LevelMob = dc.level.Mob;
 
 /// <summary>
@@ -43,16 +44,18 @@ internal sealed class ClientMobReplicator(
     private bool loggedFirstMob;
 
     public IEnumerable<Mob> All => this.store.Records
-        .Where(record => record.Kind == EntityKind.Mob).Select(record => record.Native).OfType<Mob>();
+        .Where(record => record.Kind == EntityKind.Mob)
+        .Select(record => this.store.GetByPointer(record.NativePointer))
+        .OfType<Mob>();
 
     public EntityKind Kind => EntityKind.Mob;
 
     public bool IsDeathSuppressed(Mob mob) => mob != null && this.suppressedDeaths.Contains(mob);
 
     /// <inheritdoc />
-    public bool TryCreate(EntitySpawn spawn, out object native)
+    public bool TryCreate(EntitySpawn spawn, [NotNullWhen(true)] out HaxeProxyBase? native)
     {
-        native = null!;
+        native = null;
 
         if (spawn == null
             || this.confirmedDead.Contains(spawn.NetId)
@@ -62,8 +65,7 @@ internal sealed class ClientMobReplicator(
             return false;
         }
 
-        var level = LevelUtils.ResolveLevel(
-            GuestGameSession.Game, spawn.LevelId, spawn.SubLevelIndex);
+        var level = LevelUtils.ResolveLevel(GuestGameSession.Game, spawn.LevelId, spawn.SubLevelIndex);
         if (level == null)
         {
             return false;
@@ -77,8 +79,7 @@ internal sealed class ClientMobReplicator(
             this.ClearLocalMobs([level]);
         }
 
-        var descriptor =
-            GameDataSerializer.Deserialize<LevelMob>(spawn.EntityData);
+        var descriptor = GameDataSerializer.Deserialize<LevelMob>(spawn.EntityData);
 
         if (descriptor == null)
         {
@@ -103,7 +104,7 @@ internal sealed class ClientMobReplicator(
     }
 
     /// <inheritdoc />
-    public void OnCreated(EntitySpawn spawn, object native)
+    public void OnCreated(EntitySpawn spawn, HaxeProxyBase native)
     {
         if (native is not Mob mob)
         {
@@ -120,7 +121,7 @@ internal sealed class ClientMobReplicator(
     }
 
     /// <inheritdoc />
-    public void Despawn(uint netId, object? native, EntityDespawnReason reason)
+    public void Despawn(uint netId, HaxeProxyBase? native, EntityDespawnReason reason)
     {
         try
         {
@@ -240,7 +241,7 @@ internal sealed class ClientMobReplicator(
         // Carry NetId with the record instead of querying it back through a receiver.
         foreach (var record in this.store.Records.Where(record => record.Kind == EntityKind.Mob).ToArray())
         {
-            if (record.Native is Mob { destroyed: false } mob)
+            if (this.store.GetByPointer(record.NativePointer) is Mob { destroyed: false } mob)
             {
                 this.states.ApplyInterpolated(record.NetId, mob, nowMs);
             }
@@ -312,7 +313,7 @@ internal sealed class ClientMobReplicator(
                 continue;
             }
             var record = this.store.GetRecord(dynamic.NetId);
-            if (record == null || record.Native is Entity { destroyed: false })
+            if (record == null || this.store.GetByPointer(record.NativePointer) is Entity { destroyed: false })
             {
                 continue;
             }

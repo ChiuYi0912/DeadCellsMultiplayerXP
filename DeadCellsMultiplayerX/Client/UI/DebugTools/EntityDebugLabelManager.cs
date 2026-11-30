@@ -8,10 +8,11 @@ using DeadCellsMultiplayerX.Contracts.EntityEvents;
 using HaxeProxy.Runtime;
 using ModCore.Utilities;
 
-internal sealed class EntityDebugLabelManager
+internal sealed class EntityDebugLabelManager(ClientEntityStore store)
 {
     private const long UPDATE_INTERVAL_MS = 150;
 
+    private readonly ClientEntityStore store = store;
     private readonly Dictionary<EntityKind, IEntityDebugTextProvider> providers = [];
     private readonly Dictionary<uint, Entry> active = [];
 
@@ -20,7 +21,6 @@ internal sealed class EntityDebugLabelManager
 
     private sealed class Entry
     {
-        public required object Native { get; init; }
         public required IEntityDebugTextProvider Provider { get; init; }
         public string Text { get; set; } = string.Empty;
     }
@@ -40,7 +40,7 @@ internal sealed class EntityDebugLabelManager
     /// </summary>
     public void OnCreated(ClientEntityRecord record)
     {
-        if (record?.Native == null)
+        if (!record.Created)
         {
             return;
         }
@@ -52,7 +52,6 @@ internal sealed class EntityDebugLabelManager
 
         this.active[record.NetId] = new Entry
         {
-            Native = record.Native,
             Provider = provider,
         };
     }
@@ -121,14 +120,13 @@ internal sealed class EntityDebugLabelManager
 
         foreach (var (netId, entry) in this.active)
         {
-            if (entry.Native is not Entity entity || entity.destroyed)
+            if (this.store.Get(netId) is not Entity { destroyed: false } entity)
             {
                 (stale ??= []).Add(netId);
                 continue;
             }
 
-            var text = entry.Provider.GetText(
-                netId, entry.Native, nowMs);
+            var text = entry.Provider.GetText(netId, entity, nowMs);
 
             if (string.IsNullOrEmpty(text))
             {
@@ -166,9 +164,9 @@ internal sealed class EntityDebugLabelManager
 
     private void ClearLabels()
     {
-        foreach (var entry in this.active.Values)
+        foreach (var (netId, entry) in this.active)
         {
-            if (entry.Native is not Entity entity || entity.destroyed)
+            if (this.store.Get(netId) is not Entity { destroyed: false } entity)
             {
                 continue;
             }

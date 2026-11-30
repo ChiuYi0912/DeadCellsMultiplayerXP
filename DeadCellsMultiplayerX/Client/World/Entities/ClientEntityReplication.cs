@@ -4,6 +4,7 @@ using dc;
 using DeadCellsMultiplayerX.Client.UI.DebugTools;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
+using HaxeProxy.Runtime;
 
 /// <summary>
 /// Owns entity lifetimes: spawn, retry, native replacement, reconciliation and cleanup.
@@ -18,7 +19,7 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IDispos
     private bool clearing;
 
     public ClientEntityStore Store { get; } = store;
-    public EntityDebugLabelManager DebugLabels { get; } = new();
+    public EntityDebugLabelManager DebugLabels { get; } = new(store);
 
     public void RegisterHandler(IClientEntityKindHandler handler)
     {
@@ -144,11 +145,7 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IDispos
         {
             return false;
         }
-        if (record.Native is Entity { destroyed: true })
-        {
-            this.ReleaseNative(record, EntityDespawnReason.Removed);
-        }
-        if (record.Native != null)
+        if (record.Created)
         {
             return true;
         }
@@ -159,7 +156,7 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IDispos
         }
 
         var current = this.generation;
-        if (!handler.TryCreate(record.Spawn, out var native) || native == null)
+        if (!handler.TryCreate(record.Spawn, out var native))
         {
             return false;
         }
@@ -172,10 +169,11 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IDispos
             }
             return false;
         }
+        var nativePointer = record.NativePointer;
         try
         {
             handler.OnCreated(record.Spawn, native);
-            if (!this.IsActive(current) || !ReferenceEquals(record.Native, native))
+            if (!this.IsActive(current) || record.NativePointer != nativePointer)
             {
                 return false;
             }
@@ -184,7 +182,7 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IDispos
         }
         catch (Exception initializationError)
         {
-            if (ReferenceEquals(record.Native, native))
+            if (record.NativePointer == nativePointer)
             {
                 try
                 {
@@ -202,11 +200,11 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IDispos
     private bool TryRecreate(uint netId)
     {
         if (this.disposed || this.clearing || this.Store.GetRecord(netId) is not { } record
-            || record.Native is Entity { destroyed: false })
+            || this.Store.GetByPointer(record.NativePointer) is Entity { destroyed: false })
         {
             return false;
         }
-        if (record.Native != null)
+        if (record.Created)
         {
             this.ReleaseNative(record, EntityDespawnReason.Removed);
         }
@@ -215,15 +213,17 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IDispos
 
     private void Remove(uint netId, EntityDespawnReason reason)
     {
-        if (this.Store.Remove(netId) is { } record)
+        if (this.Store.Remove(netId) is { } removed)
         {
-            this.ReleaseNative(record, reason);
+            this.Despawn(removed.Record, removed.Native, reason);
         }
     }
 
     private void ReleaseNative(ClientEntityRecord record, EntityDespawnReason reason)
+        => this.Despawn(record, this.Store.Unbind(record), reason);
+
+    private void Despawn(ClientEntityRecord record, HaxeProxyBase? native, EntityDespawnReason reason)
     {
-        var native = this.Store.Unbind(record);
         try
         {
             if (this.handlers.TryGetValue(record.Kind, out var handler))

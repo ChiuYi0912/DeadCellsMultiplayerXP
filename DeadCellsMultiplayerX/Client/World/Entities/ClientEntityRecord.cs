@@ -7,13 +7,13 @@ internal sealed class ClientEntityRecord
 {
     public required EntitySpawn Spawn { get; init; }
 
-    public object? Native { get; internal set; }
+    public nint NativePointer { get; internal set; }
 
     public uint NetId => this.Spawn.NetId;
 
     public EntityKind Kind => this.Spawn.Kind;
 
-    public bool Created => this.Native != null;
+    public bool Created => this.NativePointer != 0;
 
     public LevelKey LevelKey => new(this.Spawn.LevelId, this.Spawn.SubLevelIndex);
 }

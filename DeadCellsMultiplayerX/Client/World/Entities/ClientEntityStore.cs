@@ -1,31 +1,38 @@
 namespace DeadCellsMultiplayerX.Client.World.Entities;
 
 using DeadCellsMultiplayerX.Contracts.Snapshots;
+using Hashlink;
+using HaxeProxy.Runtime;
 
-/// <summary>
-/// Indexes authoritative spawn records and current native instances.
-/// ClientEntityReplication owns creation, retry, repair and destruction.
-/// </summary>
 internal sealed class ClientEntityStore
 {
     private readonly Dictionary<uint, ClientEntityRecord> byId = [];
-    private readonly Dictionary<object, uint> byNative = [with(ReferenceEqualityComparer.Instance)];
+    private readonly Dictionary<nint, (uint NetId, HaxeProxyBase Native)> byPointer = [];
 
-    public IEnumerable<ClientEntityRecord> Records => this.byId.Values;
-    public ClientEntityRecord? GetRecord(uint netId) => this.byId.GetValueOrDefault(netId);
-    public object? Get(uint netId) => this.GetRecord(netId)?.Native;
+    public IEnumerable<ClientEntityRecord> Records
+        => this.byId.Values;
 
-    public bool TryGetNetId(object native, out uint netId)
+    public ClientEntityRecord? GetRecord(uint netId)
+        => this.byId.GetValueOrDefault(netId);
+
+    public HaxeProxyBase? Get(uint netId)
+        => this.GetByPointer(this.GetRecord(netId)?.NativePointer ?? 0);
+
+    public HaxeProxyBase? GetByPointer(nint pointer)
+        => this.byPointer.TryGetValue(pointer, out var binding) ? binding.Native : null;
+
+    public bool TryGetNetId(IHashlinkPointer? native, out uint netId)
     {
-        if (native != null && this.byNative.TryGetValue(native, out netId))
+        if (this.byPointer.TryGetValue(native?.HashlinkPointer ?? 0, out var binding))
         {
+            netId = binding.NetId;
             return true;
         }
         netId = 0;
         return false;
     }
 
-    public bool IsReplicated(object native) => native != null && this.byNative.ContainsKey(native);
+    public bool IsReplicated(IHashlinkPointer? native) => this.TryGetNetId(native, out _);
 
     internal ClientEntityRecord Track(EntitySpawn spawn)
     {
@@ -40,39 +47,25 @@ internal sealed class ClientEntityStore
     internal bool Contains(ClientEntityRecord record)
         => ReferenceEquals(this.GetRecord(record.NetId), record);
 
-    internal bool TryBind(ClientEntityRecord record, object native)
+    internal bool TryBind(ClientEntityRecord record, HaxeProxyBase native)
     {
-        if (!this.Contains(record) || record.Native != null || this.byNative.ContainsKey(native))
+        var pointer = native.HashlinkPointer;
+        if (pointer == 0 || !this.Contains(record) || record.Created
+            || !this.byPointer.TryAdd(pointer, (record.NetId, native)))
         {
             return false;
         }
-        record.Native = native;
-        this.byNative.Add(native, record.NetId);
+        record.NativePointer = pointer;
         return true;
     }
 
-    internal object? Unbind(ClientEntityRecord record)
+    internal HaxeProxyBase? Unbind(ClientEntityRecord record)
     {
-        var native = record.Native;
-        if (native != null)
-        {
-            this.byNative.Remove(native);
-            record.Native = null;
-        }
-        return native;
+        var pointer = record.NativePointer;
+        record.NativePointer = 0;
+        return this.byPointer.Remove(pointer, out var binding) ? binding.Native : null;
     }
 
-    internal ClientEntityRecord? Remove(uint netId)
-    {
-        if (!this.byId.Remove(netId, out var record))
-        {
-            return null;
-        }
-
-        if (record.Native != null)
-        {
-            this.byNative.Remove(record.Native);
-        }
-        return record;
-    }
+    internal (ClientEntityRecord Record, HaxeProxyBase? Native)? Remove(uint netId)
+        => this.byId.Remove(netId, out var record) ? (record, this.Unbind(record)) : null;
 }
