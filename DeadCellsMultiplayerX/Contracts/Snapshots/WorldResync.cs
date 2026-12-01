@@ -1,6 +1,7 @@
 namespace DeadCellsMultiplayerX.Contracts.Snapshots;
 
 using MessagePack;
+using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Loot;
 
 /// <summary>
@@ -34,7 +35,8 @@ public class WorldResync
     /// </summary>
     [Key(7)] public List<LevelAreaAffectState> AreaAffects { get; set; } = [];
 
-    [Key(8)] public List<LootAward> LootAwards { get; set; } = [];
+    [Key(8)] public List<PickupAward<LootPickedUpData>> LootAwards { get; set; } = [];
 
     [Key(9)] public List<GoldNuggetPosition> BrokenGoldNuggets { get; set; } = [];
+    [Key(10)] public List<PickupAward<ItemDropPickedUpData>> ItemDropAwards { get; set; } = [];
 }

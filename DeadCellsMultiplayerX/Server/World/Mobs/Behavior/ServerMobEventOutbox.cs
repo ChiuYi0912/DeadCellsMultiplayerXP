@@ -21,7 +21,7 @@ internal sealed class ServerMobEventOutbox : IServerMobEventOutbox
     }
 
     /// <inheritdoc />
-    public IReadOnlyList<MobModifierEvent> Peek() => this.pending.ToArray();
+    public IReadOnlyList<MobModifierEvent> Peek() => [.. this.pending];
 
     /// <inheritdoc />
     public void Commit(int count) => this.pending.RemoveRange(0, count);

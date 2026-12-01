@@ -102,7 +102,6 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
     private void Hook_BeheadedWeaponsManager_onWeaponExecute(Hook_BeheadedWeaponsManager.orig_onWeaponExecute orig,
         BeheadedWeaponsManager self, Weapon weapon)
     {
-        // BaseBow.dynamicChargeExecute -> Weapon.onExecute 也会通知管理器；由外层统一记录。
         if (ReferenceEquals(weapon, this.releasingBow))
         {
             orig(self, weapon);
@@ -117,7 +116,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
             orig(self, weapon);
             return;
         }
-        // Native execution may advance the cycle or trigger nested actions/epoch changes.
+
         var cycle = weapon.get_cycle();
         var permanentId = item.permanentId;
         orig(self, weapon);

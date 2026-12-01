@@ -138,7 +138,7 @@ internal sealed class ServerEntityRegistry
         return false;
     }
 
-    public List<EntityDespawn> GetRemoved() => new(this.removed.Values);
+    public List<EntityDespawn> GetRemoved() => [.. this.removed.Values];
 
     public void CommitRemoved(IReadOnlyList<EntityDespawn> despawned)
     {

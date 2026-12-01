@@ -41,4 +41,6 @@ public class ClientWorldFrame
     [Key(5)] public List<HeroCommandMessage> Commands { get; set; } = [];
 
     [Key(6)] public long AppliedLootAward { get; set; }
+
+    [Key(7)] public long AppliedItemDropAward { get; set; }
 }

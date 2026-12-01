@@ -20,4 +20,5 @@ internal sealed partial class GuestGameSession
         => this.Server.UploadClientWorldFrame(frame);
 
     long IGuestFrameUploaderHost.AppliedLootAward => this.ClientWorld?.AppliedLootAward ?? 0;
+    long IGuestFrameUploaderHost.AppliedItemDropAward => this.ClientWorld?.AppliedItemDropAward ?? 0;
 }

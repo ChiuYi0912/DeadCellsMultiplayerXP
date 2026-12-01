@@ -1,5 +1,6 @@
 namespace DeadCellsMultiplayerX.Server.World.Replication.Frames;
 
+using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.EntityEvents;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Contracts.Loot;
@@ -46,8 +47,9 @@ internal sealed class WorldFrameBuilder
     /// 服务端动态关卡区域
     /// </summary>
     private readonly ServerLevelAreaAffectRegistry areaAffects;
-    private readonly Func<List<LootAward>> collectLootAwards;
+    private readonly Func<List<PickupAward<LootPickedUpData>>> collectLootAwards;
     private readonly Func<List<GoldNuggetPosition>> collectBrokenGoldNuggets;
+    private readonly Func<List<PickupAward<ItemDropPickedUpData>>> collectItemDropAwards;
 
     /// <summary>
     /// 各类实体的事件来源
@@ -73,8 +75,9 @@ internal sealed class WorldFrameBuilder
         IServerHeroFrameSource heroes,
         IServerEntityEventSource entityEvents,
         ServerLevelAreaAffectRegistry areaAffects,
-        Func<List<LootAward>> collectLootAwards,
-        Func<List<GoldNuggetPosition>> collectBrokenGoldNuggets)
+        Func<List<PickupAward<LootPickedUpData>>> collectLootAwards,
+        Func<List<GoldNuggetPosition>> collectBrokenGoldNuggets,
+        Func<List<PickupAward<ItemDropPickedUpData>>> collectItemDropAwards)
     {
         this.collector = collector;
         this.entityBuilder = entityBuilder;
@@ -82,6 +85,7 @@ internal sealed class WorldFrameBuilder
         this.areaAffects = areaAffects;
         this.collectLootAwards = collectLootAwards;
         this.collectBrokenGoldNuggets = collectBrokenGoldNuggets;
+        this.collectItemDropAwards = collectItemDropAwards;
 
         this.RegisterEventSource(entityEvents);
     }
@@ -205,6 +209,7 @@ internal sealed class WorldFrameBuilder
             AreaAffects = this.areaAffects.Collect(serverTimeMs),
             LootAwards = this.collectLootAwards(),
             BrokenGoldNuggets = this.collectBrokenGoldNuggets(),
+            ItemDropAwards = this.collectItemDropAwards(),
         };
     }
 
@@ -266,6 +271,7 @@ internal sealed class WorldFrameBuilder
             EntityEvents = this.CollectEntityEvents(pending),
             LootAwards = this.collectLootAwards(),
             BrokenGoldNuggets = this.collectBrokenGoldNuggets(),
+            ItemDropAwards = this.collectItemDropAwards(),
         };
 
         // Native reads finish before any queue is consumed.

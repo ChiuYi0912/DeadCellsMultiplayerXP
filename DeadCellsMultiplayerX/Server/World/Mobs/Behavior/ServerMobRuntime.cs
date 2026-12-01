@@ -172,7 +172,7 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
             return original();
         }
 
-        Cooldown cd = mob.cd;
+        var cd = mob.cd;
         CdInst inst = cd.fastCheck.get(AI_LOCK_ID);
 
         if (inst == null)

@@ -430,6 +430,7 @@ internal sealed class WorldFrameReceiver : IDisposable
             EntityEvents = [],
             AreaAffects = resync.AreaAffects ?? [],
             LootAwards = resync.LootAwards ?? [],
+            ItemDropAwards = resync.ItemDropAwards ?? [],
             BrokenGoldNuggets = resync.BrokenGoldNuggets ?? [],
         };
 

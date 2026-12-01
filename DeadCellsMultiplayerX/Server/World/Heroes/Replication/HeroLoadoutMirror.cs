@@ -11,7 +11,7 @@ using DeadCellsMultiplayerX.Simulation.Loadout;
 internal sealed class HeroLoadoutMirror
 {
     private PlayerLoadout? loadout;
-    private readonly Dictionary<EquipmentSlotKey, ItemRef> pendingLoot = [];
+    private readonly Dictionary<EquipmentSlotKey, ItemRef> pendingPickups = [];
 
     public int BrutalityTier => this.loadout?.BrutalityTier ?? 0;
 
@@ -27,28 +27,28 @@ internal sealed class HeroLoadoutMirror
         }
 
         this.loadout = value;
-        foreach (var key in this.pendingLoot.Keys.ToArray())
+        foreach (var key in this.pendingPickups.Keys.ToArray())
         {
-            var expected = this.pendingLoot[key];
+            var expected = this.pendingPickups[key];
             if (value.Get(key)?.Def is { } current && current.PermanentId == expected.PermanentId
                 && current.ItemId == expected.ItemId && current.Kind == expected.Kind)
             {
-                this.pendingLoot.Remove(key);
+                this.pendingPickups.Remove(key);
             }
         }
         return true;
     }
 
-    public void RecordLootEquipment(int slot, ItemRef item)
+    public void RecordPickedUpEquipment(int slot, ItemRef item)
     {
         var category = item.Kind == (int)dc.tool.InventItemKind.Indexes.Weapon
             ? EquipmentCategory.Weapon : EquipmentCategory.Active;
-        this.pendingLoot[new EquipmentSlotKey(category, slot)] = item;
+        this.pendingPickups[new EquipmentSlotKey(category, slot)] = item;
     }
 
-    public PlayerLoadout MergeLootEquipment(PlayerLoadout uploaded)
+    public PlayerLoadout MergePickedUpEquipment(PlayerLoadout uploaded)
     {
-        if (this.pendingLoot.Count == 0)
+        if (this.pendingPickups.Count == 0)
         {
             return uploaded;
         }
@@ -62,7 +62,7 @@ internal sealed class HeroLoadoutMirror
             SurvivalTier = uploaded.SurvivalTier,
             TacticTier = uploaded.TacticTier,
         };
-        foreach (var (key, item) in this.pendingLoot)
+        foreach (var (key, item) in this.pendingPickups)
         {
             var slots = key.Category == EquipmentCategory.Weapon ? copy.Weapons : copy.Actives;
             while (slots.Count <= key.Index)
@@ -79,7 +79,7 @@ internal sealed class HeroLoadoutMirror
         int index,
         out ItemRef? item)
     {
-        if (this.pendingLoot.TryGetValue(new EquipmentSlotKey(category, index), out item))
+        if (this.pendingPickups.TryGetValue(new EquipmentSlotKey(category, index), out item))
         {
             return true;
         }

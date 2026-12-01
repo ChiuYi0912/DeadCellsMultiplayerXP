@@ -2,6 +2,7 @@ namespace DeadCellsMultiplayerX.Server.World;
 
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Contracts.Loot;
+using DeadCellsMultiplayerX.Server.World.Items;
 using DeadCellsMultiplayerX.Server.World.Loot;
 using DeadCellsMultiplayerX.Server.World.Heroes;
 using DeadCellsMultiplayerX.Server.World.Replication.Areas;
@@ -19,6 +20,7 @@ internal sealed class ServerWorld : IDisposable
     private readonly CancellationTokenSource lifetime = new();
     private readonly CancellationToken token;
     private readonly ServerLootRuntime loot;
+    private readonly ServerItemDropHandler itemDrops;
 
     public bool IsDisposed { get; private set; }
     public bool IsRunning { get; private set; }
@@ -39,30 +41,22 @@ internal sealed class ServerWorld : IDisposable
         this.Heroes = heroes;
         this.ClientFrames = new(getTime);
         this.token = this.lifetime.Token;
-        try
-        {
-            var entityHandlers = new ServerEntityHandlerRegistry();
-            entityHandlers.Register(new ServerMobEntityHandler(this.Entities));
-            entityHandlers.Register(new ServerLootEntityHandler());
-            this.loot = new ServerLootRuntime(this.Entities);
-            this.EntityBuilder = new(this.Entities, entityHandlers);
-            this.Actors = new(this.Heroes, this.ClientFrames, this.Entities, this.EntityBuilder.History,
-                getTime, () => this.ClientFrames.Epoch, this.loot);
-            this.Frames = this.Actors.CreateFrameBuilder(this.ClientFrames, this.EntityBuilder, this.AreaAffects,
-                this.loot.CollectPendingAwards, this.loot.CollectBrokenGoldNuggets);
-            // Initialize before native creation registers entities and attaches modifiers.
-            this.Frames.BeginEpoch(epoch);
-            this.Actors.BeginEpoch(epoch);
-        }
-        catch
-        {
-            // 组件或组帧器初始化失败时释放已创建的资源；Hero 组件可能尚未完成构造。
-            this.Cleanup(() => this.Actors?.Dispose(), "actor construction rollback");
-            this.Cleanup(() => this.loot?.Dispose(), "loot construction rollback");
-            this.Cleanup(this.Heroes.Dispose, "client hero construction rollback");
-            this.lifetime.Dispose();
-            throw;
-        }
+
+        var entityHandlers = new ServerEntityHandlerRegistry();
+        entityHandlers.Register(new ServerMobEntityHandler(this.Entities));
+        entityHandlers.Register(new ServerLootEntityHandler());
+        this.loot = new ServerLootRuntime(this.Entities);
+        this.itemDrops = new ServerItemDropHandler(this.Entities);
+        entityHandlers.Register(this.itemDrops);
+        this.itemDrops.RegisterHooks();
+        this.EntityBuilder = new(this.Entities, entityHandlers);
+        this.Actors = new(this.Heroes, this.ClientFrames, this.Entities, this.EntityBuilder.History,
+            getTime, () => this.ClientFrames.Epoch, this.loot, this.itemDrops);
+        this.Frames = this.Actors.CreateFrameBuilder(this.ClientFrames, this.EntityBuilder, this.AreaAffects,
+            this.loot.CollectPendingAwards, this.loot.CollectBrokenGoldNuggets, this.itemDrops.CollectPendingAwards);
+        // Initialize before native creation registers entities and attaches modifiers.
+        this.Frames.BeginEpoch(epoch);
+        this.Actors.BeginEpoch(epoch);
     }
 
     public void AddGuest(string guid, Func<ClientFrameRangeRequest, Task<ClientFrameBundle>> requestFrames)
@@ -86,7 +80,7 @@ internal sealed class ServerWorld : IDisposable
         {
             return null;
         }
-        this.loot.RegisterRoomEquipment();
+        this.itemDrops.RegisterReadyDrops();
         var now = this.getTime();
         this.ClientFrames.Tick(now);
         this.Actors.Tick(now);
@@ -110,7 +104,7 @@ internal sealed class ServerWorld : IDisposable
     public void Start()
     {
         this.VerifyActive();
-        this.loot.RegisterRoomEquipment();
+        this.itemDrops.RegisterReadyDrops();
         this.IsRunning = true;
     }
 
@@ -137,6 +131,7 @@ internal sealed class ServerWorld : IDisposable
         if (this.IsRunning && frame != null && frame.Epoch == this.Epoch)
         {
             this.loot.AcknowledgeAwards(guid, frame.AppliedLootAward);
+            this.itemDrops.AcknowledgeAwards(guid, frame.AppliedItemDropAward);
             this.ClientFrames.ReceiveClientFrame(guid, frame);
         }
 
@@ -170,6 +165,7 @@ internal sealed class ServerWorld : IDisposable
         this.Cleanup(this.lifetime.Cancel, "world cancellation");
         // 组件先完成原生清理，再解除各自的 Hook；注册表此时仍可查询。
         this.Cleanup(this.Actors.Dispose, "actor components and client heroes");
+        this.Cleanup(this.itemDrops.Dispose, "item drops");
         this.Cleanup(this.loot.Dispose, "loot");
         this.Cleanup(this.Frames.Clear, "world frame history");
         this.Cleanup(this.ClientFrames.Clear, "client frames");

@@ -21,20 +21,15 @@ internal sealed class LocalHeroState
         this.InCinematic = game?.hasCinematic() ?? false;
 
         var level = hero?._level ?? (allowLevelFallback ? game?.curLevel : null);
-        // During transitions, post-update keeps the last known level until Hero._level is ready.
+
         if (level == null)
         {
             return;
         }
         this.CurrentLevelId = level.map?.id?.ToString() ?? string.Empty;
-        try
-        {
-            this.SubLevelIndex = level.GetSubLevelIndex();
-        }
-        catch
-        {
-            this.SubLevelIndex = -1;
-        }
+
+        this.SubLevelIndex = level.GetSubLevelIndex();
+
         var levels = game?.subLevels;
         var mainLevel = levels != null && levels.length > 0 ? levels.getDyn(0) : null;
         this.InSubLevel = mainLevel != null && level != mainLevel;

@@ -1,27 +1,27 @@
-namespace DeadCellsMultiplayerX.Server.World.Loot;
+namespace DeadCellsMultiplayerX.Server.World.Replication.Entities;
 
-using DeadCellsMultiplayerX.Contracts.Loot;
+using DeadCellsMultiplayerX.Contracts.Entities;
 
 /// <summary>Retains committed rewards until the winning client acknowledges applying them.</summary>
-internal sealed class LootAwardLedger
+internal sealed class PickupAwardLedger<TReward> where TReward : class
 {
     private const int MaxPendingPerPlayer = 128;
-    private readonly Dictionary<string, List<LootAward>> pendingByPlayer = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<string, List<PickupAward<TReward>>> pendingByPlayer = [with(StringComparer.Ordinal)];
     private long nextId;
 
     public bool CanRecord(string player) => this.pendingByPlayer.GetValueOrDefault(player)?.Count is null or < MaxPendingPerPlayer;
 
-    public void Record(string player, LootPickedUpData reward)
+    public void Record(string player, TReward reward)
     {
         if (!this.pendingByPlayer.TryGetValue(player, out var pending))
         {
             pending = [];
             this.pendingByPlayer.Add(player, pending);
         }
-        pending.Add(new LootAward { Id = ++this.nextId, WinnerGuid = player, Reward = reward });
+        pending.Add(new PickupAward<TReward> { Id = ++this.nextId, WinnerGuid = player, Reward = reward });
     }
 
-    public List<LootAward> Collect() => [.. this.pendingByPlayer.Values.SelectMany(awards => awards)];
+    public List<PickupAward<TReward>> Collect() => [.. this.pendingByPlayer.Values.SelectMany(awards => awards)];
 
     public void Acknowledge(string player, long appliedAward)
     {
@@ -30,7 +30,9 @@ internal sealed class LootAwardLedger
         {
             return;
         }
-        _ = pending.RemoveAll(award => award.Id <= appliedAward);
+
+        pending.RemoveAll(award => award.Id <= appliedAward);
+
         if (pending.Count == 0)
         {
             this.pendingByPlayer.Remove(player);

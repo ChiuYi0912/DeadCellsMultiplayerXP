@@ -6,9 +6,8 @@ public static class HeroMessageIds
     public const uint SkillUse = 0x1002;
     public const uint ShieldControl = 0x1003;
     public const uint BowRelease = 0x1004;
-    public const uint LootPickup = 0x1005;
-    public const uint MobLootRequest = 0x1006;
     public const uint GoldNuggetRequest = 0x1007;
+    public const uint ItemDropPickup = 0x1008;
 
     public const uint CommandResult = 0x2001;
     public const uint WeaponExecuted = 0x2002;

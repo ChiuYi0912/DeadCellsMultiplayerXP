@@ -3,6 +3,7 @@ namespace DeadCellsMultiplayerX.Server.World.Heroes.Actions.Commands;
 using System.Diagnostics;
 using dc.pr;
 using DeadCellsMultiplayerX.Contracts.Actions;
+using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Loadout;
 using DeadCellsMultiplayerX.Contracts.Loot;
@@ -13,6 +14,7 @@ using DeadCellsMultiplayerX.Engine.Utilities;
 using DeadCellsMultiplayerX.Networking.HeroMessages;
 using DeadCellsMultiplayerX.Server.World.Heroes.Actions.Execution;
 using DeadCellsMultiplayerX.Server.World.Heroes.Replication;
+using DeadCellsMultiplayerX.Server.World.Items;
 using DeadCellsMultiplayerX.Server.World.Loot;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using DeadCellsMultiplayerX.Server.World.Replication.Frames;
@@ -30,12 +32,13 @@ internal sealed class ServerHeroMessages : IDisposable
     private readonly Func<long> clock;
     private readonly Game game;
     private readonly ServerLootRuntime loot;
+    private readonly ServerItemDropHandler itemDrops;
     private readonly HeroMessageReceiver<Context, ExecutionResult> receiver;
     private bool disposed;
 
     public ServerHeroMessages(ServerActorState actors, ServerHeroManager heroes, SpawnSynchronizer spawns,
         ClientFrameCollector frames, ServerEntityRegistry entities, ServerEntityHistory history,
-        Func<long> clock, ServerLootRuntime loot)
+        Func<long> clock, ServerLootRuntime loot, ServerItemDropHandler itemDrops)
     {
         this.actors = actors;
         this.heroes = heroes;
@@ -43,6 +46,7 @@ internal sealed class ServerHeroMessages : IDisposable
         this.frames = frames;
         this.clock = clock;
         this.loot = loot;
+        this.itemDrops = itemDrops;
         this.game = Game.Class.ME;
         this.rewind = new MobRewind(entities, history);
         this.receiver = new HeroMessageReceiver<Context, ExecutionResult>(HeroMessageProtocol.Codec,
@@ -51,8 +55,7 @@ internal sealed class ServerHeroMessages : IDisposable
         this.receiver.Bind<BowReleaseData>(this.ReleaseBow);
         this.receiver.Bind<SkillUseData>(this.ExecuteSkill);
         this.receiver.Bind<ShieldControlData>(this.ExecuteShield);
-        this.receiver.Bind<LootPickupData>(this.PickUpLoot);
-        this.receiver.Bind<MobLootRequestData>(this.RequestMobLoot);
+        this.receiver.Bind<ItemDropPickupData>(this.PickUpItemDrop);
         this.receiver.Bind<GoldNuggetRequestData>(this.BreakGoldNugget);
         this.receiver.Seal();
     }
@@ -103,7 +106,7 @@ internal sealed class ServerHeroMessages : IDisposable
                 senderGuid, command.CommandId, command.TypeId);
             result = new ExecutionResult(HeroRejection.ExecutionException);
         }
-        if (this.disposed || command.Epoch != this.actors.Epoch || (!this.heroes.TryGet(senderGuid, out var current) || !ReferenceEquals(actor, current)))
+        if (this.disposed || command.Epoch != this.actors.Epoch || !this.heroes.TryGet(senderGuid, out var current) || !ReferenceEquals(actor, current))
         {
             return;
         }
@@ -162,27 +165,23 @@ internal sealed class ServerHeroMessages : IDisposable
         return HeroRejection.None;
     }
 
-    private ExecutionResult PickUpLoot(Context context, LootPickupData data)
+    private ExecutionResult PickUpItemDrop(Context context, ItemDropPickupData data)
     {
-        SyncLootPosition(context);
-        return new ExecutionResult(this.loot.PickUp(context.Actor, context.Level, data.NetId));
+        SyncPickupPosition(context);
+        return new ExecutionResult(this.itemDrops.PickUp(context.Actor, context.Level, data));
     }
 
     private ExecutionResult BreakGoldNugget(Context context, GoldNuggetRequestData data)
     {
-        SyncLootPosition(context);
+        SyncPickupPosition(context);
         return new ExecutionResult(this.loot.BreakGoldNugget(context.Actor, context.Level, data));
     }
 
-    private static void SyncLootPosition(Context context)
+    private static void SyncPickupPosition(Context context)
     {
         var pos = context.Position;
         context.Actor.SetTransform(pos.CX, pos.CY, pos.XR, pos.XY, pos.DIR, pos.DX, pos.DY);
     }
-
-    private ExecutionResult RequestMobLoot(Context context, MobLootRequestData data)
-        => new(this.loot.HasNativeMobDrop(context.Level, data.SourceNetId)
-            ? HeroRejection.None : HeroRejection.NotReady);
 
     private ExecutionResult ExecuteWeapon(Context context, WeaponExecuteData data)
     {

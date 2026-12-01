@@ -28,9 +28,7 @@ public static class ItemCodec
         return snapshot;
     }
 
-    public static InventItem Create(
-        ItemRef snapshot,
-        InventItemKind.Indexes? forcedKind = null)
+    public static InventItem Create(ItemRef snapshot, InventItemKind.Indexes? forcedKind = null)
     {
         var kind = CreateKind(snapshot, forcedKind);
         var item = new InventItem(kind)
@@ -105,7 +103,7 @@ public static class ItemCodec
         ItemRef snapshot,
         InventItemKind.Indexes? forcedKind)
     {
-        dc.String id = snapshot.ItemId.AsHaxeString();
+        var id = snapshot.ItemId.AsHaxeString();
         var kind = forcedKind.HasValue ? (int)forcedKind.Value : snapshot.Kind;
 
         return kind switch

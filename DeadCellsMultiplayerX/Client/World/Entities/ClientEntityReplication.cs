@@ -246,7 +246,7 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IDispos
         var current = this.generation;
         var authoritative = entities.Where(entity => entity != null).Select(entity => entity.NetId).ToHashSet();
 
-        foreach (var record in this.Store.Records.Where(record => (record.Created || record.Kind == EntityKind.Loot)
+        foreach (var record in this.Store.Records.Where(record => (record.Created || record.Kind is EntityKind.Loot or EntityKind.ItemDrop)
             && !authoritative.Contains(record.NetId)).ToArray())
         {
             if (!this.IsActive(current))

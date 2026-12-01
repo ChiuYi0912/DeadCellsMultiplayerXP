@@ -11,7 +11,6 @@ using DeadCellsMultiplayerX.Client.World.Frames;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Loot;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
 using DeadCellsMultiplayerX.Engine.Adapters.Loot;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Engine.Utilities;
@@ -29,7 +28,6 @@ internal sealed partial class ClientLootReplicator(
     private readonly GuestGameSession session = session;
     private readonly ClientEntityStore store = store;
     private readonly WorldFrameHistory history = history;
-    private readonly Dictionary<uint, long> nextRequest = [];
     private readonly HashSet<GoldNuggetPosition> removedGoldNuggets = [];
     private readonly Dictionary<GoldNuggetPosition, long> nextGoldRequest = [];
     private (nint Cell, nint Hero)? confirmedCellPickup;
@@ -40,10 +38,6 @@ internal sealed partial class ClientLootReplicator(
 
     public void Start()
     {
-        this.hooks.Subscribe(
-            () => Hook_ItemDrop.onActivate += this.Hook_ItemDrop_onActivate,
-            () => Hook_ItemDrop.onActivate -= this.Hook_ItemDrop_onActivate
-        );
         this.RegisterMagnetHooks();
     }
 
@@ -79,7 +73,6 @@ internal sealed partial class ClientLootReplicator(
 
     public void Despawn(uint netId, HaxeProxyBase? native, EntityDespawnReason reason)
     {
-        this.nextRequest.Remove(netId);
         this.visuals.Remove(netId);
         if (native is Entity { destroyed: false } entity)
         {
@@ -159,7 +152,7 @@ internal sealed partial class ClientLootReplicator(
 
     private bool TryPickUpNativeLoot(Hero hero, LootPickedUpData pickup)
     {
-        if (pickup.Item != null || hero._level is not { } level
+        if (hero._level is not { } level
             || this.store.Get(pickup.NetId) is not NativePickup { destroyed: false, initDone: true } loot
             || !ReferenceEquals(loot._level, level))
         {
@@ -203,11 +196,7 @@ internal sealed partial class ClientLootReplicator(
 
     private static void GrantLootFromReceipt(Hero hero, LootPickedUpData pickup)
     {
-        if (pickup.Item != null)
-        {
-            _ = new HeroInventory(hero).EquipItem(pickup.Slot, pickup.Item);
-        }
-        else if (pickup.Gold > 0)
+        if (pickup.Gold > 0)
         {
             hero.addMoney(pickup.Gold, default);
         }
@@ -223,18 +212,6 @@ internal sealed partial class ClientLootReplicator(
 
     private bool TryGetLoot(Entity entity, out uint netId)
         => this.store.TryGetNetId(entity, out netId) && this.store.GetRecord(netId)?.Kind == EntityKind.Loot;
-
-    private void RequestPickup(Hero hero, Entity entity, uint netId)
-    {
-        var now = this.session.SyncedTimeMs;
-        if (ReferenceEquals(hero, GuestGameSession.Game?.hero)
-            && this.nextRequest.GetValueOrDefault(netId) <= now
-            && NativeLoot.IsInPickupRange(entity, hero)
-            && this.session.RecordHeroCommand(hero, new LootPickupData { NetId = netId }))
-        {
-            this.nextRequest[netId] = now + RetryMs;
-        }
-    }
 
     public void RequestGoldNugget(NativeGoldNugget nugget)
     {
@@ -252,21 +229,8 @@ internal sealed partial class ClientLootReplicator(
         }
     }
 
-    private void Hook_ItemDrop_onActivate(Hook_ItemDrop.orig_onActivate orig, ItemDrop self, Hero by, bool lp)
-    {
-        if (!this.TryGetLoot(self, out var netId))
-        {
-            orig(self, by, lp);
-        }
-        else if (!self.pickLocked && lp == self.longPressPickup && self.item.isUsefulFor(by))
-        {
-            this.RequestPickup(by, self, netId);
-        }
-    }
-
     public void OnEpochReset()
     {
-        this.nextRequest.Clear();
         this.removedGoldNuggets.Clear();
         this.nextGoldRequest.Clear();
         this.visuals.Clear();

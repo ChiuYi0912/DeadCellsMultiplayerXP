@@ -19,18 +19,10 @@ IOnLocalHeroPostUpdate
 
     public LocalHeroTracker(Func<Hero, bool> canRepairHeroTargetability)
     {
-        try
-        {
-            this.canRepairHeroTargetability = canRepairHeroTargetability
-                ?? throw new ArgumentNullException(nameof(canRepairHeroTargetability));
-            var game = Game.Class.ME;
-            this.State.Capture(game, game?.hero, allowLevelFallback: true);
-        }
-        catch
-        {
-            this.Dispose();
-            throw;
-        }
+        this.canRepairHeroTargetability = canRepairHeroTargetability
+            ?? throw new ArgumentNullException(nameof(canRepairHeroTargetability));
+        var game = Game.Class.ME;
+        this.State.Capture(game, game?.hero, allowLevelFallback: true);
     }
 
     void IOnLocalHeroInitDone.OnHeroInitDone(Hero hero)

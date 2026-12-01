@@ -10,6 +10,7 @@ internal interface IGuestFrameUploaderHost
     long SyncedTimeMs { get; }
     bool CanUploadFrames { get; }
     long AppliedLootAward { get; }
+    long AppliedItemDropAward { get; }
     IReadOnlyList<HeroCommandMessage> GetPendingCommands(long nowMs);
     Task UploadClientFrameAsync(ClientWorldFrame frame);
 }
