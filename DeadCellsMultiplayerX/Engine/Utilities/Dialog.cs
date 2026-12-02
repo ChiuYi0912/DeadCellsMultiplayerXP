@@ -1,11 +1,14 @@
 
 namespace DeadCellsMultiplayerX.Engine.Utilities;
 
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.ExceptionServices;
 using dc.hl;
 using DeadCellsMultiplayerX.Engine.Native;
 using HashlinkNET.Native.Impl;
 using HaxeProxy.Runtime;
 using ModCore.Utilities;
+using Serilog;
 
 [Flags]
 internal enum DialogFlags
@@ -33,11 +36,21 @@ internal enum DialogFlags
 
 internal static class Dialog
 {
+    private const string REPORTED_ERROR = "Reported error";
+
     public static void Show(string title, string text, DialogFlags flags = DialogFlags.Default)
         => UI.Class.dialog.Invoke(title.AsHaxeString(), text.AsHaxeString(), (int)flags);
 
     public static void ShowRaw(string title, string text, int flags)
         => UI.Class.dialog.Invoke(title.AsHaxeString(), text.AsHaxeString(), flags);
+
+    [DoesNotReturn]
+    public static void ReportError(Exception error)
+    {
+        // Keep recoverable failures on the existing exception path without opening a modal window.
+        Log.Debug(error, REPORTED_ERROR);
+        ExceptionDispatchInfo.Throw(error);
+    }
 
     public static void ReportError(string message, string title = "Uncaught Exception")
     {

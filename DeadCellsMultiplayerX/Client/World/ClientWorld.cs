@@ -78,7 +78,7 @@ internal sealed class ClientWorld : Disposable
         this.localHeroTracker = new LocalHeroTracker(session.CanRepairHeroTargetability);
         this.remoteHeroes = new RemoteHeroManager(session, this.localHeroTracker.State, localGuid, this.InterruptRemoteMobSkill,
             this.frameReceiver.History, this.frameReceiver.HeroSpawns);
-        var receiver = new HeroMessageReceiver<HeroEventMessage, bool>(HeroMessageProtocol.Codec,
+        var receiver = new HeroMessageReceiver<HeroEventMessage, bool>(HeroMessageProtocol.Catalog,
             HeroMessageDirection.ServerToClient);
         receiver.Bind<CommandResultData>(session.AcknowledgeCommand);
         receiver.Bind<WeaponExecutedData>(this.remoteHeroes.Present);

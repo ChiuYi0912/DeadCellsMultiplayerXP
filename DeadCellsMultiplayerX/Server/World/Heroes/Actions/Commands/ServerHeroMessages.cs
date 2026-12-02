@@ -49,7 +49,7 @@ internal sealed class ServerHeroMessages : IDisposable
         this.itemDrops = itemDrops;
         this.game = Game.Class.ME;
         this.rewind = new MobRewind(entities, history);
-        this.receiver = new HeroMessageReceiver<Context, ExecutionResult>(HeroMessageProtocol.Codec,
+        this.receiver = new HeroMessageReceiver<Context, ExecutionResult>(HeroMessageProtocol.Catalog,
             HeroMessageDirection.ClientToServer);
         this.receiver.Bind<WeaponExecuteData>(this.ExecuteWeapon);
         this.receiver.Bind<BowReleaseData>(this.ReleaseBow);

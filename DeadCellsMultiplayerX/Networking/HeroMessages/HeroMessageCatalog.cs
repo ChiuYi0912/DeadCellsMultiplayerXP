@@ -1,23 +1,53 @@
 namespace DeadCellsMultiplayerX.Networking.HeroMessages;
 
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Security.Cryptography;
+using System.Text;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Loot;
+using DeadCellsMultiplayerX.Engine.Utilities;
 using MessagePack;
 
 internal sealed class HeroMessageCatalog
 {
     public const int DefaultMaxPayloadBytes = 64 * 1024;
 
-    private readonly Dictionary<uint, Definition> byId = [];
-    private readonly Dictionary<Type, Definition> byType = [];
+    private const string CATALOG_NOT_SEALED = "Seal the message catalog before reading its fingerprint.";
+    private const string CATALOG_SEALED = "The message catalog is sealed.";
+    private const string EMPTY_CATALOG = "Cannot seal an empty message catalog.";
+    private const string INVALID_TYPE_ID = "The message type ID must be greater than zero.";
+    private const string INVALID_SCHEMA_VERSION = "The message schema version must be greater than zero.";
+    private const string INVALID_PAYLOAD_LIMIT = "The maximum payload size must be greater than zero.";
+    private const string INVALID_DIRECTION = "Unknown hero message direction.";
+    private const string INVALID_DELIVERY = "Unknown hero message delivery.";
+    private const string CLIENT_TIMELINE_DELIVERY = "Client commands cannot use the presentation timeline.";
+    private const string INVALID_DATA_TYPE = "Message data must be a concrete MessagePackObject type.";
+    private const string DUPLICATE_REGISTRATION = "Duplicate message registration: {0}, {1}.";
+    private const string UNREGISTERED_DATA_TYPE = "Unregistered message data type: {0}.";
+
+    private static readonly CompositeFormat DuplicateRegistrationFormat = CompositeFormat.Parse(DUPLICATE_REGISTRATION);
+    private static readonly CompositeFormat UnregisteredDataTypeFormat = CompositeFormat.Parse(UNREGISTERED_DATA_TYPE);
+
+    private readonly Dictionary<uint, HeroMessageDefinition> byId = [];
+    private readonly Dictionary<Type, HeroMessageDefinition> byType = [];
     private string? fingerprint;
 
     public bool IsSealed => this.fingerprint != null;
-    public string Fingerprint => this.fingerprint
-        ?? throw new InvalidOperationException("Seal the message catalog before reading its fingerprint.");
-    public IEnumerable<Definition> Definitions => this.byId.Values;
+    public string Fingerprint
+    {
+        get
+        {
+            if (this.fingerprint == null)
+            {
+                Dialog.ReportError(new InvalidOperationException(CATALOG_NOT_SEALED));
+            }
+
+            return this.fingerprint;
+        }
+    }
+    public IEnumerable<HeroMessageDefinition> Definitions => this.byId.Values;
 
     public static HeroMessageCatalog CreateDefault()
     {
@@ -54,35 +84,48 @@ internal sealed class HeroMessageCatalog
     {
         if (this.IsSealed)
         {
-            throw new InvalidOperationException("The message catalog is sealed.");
+            Dialog.ReportError(new InvalidOperationException(CATALOG_SEALED));
         }
 
-        ArgumentOutOfRangeException.ThrowIfZero(typeId);
-        ArgumentOutOfRangeException.ThrowIfZero(schemaVersion);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxPayloadBytes);
+        if (typeId == 0)
+        {
+            Dialog.ReportError(new ArgumentOutOfRangeException(nameof(typeId), typeId, INVALID_TYPE_ID));
+        }
+
+        if (schemaVersion == 0)
+        {
+            Dialog.ReportError(new ArgumentOutOfRangeException(nameof(schemaVersion), schemaVersion, INVALID_SCHEMA_VERSION));
+        }
+
+        if (maxPayloadBytes <= 0)
+        {
+            Dialog.ReportError(new ArgumentOutOfRangeException(nameof(maxPayloadBytes), maxPayloadBytes, INVALID_PAYLOAD_LIMIT));
+        }
+
         ValidateDirection(direction);
         if (delivery is not (HeroMessageDelivery.Immediate or HeroMessageDelivery.PresentationTimeline))
         {
-            throw new ArgumentOutOfRangeException(nameof(delivery));
+            Dialog.ReportError(new ArgumentOutOfRangeException(nameof(delivery), delivery, INVALID_DELIVERY));
         }
 
         if (direction == HeroMessageDirection.ClientToServer && delivery != HeroMessageDelivery.Immediate)
         {
-            throw new ArgumentException("Client commands cannot use the presentation timeline.", nameof(delivery));
+            Dialog.ReportError(new ArgumentException(CLIENT_TIMELINE_DELIVERY, nameof(delivery)));
         }
 
         var dataType = typeof(TData);
         if (dataType.IsAbstract || !Attribute.IsDefined(dataType, typeof(MessagePackObjectAttribute)))
         {
-            throw new ArgumentException("Message data must be a concrete MessagePackObject type.", nameof(TData));
+            Dialog.ReportError(new ArgumentException(INVALID_DATA_TYPE, nameof(TData)));
         }
 
         if (this.byId.ContainsKey(typeId) || this.byType.ContainsKey(dataType))
         {
-            throw new ArgumentException($"Duplicate message registration: {typeId}, {dataType.Name}.");
+            Dialog.ReportError(new ArgumentException(
+                string.Format(CultureInfo.InvariantCulture, DuplicateRegistrationFormat, typeId, dataType.Name)));
         }
 
-        var definition = new Definition(typeId, dataType, direction, schemaVersion, maxPayloadBytes, delivery);
+        var definition = new HeroMessageDefinition(typeId, dataType, direction, schemaVersion, maxPayloadBytes, delivery);
         this.byId.Add(typeId, definition);
         this.byType.Add(dataType, definition);
     }
@@ -96,11 +139,9 @@ internal sealed class HeroMessageCatalog
 
         if (this.byId.Count == 0)
         {
-            throw new InvalidOperationException("Cannot seal an empty message catalog.");
+            Dialog.ReportError(new InvalidOperationException(EMPTY_CATALOG));
         }
 
-        // Canonical metadata: ascending TypeId, little-endian id/version/direction/delivery/limit.
-        // CLR names are intentionally excluded; schema changes must increment SchemaVersion.
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);
         foreach (var definition in this.Definitions.OrderBy(definition => definition.TypeId))
@@ -116,35 +157,25 @@ internal sealed class HeroMessageCatalog
         this.fingerprint = Convert.ToHexString(SHA256.HashData(stream.ToArray()));
     }
 
-    public Definition Get<TData>() where TData : class
-        => this.byType.TryGetValue(typeof(TData), out var definition)
-            ? definition
-            : throw new InvalidOperationException($"Unregistered message data type: {typeof(TData).Name}.");
+    public HeroMessageDefinition Get<TData>() where TData : class
+    {
+        if (!this.byType.TryGetValue(typeof(TData), out var definition))
+        {
+            Dialog.ReportError(new InvalidOperationException(
+                string.Format(CultureInfo.InvariantCulture, UnregisteredDataTypeFormat, typeof(TData).Name)));
+        }
 
-    public Definition Get(uint typeId)
-        => this.TryGet(typeId, out var definition)
-            ? definition
-            : throw new InvalidDataException($"Unknown hero message TypeId: {typeId}.");
+        return definition;
+    }
 
-    public bool TryGet(uint typeId, out Definition definition) => this.byId.TryGetValue(typeId, out definition!);
+    public bool TryGet(uint typeId, [NotNullWhen(true)] out HeroMessageDefinition? definition)
+        => this.byId.TryGetValue(typeId, out definition);
 
     internal static void ValidateDirection(HeroMessageDirection direction)
     {
         if (direction is not (HeroMessageDirection.ClientToServer or HeroMessageDirection.ServerToClient))
         {
-            throw new ArgumentOutOfRangeException(nameof(direction));
+            Dialog.ReportError(new ArgumentOutOfRangeException(nameof(direction), direction, INVALID_DIRECTION));
         }
-    }
-
-    internal sealed class Definition(
-        uint typeId, Type dataType, HeroMessageDirection direction, ushort schemaVersion, int maxPayloadBytes,
-        HeroMessageDelivery delivery)
-    {
-        public uint TypeId { get; } = typeId;
-        public Type DataType { get; } = dataType;
-        public HeroMessageDirection Direction { get; } = direction;
-        public ushort SchemaVersion { get; } = schemaVersion;
-        public int MaxPayloadBytes { get; } = maxPayloadBytes;
-        public HeroMessageDelivery Delivery { get; } = delivery;
     }
 }

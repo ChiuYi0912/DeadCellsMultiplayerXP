@@ -11,8 +11,10 @@ using DeadCellsMultiplayerX.Engine.Adapters.Items;
 using DeadCellsMultiplayerX.Engine.Overrides;
 using DeadCellsMultiplayerX.Engine.Overrides.Weapons;
 using DeadCellsMultiplayerX.Simulation.Actions;
+using ModCore.Storage;
 
-internal sealed class ServerWeaponsManager : MultiplayerWeaponsManager
+internal sealed class ServerWeaponsManager : MultiplayerWeaponsManager,
+IHxbitSerializable<ServerWeaponsManager.IHxData>
 {
     private readonly ItemSyncOverrides<Func<Weapon, WeaponExecuteData, HeroRejection>> executionOverrides = new();
     private bool nativeDisposed;
@@ -162,4 +164,8 @@ internal sealed class ServerWeaponsManager : MultiplayerWeaponsManager
         WeaponHitFallback.HitEligibleMobs(weapon, candidates);
         return HeroRejection.None;
     }
+
+    public sealed class IHxData { }
+    IHxData IHxbitSerializable<IHxData>.GetData() => new();
+    void IHxbitSerializable<IHxData>.SetData(IHxData data) { }
 }
