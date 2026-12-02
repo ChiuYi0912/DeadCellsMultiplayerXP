@@ -10,21 +10,22 @@ using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Loot;
 using DeadCellsMultiplayerX.Engine.Adapters.Entities;
 using DeadCellsMultiplayerX.Engine.Adapters.Loot;
+using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Death;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Foundation.Lifecycle;
 using DeadCellsMultiplayerX.Server.World.Heroes;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using NativePickup = dc.en.Loot;
 using NativeGoldNugget = dc.en.inter.GoldNugget;
 
-internal sealed partial class ServerLootRuntime : IDisposable
+internal sealed partial class ServerLootRuntime : ScopedEventReceiver, IOnMobDying
 {
     private readonly ServerEntityRegistry entities;
     private readonly HookGroup hooks = new();
     private readonly NativeDropCapture<Entity> capture = new(NativeLoot.IsResource);
     private readonly HashSet<uint> claiming = [];
     private readonly PickupAwardLedger<LootPickedUpData> awards = new();
-    private bool disposed;
     private List<GoldNuggetPosition> brokenGoldNuggets = [];
 
     public ServerLootRuntime(ServerEntityRegistry entities)
@@ -35,10 +36,6 @@ internal sealed partial class ServerLootRuntime : IDisposable
             () => Hook_Level.updatedDelayedLoots -= this.Hook_Level_updatedDelayedLoots
         );
         this.capture.RegisterHooks(this.hooks);
-        this.hooks.Subscribe(
-            () => Hook_Mob.onDie += this.Hook_Mob_onDie,
-            () => Hook_Mob.onDie -= this.Hook_Mob_onDie
-        );
         this.hooks.Subscribe(
             () => Hook_Entity.destroy += this.Hook_Entity_destroy,
             () => Hook_Entity.destroy -= this.Hook_Entity_destroy
@@ -75,7 +72,7 @@ internal sealed partial class ServerLootRuntime : IDisposable
         var reward = new LootPickedUpData { NetId = netId };
         this.CollectNativeReward(game, hero, loot, data, reward);
 
-        if (this.disposed)
+        if (this.IsDisposed)
         {
             return HeroRejection.NotReady;
         }
@@ -146,7 +143,13 @@ internal sealed partial class ServerLootRuntime : IDisposable
 
     private void TrackNativeLoot(Entity entity)
     {
-        if (NativeLoot.Describe(entity) is { } data)
+        if (this.IsDisposed)
+        {
+            return;
+        }
+
+        var data = NativeLoot.Describe(entity);
+        if (data is not null)
         {
             this.Register(entity, data);
         }
@@ -155,8 +158,13 @@ internal sealed partial class ServerLootRuntime : IDisposable
     private void Hook_Level_updatedDelayedLoots(Hook_Level.orig_updatedDelayedLoots orig, Level self)
         => this.capture.Run(self, () => orig(self), this.TrackNativeLoot);
 
-    private void Hook_Mob_onDie(Hook_Mob.orig_onDie orig, Mob self)
-        => this.capture.Run(self._level, () => orig(self), this.TrackNativeLoot);
+    void IOnMobDying.OnMobDying(MobDeathContext death)
+    {
+        if (!this.IsDisposed)
+        {
+            death.CaptureResourceDrops(this.capture, this.TrackNativeLoot);
+        }
+    }
 
     private uint Register(Entity entity, LootSpawnData data, bool maySplit = true)
     {
@@ -199,13 +207,8 @@ internal sealed partial class ServerLootRuntime : IDisposable
         }
     }
 
-    public void Dispose()
+    protected override void OnDispose()
     {
-        if (this.disposed)
-        {
-            return;
-        }
-        this.disposed = true;
         this.hooks.Dispose();
         this.claiming.Clear();
         this.resourceIds.Clear();

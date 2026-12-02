@@ -7,11 +7,13 @@ using dc.pr;
 using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Engine.Adapters.Entities;
 using DeadCellsMultiplayerX.Engine.Adapters.Items;
+using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Death;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using DeadCellsMultiplayerX.Foundation.Lifecycle;
 using Hook_Mob = dc.en.Hook_Mob;
 using Mob = dc.en.Mob;
 
-internal sealed class GuestItemDropGenerationHooks(GuestGameSession session)
+internal sealed class GuestItemDropSuppression(GuestGameSession session) : ScopedEventReceiver, IOnMobDying
 {
     private readonly NativeDropCapture<ItemDrop> capture = new();
 
@@ -20,33 +22,36 @@ internal sealed class GuestItemDropGenerationHooks(GuestGameSession session)
         this.capture.RegisterHooks(hooks);
         hooks.Subscribe(
             () => Hook_Level.attachRoomLoots += this.Hook_Level_attachRoomLoots,
-            () => Hook_Level.attachRoomLoots -= this.Hook_Level_attachRoomLoots);
+            () => Hook_Level.attachRoomLoots -= this.Hook_Level_attachRoomLoots
+        );
         hooks.Subscribe(
             () => Hook_Level.initReload += this.Hook_Level_initReload,
-            () => Hook_Level.initReload -= this.Hook_Level_initReload);
-        hooks.Subscribe(
-            () => Hook_Mob.onDie += this.Hook_Mob_onDie,
-            () => Hook_Mob.onDie -= this.Hook_Mob_onDie);
+            () => Hook_Level.initReload -= this.Hook_Level_initReload
+        );
         hooks.Subscribe(
             () => Hook_Mob.dropLoot += this.Hook_Mob_dropLoot,
-            () => Hook_Mob.dropLoot -= this.Hook_Mob_dropLoot);
+            () => Hook_Mob.dropLoot -= this.Hook_Mob_dropLoot
+        );
     }
 
     private void Hook_Level_attachRoomLoots(Hook_Level.orig_attachRoomLoots orig, Level self)
     {
-        using var placements = new RoomPlacementExclusion();
-        if (!session.IsDisposed && self.map is { } map)
+        if (session.IsDisposed)
         {
-            placements.ExcludeSharedEquipment(map);
+            orig(self);
+            return;
         }
+
+        using var placements = new RoomEquipmentPlacementScope();
+        placements.RemoveSharedEquipment(self.map);
         orig(self);
     }
 
     private void Hook_Level_initReload(Hook_Level.orig_initReload orig, Level self)
     {
-        if (!session.IsDisposed && self.map is { } map)
+        if (!session.IsDisposed)
         {
-            var roomItems = new NativeRoomItemDrops(map);
+            var roomItems = new NativeRoomItemDrops(self.map);
             var saved = self.savedEntities;
             for (var i = saved.length - 1; i >= 0; i--)
             {
@@ -59,17 +64,16 @@ internal sealed class GuestItemDropGenerationHooks(GuestGameSession session)
         orig(self);
     }
 
-    private void Hook_Mob_onDie(Hook_Mob.orig_onDie orig, Mob self)
+    void IOnMobDying.OnMobDying(MobDeathContext death)
     {
-        if (session.ClientWorld?.GetMobNetId(self) is not > 0)
+        if (this.IsDisposed || session.ClientWorld?.GetMobNetId(death.Mob) is not > 0)
         {
-            orig(self);
             return;
         }
 
-        this.capture.Run(self._level, () => orig(self), drop =>
+        death.CaptureEquipmentDrops(this.capture, drop =>
         {
-            if (!session.IsDisposed && NativeItemDrop.IsSharedEquipment(drop))
+            if (!this.IsDisposed && !session.IsDisposed && NativeItemDrop.IsSharedEquipment(drop))
             {
                 drop.destroy();
             }
@@ -88,11 +92,11 @@ internal sealed class GuestItemDropGenerationHooks(GuestGameSession session)
         }
     }
 
-    private sealed class RoomPlacementExclusion : IDisposable
+    private sealed class RoomEquipmentPlacementScope : IDisposable
     {
-        private readonly List<(Room Room, ArrayObj Placements)> changedRooms = [];
+        private readonly List<(Room Room, ArrayObj Placements)> originalPlacements = [];
 
-        public void ExcludeSharedEquipment(LevelMap map)
+        public void RemoveSharedEquipment(LevelMap map)
         {
             var rooms = map.rooms;
             for (var i = 0; i < rooms.length; i++)
@@ -115,7 +119,7 @@ internal sealed class GuestItemDropGenerationHooks(GuestGameSession session)
 
                 if (remaining != null)
                 {
-                    this.changedRooms.Add((room, original));
+                    this.originalPlacements.Add((room, original));
                     room.loots = remaining;
                 }
             }
@@ -123,7 +127,7 @@ internal sealed class GuestItemDropGenerationHooks(GuestGameSession session)
 
         public void Dispose()
         {
-            foreach (var (room, original) in this.changedRooms)
+            foreach (var (room, original) in this.originalPlacements)
             {
                 room.loots = original;
             }

@@ -10,13 +10,15 @@ using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Engine.Adapters.Entities;
 using DeadCellsMultiplayerX.Engine.Adapters.Items;
+using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Death;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Foundation.Lifecycle;
 using DeadCellsMultiplayerX.Server.World.Heroes;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using MessagePack;
 
-internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : IServerEntityKindHandler, IDisposable
+internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : ScopedEventReceiver, IServerEntityKindHandler, IOnMobDying
 {
     private readonly ServerEntityRegistry entities = entities;
     private readonly HookGroup hooks = new();
@@ -24,7 +26,6 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : ISe
     private readonly Dictionary<nint, ItemDrop> pending = [];
     private readonly HashSet<uint> claimed = [];
     private readonly PickupAwardLedger<ItemDropPickedUpData> awards = new();
-    private bool disposed;
 
     public void RegisterHooks()
     {
@@ -38,9 +39,6 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : ISe
         this.hooks.Subscribe(
             () => Hook_Level.updatedDelayedLoots += this.Hook_Level_updatedDelayedLoots,
             () => Hook_Level.updatedDelayedLoots -= this.Hook_Level_updatedDelayedLoots);
-        this.hooks.Subscribe(
-            () => Hook_Mob.onDie += this.Hook_Mob_onDie,
-            () => Hook_Mob.onDie -= this.Hook_Mob_onDie);
         this.hooks.Subscribe(
             () => Hook_Entity.destroy += this.Hook_Entity_destroy,
             () => Hook_Entity.destroy -= this.Hook_Entity_destroy);
@@ -76,7 +74,13 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : ISe
 
     public void RegisterReadyDrops()
     {
-        if (this.disposed || this.pending.Count == 0 || Game.Class.ME is not { } game)
+        if (this.IsDisposed || this.pending.Count == 0)
+        {
+            return;
+        }
+
+        var game = Game.Class.ME;
+        if (game is null)
         {
             return;
         }
@@ -101,7 +105,7 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : ISe
     public HeroRejection PickUp(ServerHero actor, Level level, ItemDropPickupData request)
     {
         var netId = request.NetId;
-        if (this.disposed || !this.entities.TryGet(netId, out var entry) || entry.Kind != this.Kind
+        if (this.IsDisposed || !this.entities.TryGet(netId, out var entry) || entry.Kind != this.Kind
             || entry.Native is not ItemDrop drop || entry.Descriptor is not ItemDropSpawnData spawn)
         {
             return HeroRejection.NotReady;
@@ -142,22 +146,27 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : ISe
         {
             return HeroRejection.InvalidSlot;
         }
-        if (this.disposed)
+        if (this.IsDisposed)
         {
             return HeroRejection.NotReady;
         }
 
         var x = drop.cx;
         var y = drop.cy;
-        actor.Loadout.RecordPickedUpEquipment(slot, spawn.Item);
-        this.awards.Record(actor.OwnerGuid, new ItemDropPickedUpData { Item = spawn.Item, Slot = slot });
+        var awardId = this.awards.Record(actor.OwnerGuid, new ItemDropPickedUpData { Item = spawn.Item, Slot = slot, NetId = netId });
+        actor.Loadout.RecordPickedUpEquipment(slot, spawn.Item, awardId);
         this.entities.Remove(drop, EntityDespawnReason.PickedUp);
         if (!drop.destroyed)
         {
             drop.destroy();
         }
-        if (replaced != null && !this.disposed
-            && NativeItemDrop.Create(level, new ItemDropSpawnData { Cx = x, Cy = y, Item = replaced }) is { } replacement)
+        if (replaced is null || this.IsDisposed)
+        {
+            return HeroRejection.None;
+        }
+
+        var replacement = NativeItemDrop.Create(level, new ItemDropSpawnData { Cx = x, Cy = y, Item = replaced });
+        if (replacement is not null)
         {
             this.Register(replacement);
             replacement.onDropAsLoot();
@@ -171,7 +180,7 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : ISe
 
     private void Register(ItemDrop drop)
     {
-        if (!this.disposed && !drop.destroyed && !this.entities.TryGetNetId(drop, out _))
+        if (!this.IsDisposed && !drop.destroyed && !this.entities.TryGetNetId(drop, out _))
         {
             this.entities.Register(this.Kind, drop, NativeItemDrop.Describe(drop), drop._level);
         }
@@ -179,7 +188,7 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : ISe
 
     private void QueueDrop(ItemDrop drop)
     {
-        if (!this.disposed && NativeItemDrop.IsSharedEquipment(drop))
+        if (!this.IsDisposed && NativeItemDrop.IsSharedEquipment(drop))
         {
             drop.pickOnTouch = false;
             this.pending.TryAdd(drop.HashlinkPointer, drop);
@@ -201,7 +210,13 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : ISe
     private void Hook_Level_initReload(Hook_Level.orig_initReload orig, Level self)
     {
         orig(self);
-        if (this.disposed || self.map is not { } map)
+        if (this.IsDisposed)
+        {
+            return;
+        }
+
+        var map = self.map;
+        if (map is null)
         {
             return;
         }
@@ -219,8 +234,13 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : ISe
     private void Hook_Level_updatedDelayedLoots(Hook_Level.orig_updatedDelayedLoots orig, Level self)
         => this.capture.Run(self, () => orig(self), this.QueueDrop);
 
-    private void Hook_Mob_onDie(Hook_Mob.orig_onDie orig, Mob self)
-        => this.capture.Run(self._level, () => orig(self), this.QueueDrop);
+    void IOnMobDying.OnMobDying(MobDeathContext death)
+    {
+        if (!this.IsDisposed)
+        {
+            death.CaptureEquipmentDrops(this.capture, this.QueueDrop);
+        }
+    }
 
     private void Hook_ItemDrop_onActivate(Hook_ItemDrop.orig_onActivate orig, ItemDrop self, Hero by, bool lp)
     {
@@ -261,13 +281,8 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : ISe
         => this.entities.TryGetNetId(drop, out netId)
             && this.entities.TryGet(netId, out var entry) && entry.Kind == this.Kind;
 
-    public void Dispose()
+    protected override void OnDispose()
     {
-        if (this.disposed)
-        {
-            return;
-        }
-        this.disposed = true;
         this.hooks.Dispose();
         this.pending.Clear();
         this.claimed.Clear();

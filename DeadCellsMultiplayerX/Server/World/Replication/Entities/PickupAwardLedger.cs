@@ -11,14 +11,16 @@ internal sealed class PickupAwardLedger<TReward> where TReward : class
 
     public bool CanRecord(string player) => this.pendingByPlayer.GetValueOrDefault(player)?.Count is null or < MaxPendingPerPlayer;
 
-    public void Record(string player, TReward reward)
+    public long Record(string player, TReward reward)
     {
         if (!this.pendingByPlayer.TryGetValue(player, out var pending))
         {
             pending = [];
             this.pendingByPlayer.Add(player, pending);
         }
-        pending.Add(new PickupAward<TReward> { Id = ++this.nextId, WinnerGuid = player, Reward = reward });
+        var id = ++this.nextId;
+        pending.Add(new PickupAward<TReward> { Id = id, WinnerGuid = player, Reward = reward });
+        return id;
     }
 
     public List<PickupAward<TReward>> Collect() => [.. this.pendingByPlayer.Values.SelectMany(awards => awards)];

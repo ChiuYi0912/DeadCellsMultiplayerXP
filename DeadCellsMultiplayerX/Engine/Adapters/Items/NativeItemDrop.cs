@@ -17,10 +17,21 @@ internal static class NativeItemDrop
             && !string.IsNullOrEmpty(ItemCodec.GetItemId(item));
 
     public static bool IsSharedEquipment(ItemDrop drop)
-        => drop is { inArmory: false, item: { } item } && IsEquipment(item);
+    {
+        if (drop == null || drop.inArmory)
+        {
+            return false;
+        }
+
+        var item = drop.item;
+        return item != null && IsEquipment(item);
+    }
 
     public static bool IsDelayedEquipment(LootType? kind)
-        => kind is LootType.InvItem { Param0: { } item } && IsEquipment(item);
+    {
+        var item = (kind as LootType.InvItem)?.Param0;
+        return item != null && IsEquipment(item);
+    }
 
     public static bool IsPairedWeapon(InventItem item)
         => item.get_pairedItem() != null
@@ -58,9 +69,10 @@ internal static class NativeItemDrop
         {
             pickOnTouch = false,
         };
-        if (data.LongPressPickup is { } longPress)
+        var longPressPickup = data.LongPressPickup;
+        if (longPressPickup.HasValue)
         {
-            drop.longPressPickup = longPress;
+            drop.longPressPickup = longPressPickup.Value;
         }
         drop.init();
         return drop;

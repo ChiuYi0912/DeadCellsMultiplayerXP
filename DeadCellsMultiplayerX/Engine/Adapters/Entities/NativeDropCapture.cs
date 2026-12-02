@@ -17,27 +17,16 @@ internal sealed class NativeDropCapture<TDrop>(Predicate<TDrop>? accepts = null)
 
     public void Run(Level? level, Action generate, Action<TDrop> onCreated)
     {
-        var previous = this.activeLevel;
-        var first = this.registered.Count;
+        using var scope = this.Begin(level, onCreated);
+        generate();
+        scope.NotifyCreated();
+    }
+
+    internal Scope Begin(Level? level, Action<TDrop> onCreated)
+    {
+        var scope = new Scope(this, this.activeLevel, this.registered.Count, onCreated);
         this.activeLevel = level;
-        try
-        {
-            generate();
-            var count = this.registered.Count;
-            for (var i = first; i < count; i++)
-            {
-                var entity = this.registered[i];
-                if (!entity.destroyed && entity.initDone)
-                {
-                    onCreated(entity);
-                }
-            }
-        }
-        finally
-        {
-            this.activeLevel = previous;
-            this.registered.RemoveRange(first, this.registered.Count - first);
-        }
+        return scope;
     }
 
     private void Hook_Level_registerEntity(Hook_Level.orig_registerEntity orig, Level self, Entity entity)
@@ -46,6 +35,29 @@ internal sealed class NativeDropCapture<TDrop>(Predicate<TDrop>? accepts = null)
         if (ReferenceEquals(self, this.activeLevel) && entity is TDrop drop && (accepts == null || accepts(drop)))
         {
             this.registered.Add(drop);
+        }
+    }
+
+    internal readonly struct Scope(
+        NativeDropCapture<TDrop> owner, Level? previousLevel, int first, Action<TDrop> onCreated) : IDisposable
+    {
+        public void NotifyCreated()
+        {
+            var count = owner.registered.Count;
+            for (var i = first; i < count; i++)
+            {
+                var entity = owner.registered[i];
+                if (!entity.destroyed && entity.initDone)
+                {
+                    onCreated(entity);
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            owner.activeLevel = previousLevel;
+            owner.registered.RemoveRange(first, owner.registered.Count - first);
         }
     }
 }

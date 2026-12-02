@@ -41,12 +41,13 @@ internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger l
 
         var epoch = this.sendBuffer.Epoch;
         var capturedTimeMs = this.host.SyncedTimeMs;
+        var appliedPickupAward = this.host.AppliedItemDropAward;
         var (spawn, state) = HeroUtils.Collect(hero, this.host.LocalGuid, capturedTimeMs);
 
         // Native reads can reenter level loading. Publish only a still-current capture.
         if (!this.host.CanUploadFrames || this.disposed || this.UploadBroken
             || this.sendBuffer.Epoch != epoch || game != Game.Class.ME
-            || hero != game?.hero || hero.destroyed)
+            || hero != game?.hero || hero.destroyed || this.host.AppliedItemDropAward != appliedPickupAward)
         {
             return;
         }
@@ -58,7 +59,7 @@ internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger l
             return;
         }
 
-        var frame = this.sendBuffer.BuildFrameAndRecord(this.host.AppliedLootAward, this.host.AppliedItemDropAward);
+        var frame = this.sendBuffer.BuildFrameAndRecord(this.host.AppliedLootAward, appliedPickupAward);
         if (frame == null)
         {
             return;

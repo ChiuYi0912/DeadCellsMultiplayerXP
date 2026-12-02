@@ -50,7 +50,7 @@ internal sealed class ClientWorld : Disposable
     /// </summary>
     private readonly ClientMobReplicator remoteMobs;
     private readonly ClientLootReplicator loot;
-    private readonly ClientItemDropHandler itemDrops;
+    private readonly ClientItemDropReplicator itemDrops;
 
     /// <summary>
     /// 本地英雄状态
@@ -73,7 +73,7 @@ internal sealed class ClientWorld : Disposable
         this.frameReceiver = new WorldFrameReceiver(session, minimumEpochExclusive);
         this.entityStore = new ClientEntityStore();
         this.loot = new ClientLootReplicator(session, this.entityStore, this.frameReceiver.History);
-        this.itemDrops = new ClientItemDropHandler(session, this.entityStore);
+        this.itemDrops = new ClientItemDropReplicator(session, this.entityStore);
 
         this.localHeroTracker = new LocalHeroTracker(session.CanRepairHeroTargetability);
         this.remoteHeroes = new RemoteHeroManager(session, this.localHeroTracker.State, localGuid, this.InterruptRemoteMobSkill,
@@ -181,7 +181,7 @@ internal sealed class ClientWorld : Disposable
     internal int Epoch => this.frameReceiver.Epoch;
     internal long AppliedLootAward => this.loot.AppliedAward;
     internal long AppliedItemDropAward => this.itemDrops.AppliedAward;
-    internal IClientItemDropLookup ItemDrops => this.itemDrops;
+    internal IClientItemDropLookup ItemDrops => this.itemDrops.Lookup;
 
     /// <summary>
     /// 客户端 mob 修改器入口

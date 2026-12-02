@@ -47,7 +47,7 @@ internal sealed partial class ServerLootRuntime
         this.tickResources.AddRange(this.resourceIds);
         foreach (var netId in this.tickResources)
         {
-            if (this.disposed)
+            if (this.IsDisposed)
             {
                 return;
             }

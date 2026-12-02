@@ -34,6 +34,8 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
         /// </summary>
         public HeroSpawn? LastSpawn { get; set; }
 
+        public long LastSpawnAppliedPickupAward { get; set; }
+
         /// <summary>
         /// 静态数据版本
         /// </summary>
@@ -179,6 +181,7 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
         {
             channel.Sequencer.Reset();
             channel.Latest = null;
+            channel.LastSpawnAppliedPickupAward = 0;
             channel.LastDeliveryMs = 0;
             channel.LastSpawn = null;
             channel.SpawnVersion = 0;
@@ -262,16 +265,18 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
     /// <summary>
     /// 获取指定客户端最新的静态数据
     /// </summary>
-    public bool TryGetHeroSpawn(string guid, out HeroSpawn spawn)
+    public bool TryGetHeroSpawn(string guid, out HeroSpawn spawn, out long appliedPickupAward)
     {
         if (this.channels.TryGetValue(guid, out var channel)
             && channel.LastSpawn != null)
         {
             spawn = channel.LastSpawn;
+            appliedPickupAward = channel.LastSpawnAppliedPickupAward;
             return true;
         }
 
         spawn = null!;
+        appliedPickupAward = 0;
         return false;
     }
 
@@ -365,6 +370,7 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
         {
             if (upload.Spawn != null)
             {
+                channel.LastSpawnAppliedPickupAward = frame.AppliedItemDropAward;
                 if (channel.LastSpawn == null || !upload.Spawn.SameAs(channel.LastSpawn))
                 {
                     channel.SpawnVersion++;

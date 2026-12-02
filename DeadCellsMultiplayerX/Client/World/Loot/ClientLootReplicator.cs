@@ -3,7 +3,6 @@ namespace DeadCellsMultiplayerX.Client.World.Loot;
 using System.Diagnostics.CodeAnalysis;
 using dc;
 using dc.en;
-using dc.en.inter;
 using dc.en.loot;
 using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Client.World.Entities;
@@ -36,10 +35,7 @@ internal sealed partial class ClientLootReplicator(
 
     public EntityKind Kind => EntityKind.Loot;
 
-    public void Start()
-    {
-        this.RegisterMagnetHooks();
-    }
+    public void Start() => this.RegisterMagnetHooks();
 
     public bool TryCreate(EntitySpawn spawn, [NotNullWhen(true)] out HaxeProxyBase? native)
     {

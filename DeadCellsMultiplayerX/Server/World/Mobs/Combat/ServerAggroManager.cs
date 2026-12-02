@@ -77,6 +77,12 @@ internal sealed class ServerAggroManager : ServerActorComponent
     /// </summary>
     public void RunAsMobHero(Mob mob, Action body) => this.RunAsHero(this.ResolveMobHero(mob), body);
 
+    internal (Game? Game, Hero? Hero) ResolveMobHeroContext(Mob mob)
+    {
+        var hero = this.ResolveMobHero(mob);
+        return (this.gameProvider(), hero);
+    }
+
     /// <summary>
     /// 在指定 Hero 上下文里执行原版代码，结束后恢复全局 game.hero
     /// 同时把 viewport 临时伪装成覆盖全图：

@@ -1,14 +1,17 @@
 namespace DeadCellsMultiplayerX.Client.Integration.Hooks;
 
 using DeadCellsMultiplayerX.Engine.Adapters.Mobs;
+using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Death;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using DeadCellsMultiplayerX.Foundation.Lifecycle;
 using dc.en.inter;
 using dc.en;
 using dc.pr;
 using dc.tool.skill;
 using dc;
+using ModCore.Events;
 
-internal sealed class GuestMobHookAdapter(IGuestMobHookHost host)
+internal sealed class GuestMobHookAdapter(IGuestMobHookHost host) : ScopedEventReceiver, IOnMobDeathRequested
 {
     private readonly IGuestMobHookHost host = host;
 
@@ -17,10 +20,6 @@ internal sealed class GuestMobHookAdapter(IGuestMobHookHost host)
         group.Subscribe(
             () => Hook_Mob.aiLocked += this.Hook_Mob_aiLocked,
             () => Hook_Mob.aiLocked -= this.Hook_Mob_aiLocked);
-
-        group.Subscribe(
-            () => Hook_Mob.onDie += this.Hook_Mob_onDie,
-            () => Hook_Mob.onDie -= this.Hook_Mob_onDie);
 
         group.Subscribe(
             () => Hook_Mob.canUpdate += Hook_Mob_canUpdate,
@@ -154,13 +153,8 @@ internal sealed class GuestMobHookAdapter(IGuestMobHookHost host)
         }
     }
 
-    private void Hook_Mob_onDie(Hook_Mob.orig_onDie orig, Mob self)
-    {
-        if (!this.host.IsDeathSuppressed(self))
-        {
-            orig(self);
-        }
-    }
+    EventResult<bool> IOnMobDeathRequested.ShouldSuppressMobDeath(Mob mob)
+        => this.host.IsDeathSuppressed(mob) ? new(true) : default;
 
     private void Hook_Mob_fixedUpdate(Hook_Mob.orig_fixedUpdate orig, Mob self)
     {

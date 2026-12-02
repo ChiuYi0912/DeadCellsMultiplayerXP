@@ -255,10 +255,18 @@ internal sealed partial class GuestGameSession
         this.sessionHooks.Add(game);
         new GuestSaveHookAdapter(this).RegisterHooks(this.sessionHooks);
         game.RegisterHooks(this.sessionHooks);
-        new GuestMobHookAdapter(this).RegisterHooks(this.sessionHooks);
+        var mobs = new GuestMobHookAdapter(this);
+        this.sessionHooks.Add(mobs);
+        mobs.RegisterHooks(this.sessionHooks);
         new GuestCombatHookAdapter(this).RegisterHooks(this.sessionHooks);
-        new GuestLootGenerationHooks(this).RegisterHooks(this.sessionHooks);
-        new GuestItemDropGenerationHooks(this).RegisterHooks(this.sessionHooks);
+
+        var loot = new GuestLootGenerationHooks(this);
+        this.sessionHooks.Add(loot);
+        loot.RegisterHooks(this.sessionHooks);
+
+        var itemDrops = new GuestItemDropSuppression(this);
+        this.sessionHooks.Add(itemDrops);
+        itemDrops.RegisterHooks(this.sessionHooks);
 
         this.localActions.Init();
         this.eventsRegistered = true;

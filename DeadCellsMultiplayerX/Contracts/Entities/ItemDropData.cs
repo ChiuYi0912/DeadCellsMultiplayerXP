@@ -27,4 +27,5 @@ public sealed class ItemDropPickedUpData
 {
     [Key(0)] public ItemRef Item { get; set; } = new();
     [Key(1)] public int Slot { get; set; }
+    [Key(2)] public uint NetId { get; set; }
 }

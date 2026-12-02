@@ -2,7 +2,6 @@ namespace DeadCellsMultiplayerX.Server.World.Mobs.Behavior;
 
 using dc.en;
 using dc.pr;
-using dc.tool;
 using dc.tool._Cooldown;
 using dc.tool.atk;
 using dc.tool.skill;
@@ -40,11 +39,11 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
         this.attacks = new ServerMobAttackRouter(events: this.events);
         this.modifiers = new ServerMobModifierRegistry(entities, getEpoch, clock, heroes, this.attacks, this.events);
         new ServerMobHooks(this).RegisterHooks(this.hooks);
+        this.hooks.Add(new DeathEventReceiver(this.modifiers, entities, aggro, clock));
     }
 
     void IServerMobHookHost.RegisterMob(Mob mob, dc.level.Mob? descriptor, Level level)
         => this.entities.Register(mob, descriptor, level);
-    void IServerMobHookHost.MarkMobDead(Mob mob) => this.entities.MarkDead(mob);
     void IServerMobHookHost.UnregisterMob(Mob mob) => this.entities.Unregister(mob);
 
     public void TryAttach(Mob mob)
@@ -89,18 +88,6 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
             this.events.Clear();
             this.attacks.Clear();
         }
-    }
-
-    /// <summary>
-    /// mob 死亡：先通知修改器，再在对应 Ghost 的 Hero 上下文里执行原版死亡。
-    /// </summary>
-    public void OnMobDied(Mob mob, Action original)
-    {
-        if (!this.IsDisposed)
-        {
-            this.modifiers.DispatchMobDied(mob, this.clock());
-        }
-        this.aggro.RunAsMobHero(mob, original);
     }
 
     public void OnPreUpdate(Mob mob, Action original)

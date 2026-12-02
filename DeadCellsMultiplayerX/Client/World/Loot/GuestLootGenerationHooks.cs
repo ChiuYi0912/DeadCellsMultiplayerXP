@@ -6,21 +6,19 @@ using dc.en.inter;
 using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Engine.Adapters.Entities;
 using DeadCellsMultiplayerX.Engine.Adapters.Loot;
+using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Death;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using DeadCellsMultiplayerX.Foundation.Lifecycle;
 using NativeGoldNugget = dc.en.inter.GoldNugget;
 
 /// <summary>Suppresses local copies of replicated resources and sends gold nugget interactions to the server.</summary>
-internal sealed class GuestLootGenerationHooks(GuestGameSession session)
+internal sealed class GuestLootGenerationHooks(GuestGameSession session) : ScopedEventReceiver, IOnMobDying
 {
     private readonly NativeDropCapture<Entity> capture = new(NativeLoot.IsResource);
 
     public void RegisterHooks(HookGroup hooks)
     {
         this.capture.RegisterHooks(hooks);
-        hooks.Subscribe(
-            () => Hook_Mob.onDie += this.Hook_Mob_onDie,
-            () => Hook_Mob.onDie -= this.Hook_Mob_onDie
-        );
         hooks.Subscribe(
             () => Hook_Mob.dropLoot += this.Hook_Mob_dropLoot,
             () => Hook_Mob.dropLoot -= this.Hook_Mob_dropLoot
@@ -49,14 +47,18 @@ internal sealed class GuestLootGenerationHooks(GuestGameSession session)
         }
     }
 
-    private void Hook_Mob_onDie(Hook_Mob.orig_onDie orig, Mob self)
+    void IOnMobDying.OnMobDying(MobDeathContext death)
     {
-        if (session.ClientWorld?.GetMobNetId(self) is not > 0)
+        if (!this.IsDisposed && session.ClientWorld?.GetMobNetId(death.Mob) is > 0)
         {
-            orig(self);
-            return;
+            death.CaptureResourceDrops(this.capture, drop =>
+            {
+                if (!this.IsDisposed)
+                {
+                    drop.destroy();
+                }
+            });
         }
-        this.capture.Run(self._level, () => orig(self), static drop => drop.destroy());
     }
 
     private void Hook_Mob_dropLoot(Hook_Mob.orig_dropLoot orig, Mob self)

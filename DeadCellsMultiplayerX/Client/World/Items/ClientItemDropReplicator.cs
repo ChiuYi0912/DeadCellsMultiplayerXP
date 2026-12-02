@@ -6,46 +6,34 @@ using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Client.World.Entities;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
 using DeadCellsMultiplayerX.Engine.Adapters.Items;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using HaxeProxy.Runtime;
 using MessagePack;
 
-internal sealed partial class ClientItemDropHandler(GuestGameSession session, ClientEntityStore store)
-    : IClientEntityKindHandler, IClientItemDropLookup, IDisposable
+/// <summary>Replicates server-owned drops and delivers pickup awards to the local hero.</summary>
+internal sealed class ClientItemDropReplicator : IClientEntityKindHandler, IDisposable
 {
-    private readonly HookGroup hooks = new();
-    private readonly Dictionary<uint, long> nextRequest = [];
+    private readonly GuestGameSession session;
+    private readonly LocalHeroItemDropPickup localPickup = new();
+    private readonly ClientItemDropPickupInteraction pickupInteraction;
+
+    public ClientItemDropReplicator(GuestGameSession session, ClientEntityStore store)
+    {
+        this.session = session;
+        this.Lookup = new ClientItemDropLookup(store);
+        this.pickupInteraction = new(session, this.Lookup, this.localPickup);
+    }
 
     public EntityKind Kind => EntityKind.ItemDrop;
+    public IClientItemDropLookup Lookup { get; }
     public long AppliedAward { get; private set; }
 
-    public bool TryGetDrop(uint netId, [NotNullWhen(true)] out ItemDrop? drop)
+    public void Start()
     {
-        drop = store.GetRecord(netId) is { Kind: EntityKind.ItemDrop } record
-            ? store.GetByPointer(record.NativePointer) as ItemDrop
-            : null;
-        if (drop is { destroyed: false })
-        {
-            return true;
-        }
-        drop = null;
-        return false;
+        this.localPickup.RegisterHooks();
+        this.pickupInteraction.RegisterHooks();
     }
-
-    public bool TryGetNetId(ItemDrop drop, out uint netId)
-    {
-        if (store.TryGetNetId(drop, out netId) && store.GetRecord(netId)?.Kind == this.Kind && !drop.destroyed)
-        {
-            return true;
-        }
-        netId = 0;
-        return false;
-    }
-
-    public void Start() => this.RegisterPickupHooks();
 
     bool IClientEntityKindHandler.TryCreate(EntitySpawn spawn, [NotNullWhen(true)] out HaxeProxyBase? native)
     {
@@ -65,11 +53,7 @@ internal sealed partial class ClientItemDropHandler(GuestGameSession session, Cl
 
     void IClientEntityKindHandler.Despawn(uint netId, HaxeProxyBase? native, EntityDespawnReason reason)
     {
-        if (this.pickupMenu?.NetId == netId)
-        {
-            this.ClosePickupMenu();
-        }
-        this.nextRequest.Remove(netId);
+        this.pickupInteraction.OnDropDespawned(netId);
         if (native is ItemDrop { destroyed: false } drop)
         {
             drop.destroy();
@@ -78,11 +62,8 @@ internal sealed partial class ClientItemDropHandler(GuestGameSession session, Cl
 
     public void OnWorldFrame(WorldFrame frame, Func<uint, bool> tryRecreate)
     {
-        if (this.pickupMenu is { Menu.destroyed: true })
-        {
-            this.pickupMenu = null;
-        }
-        if (frame.ItemDropAwards is not { Count: > 0 } || GuestGameSession.Game?.hero is not { destroyed: false } hero)
+        this.pickupInteraction.ForgetClosedMenu();
+        if (frame.ItemDropAwards is not { Count: > 0 } || GuestGameSession.Game?.hero is not { destroyed: false, initDone: true } hero)
         {
             return;
         }
@@ -90,26 +71,30 @@ internal sealed partial class ClientItemDropHandler(GuestGameSession session, Cl
         foreach (var award in frame.ItemDropAwards)
         {
             if (award == null || award.Id <= this.AppliedAward || award.Reward?.Item == null
-                || !string.Equals(award.WinnerGuid, session.LocalGuid, StringComparison.Ordinal))
+                || !string.Equals(award.WinnerGuid, this.session.LocalGuid, StringComparison.Ordinal))
             {
                 continue;
             }
 
-            _ = new HeroInventory(hero).EquipItem(award.Reward.Slot, award.Reward.Item);
+            var reward = award.Reward;
+            this.Lookup.TryGetDrop(reward.NetId, out var drop);
+            if (!this.localPickup.TryReplayPickup(hero, drop, reward.Item, reward.Slot))
+            {
+                break;
+            }
             this.AppliedAward = award.Id;
         }
     }
 
     public void OnEpochReset()
     {
-        this.ClosePickupMenu();
-        this.nextRequest.Clear();
+        this.pickupInteraction.ResetPickupState();
         this.AppliedAward = 0;
     }
 
     public void Dispose()
     {
-        this.ClosePickupMenu();
-        this.hooks.Dispose();
+        this.localPickup.Dispose();
+        this.pickupInteraction.Dispose();
     }
 }

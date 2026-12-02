@@ -11,7 +11,8 @@ using DeadCellsMultiplayerX.Simulation.Loadout;
 internal sealed class HeroLoadoutMirror
 {
     private PlayerLoadout? loadout;
-    private readonly Dictionary<EquipmentSlotKey, ItemRef> pendingPickups = [];
+    private readonly Dictionary<EquipmentSlotKey, (ItemRef Item, long AwardId)> pendingPickups = [];
+    private long lastIssuedPickupAward;
 
     public int BrutalityTier => this.loadout?.BrutalityTier ?? 0;
 
@@ -19,7 +20,7 @@ internal sealed class HeroLoadoutMirror
 
     public int TacticTier => this.loadout?.TacticTier ?? 0;
 
-    public bool TrySyncLoadout(PlayerLoadout? value)
+    public bool SyncLoadout(PlayerLoadout? value, long appliedPickupAward)
     {
         if (value == null)
         {
@@ -27,23 +28,28 @@ internal sealed class HeroLoadoutMirror
         }
 
         this.loadout = value;
+        var acknowledgedAward = appliedPickupAward <= this.lastIssuedPickupAward ? appliedPickupAward : 0;
+        var releasedPickup = false;
         foreach (var key in this.pendingPickups.Keys.ToArray())
         {
-            var expected = this.pendingPickups[key];
-            if (value.Get(key)?.Def is { } current && current.PermanentId == expected.PermanentId
-                && current.ItemId == expected.ItemId && current.Kind == expected.Kind)
+            var (expected, awardId) = this.pendingPickups[key];
+            var matchesGrant = value.Get(key)?.Def is { } current && current.PermanentId == expected.PermanentId
+                && current.ItemId == expected.ItemId && current.Kind == expected.Kind;
+            if (acknowledgedAward >= awardId || matchesGrant)
             {
                 this.pendingPickups.Remove(key);
+                releasedPickup = true;
             }
         }
-        return true;
+        return releasedPickup;
     }
 
-    public void RecordPickedUpEquipment(int slot, ItemRef item)
+    public void RecordPickedUpEquipment(int slot, ItemRef item, long awardId)
     {
         var category = item.Kind == (int)dc.tool.InventItemKind.Indexes.Weapon
             ? EquipmentCategory.Weapon : EquipmentCategory.Active;
-        this.pendingPickups[new EquipmentSlotKey(category, slot)] = item;
+        this.pendingPickups[new EquipmentSlotKey(category, slot)] = (item, awardId);
+        this.lastIssuedPickupAward = awardId;
     }
 
     public PlayerLoadout MergePickedUpEquipment(PlayerLoadout uploaded)
@@ -62,14 +68,14 @@ internal sealed class HeroLoadoutMirror
             SurvivalTier = uploaded.SurvivalTier,
             TacticTier = uploaded.TacticTier,
         };
-        foreach (var (key, item) in this.pendingPickups)
+        foreach (var (key, pickup) in this.pendingPickups)
         {
             var slots = key.Category == EquipmentCategory.Weapon ? copy.Weapons : copy.Actives;
             while (slots.Count <= key.Index)
             {
                 slots.Add(new EquipmentSlot());
             }
-            slots[key.Index] = LoadoutCodec.CreateSlot(item);
+            slots[key.Index] = LoadoutCodec.CreateSlot(pickup.Item);
         }
         return copy;
     }
@@ -79,8 +85,9 @@ internal sealed class HeroLoadoutMirror
         int index,
         out ItemRef? item)
     {
-        if (this.pendingPickups.TryGetValue(new EquipmentSlotKey(category, index), out item))
+        if (this.pendingPickups.TryGetValue(new EquipmentSlotKey(category, index), out var pickup))
         {
+            item = pickup.Item;
             return true;
         }
         item = null;

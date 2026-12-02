@@ -13,13 +13,13 @@ internal sealed class SpawnSynchronizer(ClientFrameCollector frames)
             return;
         }
 
-        if (!this.frames.TryGetHeroSpawn(hero.OwnerGuid, out var spawn))
+        if (!this.frames.TryGetHeroSpawn(hero.OwnerGuid, out var spawn, out var appliedPickupAward))
         {
             return;
         }
 
         // 动作解析需要最新的装备快照；即使 spawn 已应用也要刷新镜像。
-        _ = hero.Loadout.TrySyncLoadout(spawn.Loadout);
+        var releasedPickup = hero.Loadout.SyncLoadout(spawn.Loadout, appliedPickupAward);
 
         if (spawn.Loadout != null
             && (hero.Hero.brutalityTier != spawn.Loadout.BrutalityTier
@@ -32,7 +32,7 @@ internal sealed class SpawnSynchronizer(ClientFrameCollector frames)
                 spawn.Loadout.TacticTier);
         }
 
-        if (!hero.NeedsSpawn(spawn.Version))
+        if (!hero.NeedsSpawn(spawn.Version) && !releasedPickup)
         {
             return;
         }

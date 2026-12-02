@@ -24,9 +24,6 @@ internal sealed class ServerMobHooks(IServerMobHookHost host)
             () => Hook__Mob.create += this.Hook__Mob_create,
             () => Hook__Mob.create -= this.Hook__Mob_create);
         group.Subscribe(
-            () => Hook_Mob.onDie += this.Hook_Mob_onDie,
-            () => Hook_Mob.onDie -= this.Hook_Mob_onDie);
-        group.Subscribe(
             () => Hook_Mob.preUpdate += this.Hook_Mob_preUpdate,
             () => Hook_Mob.preUpdate -= this.Hook_Mob_preUpdate);
         group.Subscribe(
@@ -88,15 +85,6 @@ internal sealed class ServerMobHooks(IServerMobHookHost host)
             }
         }
         return mob;
-    }
-
-    private void Hook_Mob_onDie(Hook_Mob.orig_onDie orig, Mob self)
-    {
-        this.host.OnMobDied(self, () => orig(self));
-        if (!this.host.IsDisposed)
-        {
-            this.host.MarkMobDead(self);
-        }
     }
 
     private void Hook_Mob_preUpdate(Hook_Mob.orig_preUpdate orig, Mob self)

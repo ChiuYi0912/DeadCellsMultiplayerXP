@@ -5,6 +5,7 @@ using dc.pr;
 using dc.shader;
 using DeadCellsMultiplayerX.Diagnostics;
 using DeadCellsMultiplayerX.Client.Integration.Events;
+using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Death;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using Hashlink.Virtuals;
 using ModCore.Events;
@@ -13,6 +14,7 @@ internal sealed partial class ClientRuntime
 {
     private void RegisterHooks(HookGroup group)
     {
+        MobDeathHooks.Register(group);
         group.Subscribe(
             () => Hook_Hero.postUpdate += Hook_Hero_postUpdate,
             () => Hook_Hero.postUpdate -= Hook_Hero_postUpdate);
