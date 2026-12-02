@@ -232,13 +232,28 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : Sco
     }
 
     private void Hook_Level_updatedDelayedLoots(Hook_Level.orig_updatedDelayedLoots orig, Level self)
-        => this.capture.Run(self, () => orig(self), this.QueueDrop);
+    {
+        if (this.capture.IsCapturing(self))
+        {
+            orig(self);
+            return;
+        }
+
+        this.capture.Run(self, () => orig(self), this.QueueDrop);
+    }
 
     void IOnMobDying.OnMobDying(MobDeathContext death)
     {
         if (!this.IsDisposed)
         {
-            death.CaptureEquipmentDrops(this.capture, this.QueueDrop);
+            death.CaptureEquipmentDrops(this.capture, drop =>
+            {
+                if (!this.IsDisposed && NativeItemDrop.IsSharedEquipment(drop))
+                {
+                    drop.pickOnTouch = false;
+                    this.Register(drop);
+                }
+            });
         }
     }
 

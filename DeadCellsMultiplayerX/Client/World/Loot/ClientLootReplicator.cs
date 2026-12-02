@@ -18,9 +18,9 @@ using MessagePack;
 using NativePickup = dc.en.Loot;
 using NativeGoldNugget = dc.en.inter.GoldNugget;
 
-internal sealed partial class ClientLootReplicator(
-    GuestGameSession session, ClientEntityStore store, WorldFrameHistory history)
-    : IClientEntityKindHandler, IDisposable
+internal sealed partial class ClientLootReplicator
+(GuestGameSession session, ClientEntityStore store, WorldFrameHistory history)
+: IClientEntityKindHandler, IDisposable
 {
     private const long RetryMs = 750;
     private readonly HookGroup hooks = new();
@@ -50,9 +50,9 @@ internal sealed partial class ClientLootReplicator(
         {
             return false;
         }
-        NativeLoot.DisableEntityPickup(entity);
-        if (entity is NativePickup pickup)
+        if (entity is NativePickup pickup && NativeLoot.IsResource(pickup))
         {
+            NativeLoot.DisableEntityPickup(pickup);
             pickup.lifeTimer = 0;
         }
         native = entity;
@@ -61,7 +61,7 @@ internal sealed partial class ClientLootReplicator(
 
     public void OnCreated(EntitySpawn spawn, HaxeProxyBase native)
     {
-        if (native is NativePickup loot)
+        if (native is NativePickup loot && NativeLoot.IsResource(loot))
         {
             this.visuals.Add(spawn.NetId, new LootVisual(loot is GenericCell cell ? cell.scale : 1));
         }
@@ -98,9 +98,9 @@ internal sealed partial class ClientLootReplicator(
             {
                 continue;
             }
-            if (this.store.Get(state.NetId) is Entity { destroyed: true })
+            if (this.visuals.ContainsKey(state.NetId) && this.store.Get(state.NetId) is Entity { destroyed: true })
             {
-                _ = tryRecreate(state.NetId);
+                tryRecreate(state.NetId);
             }
             if (this.store.Get(state.NetId) is Entity { destroyed: false } entity)
             {
@@ -207,7 +207,7 @@ internal sealed partial class ClientLootReplicator(
     }
 
     private bool TryGetLoot(Entity entity, out uint netId)
-        => this.store.TryGetNetId(entity, out netId) && this.store.GetRecord(netId)?.Kind == EntityKind.Loot;
+        => this.store.TryGetNetId(entity, out netId) && this.visuals.ContainsKey(netId);
 
     public void RequestGoldNugget(NativeGoldNugget nugget)
     {

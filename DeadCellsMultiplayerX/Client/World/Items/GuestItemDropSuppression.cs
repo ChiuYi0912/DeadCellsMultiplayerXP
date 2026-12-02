@@ -5,21 +5,13 @@ using dc.hl.types;
 using dc.level;
 using dc.pr;
 using DeadCellsMultiplayerX.Client.Session.Guest;
-using DeadCellsMultiplayerX.Engine.Adapters.Entities;
 using DeadCellsMultiplayerX.Engine.Adapters.Items;
-using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Death;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
-using DeadCellsMultiplayerX.Foundation.Lifecycle;
-using Hook_Mob = dc.en.Hook_Mob;
-using Mob = dc.en.Mob;
 
-internal sealed class GuestItemDropSuppression(GuestGameSession session) : ScopedEventReceiver, IOnMobDying
+internal sealed class GuestItemDropSuppression(GuestGameSession session)
 {
-    private readonly NativeDropCapture<ItemDrop> capture = new();
-
     public void RegisterHooks(HookGroup hooks)
     {
-        this.capture.RegisterHooks(hooks);
         hooks.Subscribe(
             () => Hook_Level.attachRoomLoots += this.Hook_Level_attachRoomLoots,
             () => Hook_Level.attachRoomLoots -= this.Hook_Level_attachRoomLoots
@@ -27,10 +19,6 @@ internal sealed class GuestItemDropSuppression(GuestGameSession session) : Scope
         hooks.Subscribe(
             () => Hook_Level.initReload += this.Hook_Level_initReload,
             () => Hook_Level.initReload -= this.Hook_Level_initReload
-        );
-        hooks.Subscribe(
-            () => Hook_Mob.dropLoot += this.Hook_Mob_dropLoot,
-            () => Hook_Mob.dropLoot -= this.Hook_Mob_dropLoot
         );
     }
 
@@ -62,34 +50,6 @@ internal sealed class GuestItemDropSuppression(GuestGameSession session) : Scope
             }
         }
         orig(self);
-    }
-
-    void IOnMobDying.OnMobDying(MobDeathContext death)
-    {
-        if (this.IsDisposed || session.ClientWorld?.GetMobNetId(death.Mob) is not > 0)
-        {
-            return;
-        }
-
-        death.CaptureEquipmentDrops(this.capture, drop =>
-        {
-            if (!this.IsDisposed && !session.IsDisposed && NativeItemDrop.IsSharedEquipment(drop))
-            {
-                drop.destroy();
-            }
-        });
-    }
-
-    private void Hook_Mob_dropLoot(Hook_Mob.orig_dropLoot orig, Mob self)
-    {
-        var level = self._level;
-        var first = level?.newLoots?.length ?? 0;
-        var replicated = session.ClientWorld?.GetMobNetId(self) is > 0;
-        orig(self);
-        if (replicated && !session.IsDisposed)
-        {
-            NativeDropQueue.RemoveMatching(level, first, NativeItemDrop.IsDelayedEquipment);
-        }
     }
 
     private sealed class RoomEquipmentPlacementScope : IDisposable

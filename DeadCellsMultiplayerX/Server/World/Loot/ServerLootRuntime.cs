@@ -19,11 +19,11 @@ using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using NativePickup = dc.en.Loot;
 using NativeGoldNugget = dc.en.inter.GoldNugget;
 
-internal sealed partial class ServerLootRuntime : ScopedEventReceiver, IOnMobDying
+internal sealed partial class ServerLootRuntime : ScopedEventReceiver, IOnMobDying, IOnExtendedMobDropCapture
 {
     private readonly ServerEntityRegistry entities;
     private readonly HookGroup hooks = new();
-    private readonly NativeDropCapture<Entity> capture = new(NativeLoot.IsResource);
+    private readonly NativeDropCapture<Entity> capture = new(static entity => entity is NativePickup or ItemDrop);
     private readonly HashSet<uint> claiming = [];
     private readonly PickupAwardLedger<LootPickedUpData> awards = new();
     private List<GoldNuggetPosition> brokenGoldNuggets = [];
@@ -54,7 +54,8 @@ internal sealed partial class ServerLootRuntime : ScopedEventReceiver, IOnMobDyi
         {
             return 0;
         }
-        this.Register(entity, NativeLoot.Describe(entity) ?? data);
+        var spawn = NativeLoot.IsResource(entity) ? NativeLoot.Describe(entity) ?? data : data;
+        this.Register(entity, spawn);
         entity.onDropAsLoot();
         return this.entities.TryGetNetId(entity, out var netId) ? netId : 0;
     }
@@ -141,7 +142,15 @@ internal sealed partial class ServerLootRuntime : ScopedEventReceiver, IOnMobDyi
             ? HeroRejection.None : HeroRejection.ExecutionFailed;
     }
 
-    private void TrackNativeLoot(Entity entity)
+    private void TrackNativeResource(Entity entity)
+    {
+        if (NativeLoot.IsResource(entity))
+        {
+            this.TrackNativeDrop(entity);
+        }
+    }
+
+    private void TrackNativeDrop(Entity entity)
     {
         if (this.IsDisposed)
         {
@@ -156,13 +165,27 @@ internal sealed partial class ServerLootRuntime : ScopedEventReceiver, IOnMobDyi
     }
 
     private void Hook_Level_updatedDelayedLoots(Hook_Level.orig_updatedDelayedLoots orig, Level self)
-        => this.capture.Run(self, () => orig(self), this.TrackNativeLoot);
+    {
+        if (this.capture.IsCapturing(self))
+        {
+            orig(self);
+            return;
+        }
+
+        this.capture.Run(self, () => orig(self), this.TrackNativeResource);
+    }
 
     void IOnMobDying.OnMobDying(MobDeathContext death)
+        => this.CaptureMobDrops(death);
+
+    void IOnExtendedMobDropCapture.OnExtendedMobDropCapture(MobDeathContext death)
+        => this.CaptureMobDrops(death);
+
+    private void CaptureMobDrops(MobDeathContext death)
     {
         if (!this.IsDisposed)
         {
-            death.CaptureResourceDrops(this.capture, this.TrackNativeLoot);
+            death.CaptureLootDrops(this.capture, this.TrackNativeDrop);
         }
     }
 
@@ -172,13 +195,17 @@ internal sealed partial class ServerLootRuntime : ScopedEventReceiver, IOnMobDyi
         {
             return existing;
         }
-        NativeLoot.DisableEntityPickup(entity);
-        if (entity is NativePickup loot && (loot.magnetedTo != null || loot.magneting))
+        var isResource = NativeLoot.IsResource(entity);
+        if (isResource)
         {
-            NativeLoot.ResetMagnet(loot, data.CellScale);
+            NativeLoot.DisableEntityPickup(entity);
+            if (entity is NativePickup loot && (loot.magnetedTo != null || loot.magneting))
+            {
+                NativeLoot.ResetMagnet(loot, data.CellScale);
+            }
         }
         var netId = this.entities.Register(EntityKind.Loot, entity, new ServerLootState(data, maySplit), entity._level);
-        if (entity is NativePickup)
+        if (isResource)
         {
             this.resourceIds.Add(netId);
         }
@@ -203,7 +230,7 @@ internal sealed partial class ServerLootRuntime : ScopedEventReceiver, IOnMobDyi
         if (level != null && !this.brokenGoldNuggets.Contains(position))
         {
             this.brokenGoldNuggets = [.. this.brokenGoldNuggets, position];
-            this.capture.Run(level, () => orig(self), this.TrackNativeLoot);
+            this.capture.Run(level, () => orig(self), this.TrackNativeResource);
         }
     }
 

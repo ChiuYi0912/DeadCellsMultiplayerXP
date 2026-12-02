@@ -22,6 +22,8 @@ internal sealed class NativeDropCapture<TDrop>(Predicate<TDrop>? accepts = null)
         scope.NotifyCreated();
     }
 
+    internal bool IsCapturing(Level level) => ReferenceEquals(this.activeLevel, level);
+
     internal Scope Begin(Level? level, Action<TDrop> onCreated)
     {
         var scope = new Scope(this, this.activeLevel, this.registered.Count, onCreated);
@@ -38,8 +40,7 @@ internal sealed class NativeDropCapture<TDrop>(Predicate<TDrop>? accepts = null)
         }
     }
 
-    internal readonly struct Scope(
-        NativeDropCapture<TDrop> owner, Level? previousLevel, int first, Action<TDrop> onCreated) : IDisposable
+    internal readonly struct Scope(NativeDropCapture<TDrop> owner, Level? previousLevel, int first, Action<TDrop> onCreated) : IDisposable
     {
         public void NotifyCreated()
         {

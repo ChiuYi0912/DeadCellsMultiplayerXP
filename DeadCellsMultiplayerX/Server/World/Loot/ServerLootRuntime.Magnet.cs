@@ -213,7 +213,7 @@ internal sealed partial class ServerLootRuntime
     }
 
     private ServerLootState? FindLootState(NativePickup loot)
-        => this.entities.TryGetNetId(loot, out var netId) && this.entities.TryGet(netId, out var entry)
+        => NativeLoot.IsResource(loot) && this.entities.TryGetNetId(loot, out var netId) && this.entities.TryGet(netId, out var entry)
             ? entry.Descriptor as ServerLootState
             : null;
 

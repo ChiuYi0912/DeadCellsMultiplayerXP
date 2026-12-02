@@ -1,14 +1,12 @@
 namespace DeadCellsMultiplayerX.Server.World.Replication.Entities.Mobs;
 
-using dc;
 using dc.hl.types;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Engine.Adapters.Items;
-using DeadCellsMultiplayerX.Engine.Adapters.Loot;
 using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
 using DeadCellsMultiplayerX.Engine.Serialization;
 using DeadCellsMultiplayerX.Engine.Utilities;
+using ModCore.Utilities;
 using EntityMob = dc.en.Mob;
 using LevelMob = dc.level.Mob;
 
@@ -57,25 +55,19 @@ internal sealed class ServerMobEntityHandler(ServerEntityRegistry registry) : IS
 
     private static byte[] SerializeSpawnDescriptor(LevelMob descriptor)
     {
-        ExcludeReplicatedDrops(descriptor.loots);
-        ExcludeReplicatedDrops(descriptor.flawlessLoots);
-
-        return GameDataSerializer.Serialize(descriptor);
-    }
-
-    private static void ExcludeReplicatedDrops(ArrayObj source)
-    {
-        var remaining = source;
-        for (var i = source.length - 1; i >= 0; i--)
+        var loot = descriptor.loots;
+        var flawlessLoot = descriptor.flawlessLoots;
+        var empty = (ArrayObj)ArrayUtils.CreateDyn().array;
+        try
         {
-            if (source.getDyn(i) is LootType kind && (NativeLoot.IsSharedDelayedDrop(kind) || NativeItemDrop.IsDelayedEquipment(kind)))
-            {
-                if (ReferenceEquals(remaining, source))
-                {
-                    remaining = source.copy();
-                }
-                remaining.splice(i, 1);
-            }
+            descriptor.loots = empty;
+            descriptor.flawlessLoots = empty;
+            return GameDataSerializer.Serialize(descriptor);
+        }
+        finally
+        {
+            descriptor.loots = loot;
+            descriptor.flawlessLoots = flawlessLoot;
         }
     }
 

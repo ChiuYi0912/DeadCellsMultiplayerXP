@@ -53,7 +53,7 @@ internal sealed class LocalHeroItemDropPickup : IDisposable
         var item = ItemCodec.Create(snapshot);
         item.posID = -1;
         // Resync can deliver the receipt after the drop has gone. The native pickup only needs a source for its effects.
-        Entity source = drop != null && ReferenceEquals(drop._level, level)
+        var source = drop != null && ReferenceEquals(drop._level, level)
             ? drop
             : new Entity { _level = level, destroyed = true, cx = hero.cx, cy = hero.cy, xr = hero.xr, yr = hero.yr };
 
@@ -83,9 +83,9 @@ internal sealed class LocalHeroItemDropPickup : IDisposable
         var current = item.kind is InventItemKind.Weapon ? self.getEquippedWeaponOn(pickup.Slot) : self.getActiveOn(pickup.Slot);
         if (current != null)
         {
-            _ = pickup.Hero.dropAndUpdateItem(current);
+            pickup.Hero.dropAndUpdateItem(current);
         }
-        _ = orig(self, item);
+        orig(self, item);
         return false;
     }
 

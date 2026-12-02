@@ -194,7 +194,6 @@ internal sealed class ClientWorld : Disposable
     internal bool IsApplyingServerAreaAffect => this.areaAffects.IsApplyingServer;
 
     internal bool IsDeathSuppressed(Mob mob) => this.remoteMobs.IsDeathSuppressed(mob);
-    internal uint GetMobNetId(Mob mob) => this.remoteMobs.GetNetId(mob);
     internal void RequestGoldNugget(dc.en.inter.GoldNugget nugget) => this.loot.RequestGoldNugget(nugget);
 
     /// <summary>

@@ -4,7 +4,7 @@ public static class ProtocolVersion
 {
     public const int Major = 4;
 
-    public const int Minor = 4;
+    public const int Minor = 5;
 
     public const uint RequiredCapabilities = (uint)(
         ProtocolCapabilities.MechanismHeroMessages
@@ -12,7 +12,8 @@ public static class ProtocolVersion
         | ProtocolCapabilities.ReliableHeroCommands
         | ProtocolCapabilities.AuthoritativeLootMagnet
         | ProtocolCapabilities.AuthoritativeRoomEquipment
-        | ProtocolCapabilities.ItemDropReplication);
+        | ProtocolCapabilities.ItemDropReplication
+        | ProtocolCapabilities.AuthoritativeMobDrops);
 
     public const uint SupportedCapabilities = (uint)(
         ProtocolCapabilities.MechanismHeroMessages
@@ -20,7 +21,8 @@ public static class ProtocolVersion
         | ProtocolCapabilities.ReliableHeroCommands
         | ProtocolCapabilities.AuthoritativeLootMagnet
         | ProtocolCapabilities.AuthoritativeRoomEquipment
-        | ProtocolCapabilities.ItemDropReplication);
+        | ProtocolCapabilities.ItemDropReplication
+        | ProtocolCapabilities.AuthoritativeMobDrops);
 
     public static string Describe()
         => $"{Major}.{Minor}";
@@ -40,4 +42,5 @@ public enum ProtocolCapabilities : uint
     AuthoritativeLootMagnet = 1u << 4,
     AuthoritativeRoomEquipment = 1u << 5,
     ItemDropReplication = 1u << 6,
+    AuthoritativeMobDrops = 1u << 7,
 }

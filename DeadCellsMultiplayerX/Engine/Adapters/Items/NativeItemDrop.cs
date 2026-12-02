@@ -1,6 +1,5 @@
 namespace DeadCellsMultiplayerX.Engine.Adapters.Items;
 
-using dc;
 using dc.en;
 using dc.en.inter;
 using dc.pr;
@@ -24,12 +23,6 @@ internal static class NativeItemDrop
         }
 
         var item = drop.item;
-        return item != null && IsEquipment(item);
-    }
-
-    public static bool IsDelayedEquipment(LootType? kind)
-    {
-        var item = (kind as LootType.InvItem)?.Param0;
         return item != null && IsEquipment(item);
     }
 

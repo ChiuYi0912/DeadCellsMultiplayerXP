@@ -24,6 +24,7 @@ internal sealed class DeathEventReceiver(
         if (!this.IsDisposed)
         {
             death.UseHeroContext(aggro.ResolveMobHeroContext(mob));
+            death.SpawnQueuedDrops();
         }
     }
 

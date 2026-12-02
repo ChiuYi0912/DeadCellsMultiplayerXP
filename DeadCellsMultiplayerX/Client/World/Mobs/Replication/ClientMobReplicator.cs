@@ -11,6 +11,7 @@ using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.EntityEvents;
 using DeadCellsMultiplayerX.Contracts.MobBehavior;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
+using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Death;
 using DeadCellsMultiplayerX.Engine.Serialization;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using HaxeProxy.Runtime;
@@ -42,7 +43,6 @@ internal sealed class ClientMobReplicator(
     private readonly HashSet<uint> confirmedDead = [];
 
     private bool loggedFirstMob;
-    private (Mob Native, uint NetId)? applyingDeath;
 
     public IEnumerable<Mob> All => this.store.Records
         .Where(record => record.Kind == EntityKind.Mob)
@@ -52,21 +52,6 @@ internal sealed class ClientMobReplicator(
     public EntityKind Kind => EntityKind.Mob;
 
     public bool IsDeathSuppressed(Mob mob) => mob != null && this.suppressedDeaths.Contains(mob);
-
-    public uint GetNetId(Mob mob)
-    {
-        if (this.store.TryGetNetId(mob, out var netId))
-        {
-            return netId;
-        }
-
-        if (this.applyingDeath is { } death && ReferenceEquals(death.Native, mob))
-        {
-            return death.NetId;
-        }
-
-        return 0;
-    }
 
     /// <inheritdoc />
     public bool TryCreate(EntitySpawn spawn, [NotNullWhen(true)] out HaxeProxyBase? native)
@@ -102,6 +87,8 @@ internal sealed class ClientMobReplicator(
             return false;
         }
 
+        descriptor.loots?.resize(0);
+        descriptor.flawlessLoots?.resize(0);
         var mob = level.attachMob(descriptor);
         if (mob == null)
         {
@@ -169,7 +156,7 @@ internal sealed class ClientMobReplicator(
                         }
                         else
                         {
-                            this.KillOnServer(mob, netId);
+                            ReplayMobDeath(mob);
                         }
                     }
                 }
@@ -273,7 +260,7 @@ internal sealed class ClientMobReplicator(
         this.loggedFirstMob = false;
     }
 
-    private void KillOnServer(Mob mob, uint netId)
+    private static void ReplayMobDeath(Mob mob)
     {
         if (mob.destroyed)
         {
@@ -283,16 +270,7 @@ internal sealed class ClientMobReplicator(
         mob.life = 0;
         if (!mob.onDieDone)
         {
-            var previous = this.applyingDeath;
-            this.applyingDeath = (mob, netId);
-            try
-            {
-                mob.onDie();
-            }
-            finally
-            {
-                this.applyingDeath = previous;
-            }
+            MobDeathHooks.InvokeNativeDeath(mob);
         }
     }
 

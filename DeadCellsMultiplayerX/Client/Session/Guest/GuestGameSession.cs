@@ -10,6 +10,7 @@ using DeadCellsMultiplayerX.Client.World;
 using DeadCellsMultiplayerX.Client.World.Heroes.Local;
 using DeadCellsMultiplayerX.Client.World.Items;
 using DeadCellsMultiplayerX.Client.World.Loot;
+using DeadCellsMultiplayerX.Client.World.Mobs;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Levels;
 using DeadCellsMultiplayerX.Contracts.Lobby;
@@ -260,13 +261,11 @@ internal sealed partial class GuestGameSession
         mobs.RegisterHooks(this.sessionHooks);
         new GuestCombatHookAdapter(this).RegisterHooks(this.sessionHooks);
 
-        var loot = new GuestLootGenerationHooks(this);
-        this.sessionHooks.Add(loot);
-        loot.RegisterHooks(this.sessionHooks);
-
-        var itemDrops = new GuestItemDropSuppression(this);
-        this.sessionHooks.Add(itemDrops);
-        itemDrops.RegisterHooks(this.sessionHooks);
+        var mobDrops = new GuestMobDropSuppression();
+        this.sessionHooks.Add(mobDrops);
+        mobDrops.RegisterHooks(this.sessionHooks);
+        new GuestGoldNuggetHooks(this).RegisterHooks(this.sessionHooks);
+        new GuestItemDropSuppression(this).RegisterHooks(this.sessionHooks);
 
         this.localActions.Init();
         this.eventsRegistered = true;
