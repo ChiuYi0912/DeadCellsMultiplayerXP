@@ -34,7 +34,7 @@ public class HeroDynamic
     /// <summary>
     /// 动画状态
     /// </summary>
-    [Key(3)] public AnimInfo Anim { get; set; } = new();
+    [Key(3)] public AnimationSnapshot? Animation { get; set; }
 
     /// <summary>
     /// 状态机数据
@@ -75,10 +75,6 @@ public class HeroDynamic
     /// 是否死亡
     /// </summary>
     [Key(12)] public bool IsDead { get; set; }
-
-    public const int MaxAnimationChanges = 8;
-
-    [Key(13)] public List<AnimInfo>? AnimationChanges { get; set; }
 
     public const uint BitAll = BitPos | BitAnim | BitAffects | BitLevel;
 

@@ -109,6 +109,7 @@ internal sealed class EntityFrameBuilder(
             var dynamicState = handler.BuildDynamic(entry, serverTimeMs);
             if (dynamicState != null)
             {
+                dynamicState.Animation = dynamicState.Animation?.CurrentOnly();
                 result.Entities.Add(dynamicState);
             }
         }

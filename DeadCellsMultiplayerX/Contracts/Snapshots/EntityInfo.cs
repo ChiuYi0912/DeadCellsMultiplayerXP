@@ -20,7 +20,6 @@ public class EntityInfo
     [Key(7)] public PosVector PosVector { get; set; } = new();
     [Key(8)] public Dictionary<int, byte[]> GlowData { get; set; } = [];
     [Key(9)] public SpriteInfo? MainSprite { get; set; }
-    [Key(10)] public AnimInfo AnimInfo { get; set; } = new();
     [Key(11)] public byte CollisionMode { get; set; } = 0;
     [Key(12)] public List<AffectEntry> HeroEffectList { get; set; } = [];
 

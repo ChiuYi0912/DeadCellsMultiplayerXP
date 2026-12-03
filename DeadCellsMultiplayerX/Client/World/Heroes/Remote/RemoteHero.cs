@@ -7,6 +7,7 @@ using DeadCellsMultiplayerX.Client.World.Frames;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
+using DeadCellsMultiplayerX.Engine.Adapters.Animation;
 using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using ModCore.Storage;
@@ -20,6 +21,7 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
     private readonly WorldFrameHistory history;
     private readonly Func<long> syncedTimeMs;
     private readonly Action<uint> interruptMobSkill;
+    private readonly SpriteAnimationPlayer animation;
     private LevelKey targetLevel;
     private bool componentsReleased;
     private bool loggedFirstTick;
@@ -35,7 +37,7 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
         this.interruptMobSkill = interruptMobSkill;
         this.CreatedLevel = LevelUtils.KeyOf(level);
         this.Motion = new RemoteHeroMotion(this);
-        this.Animation = new RemoteHeroAnimation(this);
+        this.animation = new();
         this.Appearance = new RemoteHeroAppearance(this);
         this.Actions = new RemoteHeroActions(this);
         _ = this.set_easeSpritePos(false);
@@ -47,7 +49,6 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
     public bool IsActive => !this.componentsReleased && !this.destroyed;
     public long SyncedTimeMs => this.syncedTimeMs();
     public RemoteHeroMotion Motion { get; }
-    public RemoteHeroAnimation Animation { get; }
     public RemoteHeroAppearance Appearance { get; }
     public RemoteHeroActions Actions { get; }
 
@@ -63,11 +64,11 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
 
     public override void initGfx()
     {
+        this.animation?.Reset();
         base.initGfx();
         this.spr.get_anim().removeAllStateAnims();
-        _ = this.createConfLight("Hero".AsHaxeString());
+        this.createConfLight("Hero".AsHaxeString());
 
-        this.Animation?.OnSpriteChanged();
         this.Appearance?.Invalidate();
     }
 
@@ -79,7 +80,7 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
         }
         if (this.Appearance.TryRefreshFromSpawn(spawn))
         {
-            this.Animation.OnSpriteChanged();
+            this.animation.Reset();
         }
         this.Actions.SyncLoadout(spawn.Loadout, spawn.Version);
     }
@@ -119,7 +120,7 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
             }
             this.Motion.InterpolateMotion(previous.Pos, next.Pos, alpha);
             AffectCodec.UpsertActiveAffects(this, previous.Affects, nowSec, this.cd?.baseFps ?? 60.0);
-            this.Animation.SyncAnimation(previous, next, renderTimeSec);
+            this.animation.SyncAnimation(this.spr, previous.Animation, next.Animation, renderTimeSec);
         }
         base.fixedUpdate();
     }
@@ -169,6 +170,7 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
         {
             Logger.Warning(ex, "RemoteHero component cleanup failed: {Guid}", this.Guid);
         }
+        this.animation?.Reset();
     }
 
     public override bool _isOnScreen() => true;

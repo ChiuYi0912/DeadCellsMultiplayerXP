@@ -5,6 +5,7 @@ using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Client.World.Frames;
 using DeadCellsMultiplayerX.Client.World.Mobs.Behavior;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
+using DeadCellsMultiplayerX.Engine.Adapters.Animation;
 using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
 
 /// <summary>Applies sampled motion, animation, affects and vitals; does not create, kill or repair mobs.</summary>
@@ -15,6 +16,7 @@ internal sealed class ClientMobStateApplier(
     private readonly ClientMobModifierRegistry mobModifiers = mobModifiers;
     private readonly WorldFrameHistory history = history;
     private readonly ClientMobAffectState affectState = new();
+    private readonly Dictionary<uint, SpriteAnimationPlayer> animations = [];
 
     public void InterpolateState(uint netId, Mob mob, long nowMs)
     {
@@ -49,10 +51,7 @@ internal sealed class ClientMobStateApplier(
         {
             return;
         }
-        if (!handled)
-        {
-            RemoteMobAnimator.SyncAnimation(mob, prev.Anim, next.Anim, renderTimeSec);
-        }
+        this.SyncAnimation(netId, mob, prev.Animation, next.Animation, renderTimeSec, handled);
 
         this.affectState.SyncAffectsFromSnapshot(
             netId, mob, next.Affects ?? prev.Affects, nowSec);
@@ -89,15 +88,56 @@ internal sealed class ClientMobStateApplier(
         {
             return;
         }
-        if (!handled)
-        {
-            RemoteMobAnimator.SyncAnimation(mob, dynamic.Anim, dynamic.Anim, nowSec);
-        }
+        this.SyncAnimation(dynamic.NetId, mob, null, dynamic.Animation?.CurrentOnly(), nowSec, handled);
 
         this.affectState.SyncAffectsFromSnapshot(
             dynamic.NetId, mob, dynamic.Affects, nowSec);
     }
 
-    public void Remove(uint netId) => this.affectState.Remove(netId);
-    public void Reset() => this.affectState.Reset();
+    public void Remove(uint netId)
+    {
+        this.ReleaseAnimation(netId);
+        this.affectState.Remove(netId);
+    }
+
+    public void Reset()
+    {
+        foreach (var animation in this.animations.Values)
+        {
+            animation.Reset();
+        }
+        this.animations.Clear();
+        this.affectState.Reset();
+    }
+
+    private void SyncAnimation(uint netId, Mob mob, AnimationSnapshot? previous, AnimationSnapshot? next,
+        double renderTimeSec, bool handledByModifier)
+    {
+        if (handledByModifier)
+        {
+            this.ReleaseAnimation(netId);
+            return;
+        }
+
+        if (previous == null && next == null)
+        {
+            return;
+        }
+
+        if (!this.animations.TryGetValue(netId, out var animation))
+        {
+            animation = new SpriteAnimationPlayer();
+            this.animations.Add(netId, animation);
+        }
+
+        animation.SyncAnimation(mob.spr, previous, next, renderTimeSec);
+    }
+
+    private void ReleaseAnimation(uint netId)
+    {
+        if (this.animations.Remove(netId, out var animation))
+        {
+            animation.Reset();
+        }
+    }
 }

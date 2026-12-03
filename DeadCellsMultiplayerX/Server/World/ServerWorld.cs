@@ -19,6 +19,7 @@ internal sealed class ServerWorld : IDisposable
     private readonly ILogger logger = Log.ForContext<ServerWorld>();
     private readonly CancellationTokenSource lifetime = new();
     private readonly CancellationToken token;
+    private readonly ServerMobEntityHandler mobEntities;
     private readonly ServerLootRuntime loot;
     private readonly ServerItemDropHandler itemDrops;
 
@@ -43,7 +44,8 @@ internal sealed class ServerWorld : IDisposable
         this.token = this.lifetime.Token;
 
         var entityHandlers = new ServerEntityHandlerRegistry();
-        entityHandlers.Register(new ServerMobEntityHandler(this.Entities));
+        this.mobEntities = new(getTime);
+        entityHandlers.Register(this.mobEntities);
         entityHandlers.Register(new ServerLootEntityHandler());
         this.loot = new ServerLootRuntime(this.Entities);
         this.itemDrops = new ServerItemDropHandler(this.Entities);
@@ -57,6 +59,7 @@ internal sealed class ServerWorld : IDisposable
         // Initialize before native creation registers entities and attaches modifiers.
         this.Frames.BeginEpoch(epoch);
         this.Actors.BeginEpoch(epoch);
+        this.mobEntities.RegisterHooks();
     }
 
     public void AddGuest(string guid, Func<ClientFrameRangeRequest, Task<ClientFrameBundle>> requestFrames)
@@ -165,6 +168,7 @@ internal sealed class ServerWorld : IDisposable
         this.Cleanup(this.lifetime.Cancel, "world cancellation");
         // 组件先完成原生清理，再解除各自的 Hook；注册表此时仍可查询。
         this.Cleanup(this.Actors.Dispose, "actor components and client heroes");
+        this.Cleanup(this.mobEntities.Dispose, "mob animation capture");
         this.Cleanup(this.itemDrops.Dispose, "item drops");
         this.Cleanup(this.loot.Dispose, "loot");
         this.Cleanup(this.Frames.Clear, "world frame history");

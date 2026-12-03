@@ -8,4 +8,5 @@ public enum AnimationClipOptions : byte
     PauseOnLastFrame = 2,
     StopOnLastFrame = 4,
     HoldPose = 8,
+    Paused = 16,
 }

@@ -2,9 +2,9 @@ namespace DeadCellsMultiplayerX.Contracts.Protocol;
 
 public static class ProtocolVersion
 {
-    public const int Major = 4;
+    public const int Major = 5;
 
-    public const int Minor = 5;
+    public const int Minor = 0;
 
     public const uint RequiredCapabilities = (uint)(
         ProtocolCapabilities.MechanismHeroMessages

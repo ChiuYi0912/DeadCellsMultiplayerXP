@@ -1,12 +1,11 @@
 namespace DeadCellsMultiplayerX.Client.Session.Guest;
 
 using dc.en;
-using dc.libs.heaps.slib;
 using dc.pr;
-using DeadCellsMultiplayerX.Client.World.Heroes.Local;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Diagnostics;
+using DeadCellsMultiplayerX.Engine.Adapters.Animation;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using Serilog;
@@ -15,7 +14,7 @@ using Serilog;
 internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger logger)
 {
     private readonly ClientFrameSendBuffer sendBuffer = new(host.GetPendingCommands);
-    private readonly LocalHeroAnimationCapture animations = new();
+    private readonly NativeAnimationCapture animations = new(() => host.SyncedTimeMs, () => host.CanUploadFrames);
 
     private readonly IGuestFrameUploaderHost host = host;
     private readonly ILogger logger = logger
@@ -30,18 +29,7 @@ internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger l
 
     public Task CompleteAsync() => this.uploadTask ?? Task.CompletedTask;
 
-    public void RegisterHooks(HookGroup hooks) => hooks.Subscribe(
-            () => Hook_AnimManager._update += this.Hook_AnimManager__update,
-            () => Hook_AnimManager._update -= this.Hook_AnimManager__update);
-
-    private void Hook_AnimManager__update(Hook_AnimManager.orig__update orig, AnimManager self, double dt)
-    {
-        orig(self, dt);
-        if (this.animations.Tracks(self) && !self.destroyed && !this.disposed && this.host.CanUploadFrames)
-        {
-            this.animations.Observe(self, this.host.SyncedTimeMs);
-        }
-    }
+    public void RegisterHooks(HookGroup hooks) => this.animations.RegisterHooks(hooks);
 
     /// <summary>Captures the local hero and sends at most one in-flight frame.</summary>
     public void CaptureAndUpload(Hero hero)
@@ -67,7 +55,7 @@ internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger l
         var capturedTimeMs = this.host.SyncedTimeMs;
         var appliedPickupAward = this.host.AppliedItemDropAward;
         var animation = this.animations.Capture(hero.spr, levelKey, capturedTimeMs);
-        var (spawn, state) = HeroUtils.Collect(hero, this.host.LocalGuid, capturedTimeMs, animation);
+        var (spawn, state) = HeroUtils.Collect(hero, this.host.LocalGuid, capturedTimeMs);
 
         // Native reads can reenter level loading. Publish only a still-current capture.
         if (!this.host.CanUploadFrames || this.disposed || this.UploadBroken
@@ -79,7 +67,7 @@ internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger l
             return;
         }
 
-        state.AnimationChanges = this.animations.CopyRecentChanges(capturedTimeMs);
+        state.Animation = animation;
         this.sendBuffer.StoreCapture(spawn, state, capturedTimeMs);
 
         if (this.uploadTask != null && !this.uploadTask.IsCompleted)
@@ -110,20 +98,20 @@ internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger l
     {
         if (epoch > this.sendBuffer.Epoch)
         {
-            this.animations.Reset();
+            this.animations.Clear();
         }
         this.sendBuffer.SetEpoch(epoch);
     }
 
     public void ResetLocalHeroState()
     {
-        this.animations.Reset();
+        this.animations.Clear();
         this.sendBuffer.ResetLocalHeroState();
     }
 
     public void Clear()
     {
-        this.animations.Reset();
+        this.animations.Clear();
         this.sendBuffer.Clear();
     }
 

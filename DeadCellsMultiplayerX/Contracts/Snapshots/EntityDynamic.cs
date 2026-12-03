@@ -28,7 +28,7 @@ public class EntityDynamic
     /// <summary>
     /// 动画状态
     /// </summary>
-    [Key(3)] public AnimInfo Anim { get; set; } = new();
+    [Key(3)] public AnimationSnapshot? Animation { get; set; }
 
     /// <summary>
     /// 当前生命

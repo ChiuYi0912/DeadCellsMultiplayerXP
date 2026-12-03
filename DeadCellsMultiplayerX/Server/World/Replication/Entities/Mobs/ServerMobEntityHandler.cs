@@ -3,9 +3,10 @@ namespace DeadCellsMultiplayerX.Server.World.Replication.Entities.Mobs;
 using dc.hl.types;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
+using DeadCellsMultiplayerX.Engine.Adapters.Animation;
 using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
+using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Engine.Serialization;
-using DeadCellsMultiplayerX.Engine.Utilities;
 using ModCore.Utilities;
 using EntityMob = dc.en.Mob;
 using LevelMob = dc.level.Mob;
@@ -14,11 +15,20 @@ using LevelMob = dc.level.Mob;
 /// Mob 类型的服务端采集处理器
 /// 保留原有 hxbit 关卡描述序列化与动态状态组装逻辑
 /// </summary>
-internal sealed class ServerMobEntityHandler(ServerEntityRegistry registry) : IServerEntityKindHandler
+internal sealed class ServerMobEntityHandler(Func<long> getTime) : IServerEntityKindHandler, IDisposable
 {
-    private readonly ServerEntityRegistry registry = registry;
+    private readonly NativeAnimationCapture animation = new(getTime);
+    private readonly HookGroup hooks = new();
 
     public EntityKind Kind => EntityKind.Mob;
+
+    public void RegisterHooks() => this.animation.RegisterHooks(this.hooks);
+
+    public void Dispose()
+    {
+        this.animation.Clear();
+        this.hooks.Dispose();
+    }
 
     public bool IsAlive(ServerEntityEntry entry)
         => entry.Native is EntityMob mob && !mob.destroyed;
@@ -98,9 +108,8 @@ internal sealed class ServerMobEntityHandler(ServerEntityRegistry registry) : IS
 
         if (mob.spr != null)
         {
-            var tmp = new HeroDynamic();
-            HeroUtils.FillAnimInfo(tmp, mob.spr, serverTimeMs);
-            dyn.Anim = tmp.Anim;
+            var level = new LevelKey(dyn.LevelId, dyn.SubLevelIndex);
+            dyn.Animation = this.animation.Capture(mob.spr, level, serverTimeMs);
         }
 
         return dyn;

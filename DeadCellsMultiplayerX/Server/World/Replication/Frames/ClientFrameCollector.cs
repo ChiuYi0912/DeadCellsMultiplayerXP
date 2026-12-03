@@ -429,10 +429,9 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
         GUID = source.GUID,
         ChangeMask = source.ChangeMask,
         Pos = source.Pos,
-        Anim = source.Anim,
-        AnimationChanges = includeAnimationChanges && source.AnimationChanges?.Count <= HeroDynamic.MaxAnimationChanges
-            ? source.AnimationChanges
-            : null,
+        Animation = !includeAnimationChanges || source.Animation?.Changes?.Count > AnimationSnapshot.MaxChanges
+            ? source.Animation?.CurrentOnly()
+            : source.Animation,
         Affects = source.Affects,
         Flags = source.Flags,
         LevelId = source.LevelId,

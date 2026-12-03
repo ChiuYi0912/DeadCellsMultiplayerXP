@@ -1,71 +1,51 @@
-namespace DeadCellsMultiplayerX.Client.World.Heroes.Local;
+namespace DeadCellsMultiplayerX.Engine.Adapters.Animation;
 
 using dc.libs.heaps.slib;
 using dc.libs.heaps.slib._AnimManager;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 
-/// <summary>Samples native sprite playback and retains recent transitions for frame upload.</summary>
-internal sealed class LocalHeroAnimationCapture
+/// <summary>Samples native sprite playback and retains recent clip starts for the network frame.</summary>
+internal sealed class SpriteAnimationCapture(HSprite sprite)
 {
     private const long CHANGE_RETENTION_MS = 300;
 
-    private readonly List<AnimInfo> changes = [];
-    private HSprite? sprite;
+    private readonly List<AnimationSample> changes = [];
     private LevelKey level;
-    private nint managerPointer;
     private nint instancePointer;
     private string group = string.Empty;
     private long playbackId;
-    private long startedAt;
+    private long lastSampleTime;
     private int sequenceStart = -1;
     private int sequenceEnd = -1;
 
-    public bool Tracks(AnimManager manager) => this.managerPointer == manager.HashlinkPointer;
-
-    public AnimInfo Capture(HSprite sprite, LevelKey level, long nowMs)
+    public AnimationSnapshot Capture(AnimManager manager, LevelKey level, long nowMs, ref long lastPlaybackId)
     {
-        var manager = sprite.get_anim();
-        if (this.level != level || this.managerPointer != manager.HashlinkPointer)
+        if (this.level != level)
         {
-            this.Reset();
-            this.sprite = sprite;
             this.level = level;
-            this.managerPointer = manager.HashlinkPointer;
+            this.instancePointer = 0;
+            this.group = string.Empty;
+            this.changes.Clear();
         }
 
-        return this.Read(sprite, manager, nowMs, captureSnapshot: true)!;
-    }
-
-    public void Observe(AnimManager manager, long nowMs)
-    {
-        if (this.managerPointer == manager.HashlinkPointer && this.sprite != null)
-        {
-            this.Read(this.sprite, manager, nowMs, captureSnapshot: false);
-        }
-    }
-
-    public List<AnimInfo>? CopyRecentChanges(long nowMs)
-    {
-        while (this.changes.Count > 0 && nowMs - this.changes[0].StartTime > CHANGE_RETENTION_MS)
+        var current = this.Read(manager, nowMs, captureSnapshot: true, ref lastPlaybackId)!;
+        while (this.changes.Count > 0 && current.SampleTimeMs - this.changes[0].SampleTimeMs > CHANGE_RETENTION_MS)
         {
             this.changes.RemoveAt(0);
         }
 
-        return this.changes.Count == 0 ? null : [.. this.changes];
+        return new AnimationSnapshot
+        {
+            Current = current,
+            Changes = this.changes.Count == 0 ? null : [.. this.changes],
+        };
     }
 
-    public void Reset()
-    {
-        this.sprite = null;
-        this.level = default;
-        this.managerPointer = 0;
-        this.instancePointer = 0;
-        this.group = string.Empty;
-        this.changes.Clear();
-    }
+    public void Observe(AnimManager manager, long nowMs, ref long lastPlaybackId)
+        => this.Read(manager, nowMs, captureSnapshot: false, ref lastPlaybackId);
 
-    private AnimInfo? Read(HSprite sprite, AnimManager manager, long nowMs, bool captureSnapshot)
+    private AnimationSample? Read(AnimManager manager, long nowMs, bool captureSnapshot, ref long lastPlaybackId)
     {
         var stack = manager.stack;
         var current = stack != null && stack.length > 0 ? stack.getDyn(0) as AnimInstance : null;
@@ -76,13 +56,12 @@ internal sealed class LocalHeroAnimationCapture
         }
 
         var group = (current?.group ?? sprite.groupName)?.ToString() ?? string.Empty;
-        var changed = pointer != this.instancePointer || group != this.group;
+        var changed = this.playbackId == 0 || pointer != this.instancePointer || group != this.group;
         if (changed)
         {
             this.instancePointer = pointer;
             this.group = group;
-            this.playbackId++;
-            this.startedAt = Math.Max(nowMs, this.startedAt);
+            this.playbackId = ++lastPlaybackId;
             (this.sequenceStart, this.sequenceEnd) = GetCustomSequence(sprite, current);
         }
         else if (!captureSnapshot)
@@ -103,6 +82,10 @@ internal sealed class LocalHeroAnimationCapture
         {
             flags |= AnimationClipOptions.StopOnLastFrame;
         }
+        if (current == null || current.paused)
+        {
+            flags |= AnimationClipOptions.Paused;
+        }
 
         var cursor = current?.animCursor ?? 0;
         var frameProgress = current?.curFrameCpt ?? 0;
@@ -113,31 +96,27 @@ internal sealed class LocalHeroAnimationCapture
             frameProgress = 0;
         }
 
-        var sample = new AnimInfo
+        this.lastSampleTime = Math.Max(nowMs, this.lastSampleTime);
+        var sample = new AnimationSample
         {
+            PlaybackId = this.playbackId,
+            SampleTimeMs = this.lastSampleTime,
             GroupName = group,
-            StartTime = this.startedAt,
             Frame = sprite.frame,
-            AnimCursor = cursor,
+            Cursor = cursor,
+            FrameProgress = frameProgress,
             Speed = (current?.speed ?? 1) * manager.genSpeed,
             Plays = Math.Max(current?.plays ?? 0, 0),
-            Paused = current?.paused ?? true,
             PlayDuration = current?.playDuration ?? -1,
-            Playback = new AnimationPlaybackState
-            {
-                Id = this.playbackId,
-                SampleTimeMs = Math.Max(nowMs, this.startedAt),
-                FrameProgress = frameProgress,
-                StopFrame = current?.stopFrame ?? -1,
-                Options = flags,
-                SequenceStart = this.sequenceStart,
-                SequenceEnd = this.sequenceEnd,
-            },
+            StopFrame = current?.stopFrame ?? -1,
+            Options = flags,
+            SequenceStart = this.sequenceStart,
+            SequenceEnd = this.sequenceEnd,
         };
 
         if (changed)
         {
-            if (this.changes.Count == HeroDynamic.MaxAnimationChanges)
+            if (this.changes.Count == AnimationSnapshot.MaxChanges)
             {
                 this.changes.RemoveAt(0);
             }
