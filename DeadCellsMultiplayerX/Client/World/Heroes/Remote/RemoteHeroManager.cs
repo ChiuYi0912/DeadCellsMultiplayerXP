@@ -11,8 +11,14 @@ using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Foundation.Lifecycle;
 
 /// <summary>Reconciles remote actors; each actor owns all of its presentation resources.</summary>
-internal sealed class RemoteHeroManager(GuestGameSession session, LocalHeroState localHero,
-    string localGuid, Action<uint> interruptMobSkill, WorldFrameHistory history, HeroSpawnCache heroSpawns) : DisposableEventReceiver, IOnLocalHeroInitDone
+internal sealed class RemoteHeroManager(
+    GuestGameSession session,
+    LocalHeroState localHero,
+    string localGuid,
+    Action<uint> interruptMobSkill,
+    WorldFrameHistory history,
+    HeroSpawnCache heroSpawns)
+    : DisposableEventReceiver, IClientWorldComponent, IOnLocalHeroInitDone
 {
     private readonly Dictionary<string, RemoteHero> heroes = [];
     private readonly HashSet<string> missingSpawnLogged = [];
@@ -31,7 +37,7 @@ internal sealed class RemoteHeroManager(GuestGameSession session, LocalHeroState
     private int LocalSubLevel => localHero.SubLevelIndex;
     private LevelKey LocalLevel => LevelKey.Make(this.LocalLevelId, this.LocalSubLevel);
 
-    public void OnWorldFrame(WorldFrame frame)
+    void IClientWorldComponent.OnWorldFrame(WorldFrame frame)
     {
         if (this.IsDisposed || this.clearing || frame == null)
         {
@@ -132,7 +138,7 @@ internal sealed class RemoteHeroManager(GuestGameSession session, LocalHeroState
         }
     }
 
-    public void UpdateActionProxies()
+    void IClientWorldComponent.TickBeforeFrameReceiver(long nowMs)
     {
         if (this.IsDisposed || this.clearing)
         {

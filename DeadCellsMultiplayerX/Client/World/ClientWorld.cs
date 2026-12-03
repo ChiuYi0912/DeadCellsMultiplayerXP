@@ -24,59 +24,36 @@ using DeadCellsMultiplayerX.Networking.HeroMessages;
 /// </summary>
 internal sealed class ClientWorld : Disposable
 {
-    /// <summary>
-    /// 接收、补帧与重同步；缓存数据后交付有序世界帧
-    /// </summary>
+    private readonly int gameThreadId = Environment.CurrentManagedThreadId;
+    private readonly List<IClientWorldComponent?> components = [];
+    private int dispatchDepth;
+    private int dispatchComponentCount;
+    private bool hasRemovedComponents;
+    private bool started;
+
     private readonly WorldFrameReceiver frameReceiver;
-
-
-    /// <summary>
-    /// 远程英雄管理器，负责维护其他玩家的显示实体
-    /// </summary>
     private readonly RemoteHeroManager remoteHeroes;
-
-    /// <summary>
-    /// 通用实体存储
-    /// </summary>
     private readonly ClientEntityStore entityStore;
-
-    /// <summary>
-    /// 通用实体帧管线
-    /// </summary>
     private readonly ClientEntityReplication entityReplication;
 
-    /// <summary>
-    /// Mob 同步装置，负责服务端怪物的生成、状态同步与销毁
-    /// </summary>
     private readonly ClientMobReplicator remoteMobs;
     private readonly ClientLootReplicator loot;
     private readonly ClientItemDropReplicator itemDrops;
 
-    /// <summary>
-    /// 本地英雄状态
-    /// </summary>
     private readonly LocalHeroTracker localHeroTracker;
-
-    /// <summary>
-    /// 远端动作结果的去重与延迟派发；实体及代理归 RemoteHero 所有
-    /// </summary>
     private readonly HeroActionReplay actionReplay;
-
-    /// <summary>
-    /// 服务端权威的动态关卡区域镜像
-    /// </summary>
     private readonly ClientAreaAffectState areaAffects;
-    private bool started;
 
     public ClientWorld(GuestGameSession session, string localGuid, int minimumEpochExclusive = -1)
     {
-        this.frameReceiver = new WorldFrameReceiver(session, minimumEpochExclusive);
+        this.frameReceiver = new WorldFrameReceiver(session, this.DispatchWorldFrame, minimumEpochExclusive);
         this.entityStore = new ClientEntityStore();
         this.loot = new ClientLootReplicator(session, this.entityStore, this.frameReceiver.History);
         this.itemDrops = new ClientItemDropReplicator(session, this.entityStore);
 
         this.localHeroTracker = new LocalHeroTracker(session.CanRepairHeroTargetability);
-        this.remoteHeroes = new RemoteHeroManager(session, this.localHeroTracker.State, localGuid, this.InterruptRemoteMobSkill,
+        this.remoteHeroes = new RemoteHeroManager(
+            session, this.localHeroTracker.State, localGuid, this.InterruptRemoteMobSkill,
             this.frameReceiver.History, this.frameReceiver.HeroSpawns);
         var receiver = new HeroMessageReceiver<HeroEventMessage, bool>(HeroMessageProtocol.Catalog,
             HeroMessageDirection.ServerToClient);
@@ -101,12 +78,61 @@ internal sealed class ClientWorld : Disposable
 
         this.areaAffects = new ClientAreaAffectState(session);
 
-        this.frameReceiver.FrameDelivered += this.OnWorldFrameDelivered;
+        this.Register(this.remoteHeroes);
+        this.Register(this.areaAffects);
+        this.Register(this.actionReplay);
+        this.Register(this.entityReplication);
+
         this.frameReceiver.BaselineDelivered += this.OnBaselineDelivered;
     }
 
     /// <summary>Raised after a baseline has been applied to this world's components.</summary>
     public event Action<ClientWorld, int>? BaselineApplied;
+
+    /// <summary>按实例注册组件。新组件从下一次最外层分发起生效。</summary>
+    public void Register(IClientWorldComponent component)
+    {
+        this.VerifyGameThread();
+        ObjectDisposedException.ThrowIf(this.IsDisposed, this);
+
+        foreach (var registered in this.components)
+        {
+            if (ReferenceEquals(registered, component))
+            {
+                return;
+            }
+        }
+
+        this.components.Add(component);
+    }
+
+    /// <summary>立即停止分发给该实例。组件资源由其所有者释放。</summary>
+    public bool Unregister(IClientWorldComponent component)
+    {
+        this.VerifyGameThread();
+
+        for (var index = 0; index < this.components.Count; index++)
+        {
+            if (!ReferenceEquals(this.components[index], component))
+            {
+                continue;
+            }
+
+            if (this.dispatchDepth == 0)
+            {
+                this.components.RemoveAt(index);
+            }
+            else
+            {
+                this.components[index] = null;
+                this.hasRemovedComponents = true;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
 
     /// <summary>The owner must publish this world before starting network delivery.</summary>
     public void Start()
@@ -157,22 +183,21 @@ internal sealed class ClientWorld : Disposable
         {
             return;
         }
-        this.remoteHeroes.UpdateActionProxies();
-        if (this.IsDisposed)
+
+        this.BeginComponentDispatch();
+        try
         {
-            return;
+            this.DispatchComponents(nowMs, static (component, nowMs) => component.TickBeforeFrameReceiver(nowMs));
+            if (!this.IsDisposed)
+            {
+                this.frameReceiver.Tick(nowMs);
+                this.DispatchComponents(nowMs, static (component, nowMs) => component.TickAfterFrameReceiver(nowMs));
+            }
         }
-        this.actionReplay.Tick(nowMs);
-        if (this.IsDisposed)
+        finally
         {
-            return;
+            this.EndComponentDispatch();
         }
-        this.frameReceiver.Tick(nowMs);
-        if (this.IsDisposed)
-        {
-            return;
-        }
-        this.entityReplication.Tick(nowMs);
     }
 
     /// <summary>
@@ -261,38 +286,60 @@ internal sealed class ClientWorld : Disposable
             local.IsAlive);
     }
 
-    /// <summary>
-    /// 将有序世界帧分发给客户端世界组件
-    /// </summary>
-    private void OnWorldFrameDelivered(WorldFrame frame)
+    private void DispatchWorldFrame(WorldFrame frame)
     {
-        if (this.IsDisposed)
+        this.BeginComponentDispatch();
+        try
         {
-            return;
+            this.DispatchComponents(frame, static (component, frame) => component.OnBeforeWorldFrame(frame));
+            this.DispatchComponents(frame, static (component, frame) => component.OnWorldFrame(frame));
         }
-        // 确认不等待视觉重放；补发帧同样经过时间线后到达这里。
-        this.actionReplay.DispatchImmediateHeroMessages(frame);
-        if (this.IsDisposed)
+        finally
         {
-            return;
+            this.EndComponentDispatch();
         }
-        this.actionReplay.BeginFrame(frame);
-        this.remoteHeroes.OnWorldFrame(frame);
-        if (this.IsDisposed)
+    }
+
+    private void BeginComponentDispatch()
+    {
+        this.VerifyGameThread();
+        if (this.dispatchDepth == 0)
         {
-            return;
+            // Tick 内交付的帧继承本次 Tick 开始时的组件范围。
+            this.dispatchComponentCount = this.components.Count;
         }
-        this.areaAffects.OnWorldFrame(frame);
-        if (this.IsDisposed)
+
+        this.dispatchDepth++;
+    }
+
+    private void DispatchComponents<T>(T argument, Action<IClientWorldComponent, T> callback)
+    {
+        for (var index = 0; index < this.dispatchComponentCount && !this.IsDisposed; index++)
         {
-            return;
+            var component = this.components[index];
+            if (component != null)
+            {
+                callback(component, argument);
+            }
         }
-        this.actionReplay.OnWorldFrame(frame);
-        if (this.IsDisposed)
+    }
+
+    private void EndComponentDispatch()
+    {
+        this.dispatchDepth--;
+        if (this.dispatchDepth == 0 && this.hasRemovedComponents)
         {
-            return;
+            this.components.RemoveAll(static component => component == null);
+            this.hasRemovedComponents = false;
         }
-        this.entityReplication.OnWorldFrame(frame);
+    }
+
+    private void VerifyGameThread()
+    {
+        if (Environment.CurrentManagedThreadId != this.gameThreadId)
+        {
+            throw new InvalidOperationException("Client world components must be accessed on the game thread.");
+        }
     }
 
     private void OnBaselineDelivered(int epoch)
@@ -305,8 +352,8 @@ internal sealed class ClientWorld : Disposable
 
     protected override void MyDispose()
     {
+        this.components.Clear();
         this.BaselineApplied = null;
-        this.frameReceiver?.FrameDelivered -= this.OnWorldFrameDelivered;
         this.frameReceiver?.BaselineDelivered -= this.OnBaselineDelivered;
         this.DisposeSafely(this.frameReceiver, "world frame receiver");
         if (this.remoteHeroes != null && this.actionReplay != null)

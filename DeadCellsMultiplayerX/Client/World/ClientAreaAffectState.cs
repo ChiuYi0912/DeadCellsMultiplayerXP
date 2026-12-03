@@ -13,7 +13,7 @@ using Serilog;
 /// <summary>
 /// 客户端动态 LevelAreaAffect 快照镜像
 /// </summary>
-internal sealed class ClientAreaAffectState(GuestGameSession session) : IDisposable
+internal sealed class ClientAreaAffectState(GuestGameSession session) : IClientWorldComponent
 {
     private const int MAX_ENTRIES = 512;
     private const double AREA_FPS = 60.0;
@@ -38,7 +38,7 @@ internal sealed class ClientAreaAffectState(GuestGameSession session) : IDisposa
     /// <summary>
     /// 应用世界帧中的服务端区域快照
     /// </summary>
-    public void OnWorldFrame(WorldFrame frame)
+    void IClientWorldComponent.OnWorldFrame(WorldFrame frame)
     {
         if (this.disposed || frame == null)
         {

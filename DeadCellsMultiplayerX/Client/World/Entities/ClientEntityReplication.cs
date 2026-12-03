@@ -10,7 +10,7 @@ using HaxeProxy.Runtime;
 /// Owns entity lifetimes: spawn, retry, native replacement, reconciliation and cleanup.
 /// Kind handlers supply native behavior; the store only maintains indexes.
 /// </summary>
-internal sealed class ClientEntityReplication(ClientEntityStore store) : IDisposable
+internal sealed class ClientEntityReplication(ClientEntityStore store) : IClientWorldComponent
 {
     private readonly Dictionary<EntityKind, IClientEntityKindHandler> handlers = [];
     private int lastEpoch = -1;
@@ -28,7 +28,7 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IDispos
         this.handlers.Add(handler.Kind, handler);
     }
 
-    public void OnWorldFrame(WorldFrame frame)
+    void IClientWorldComponent.OnWorldFrame(WorldFrame frame)
     {
         if (this.disposed || this.clearing || frame == null)
         {
@@ -109,7 +109,7 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IDispos
         }
     }
 
-    public void Tick(long nowMs)
+    void IClientWorldComponent.TickAfterFrameReceiver(long nowMs)
     {
         if (this.disposed || this.clearing)
         {

@@ -7,7 +7,9 @@ using DeadCellsMultiplayerX.Networking.Time;
 using Serilog;
 
 /// <summary>World-owned receiver: receipts are immediate; presentation follows the snapshot timeline.</summary>
-internal sealed class HeroActionReplay(string localGuid, HeroMessageReceiver<HeroEventMessage, bool> receiver) : IDisposable
+internal sealed class HeroActionReplay(
+    string localGuid,
+    HeroMessageReceiver<HeroEventMessage, bool> receiver) : IClientWorldComponent
 {
     private const long MAX_EVENT_AGE_MS = 2000;
     private static readonly ILogger Logger = Log.ForContext<HeroActionReplay>();
@@ -17,7 +19,7 @@ internal sealed class HeroActionReplay(string localGuid, HeroMessageReceiver<Her
     private int lastEpoch = int.MinValue;
     private bool disposed;
 
-    public void BeginFrame(WorldFrame frame)
+    private void BeginFrame(WorldFrame frame)
     {
         if (this.disposed || frame.Epoch <= this.lastEpoch)
         {
@@ -27,8 +29,11 @@ internal sealed class HeroActionReplay(string localGuid, HeroMessageReceiver<Her
         this.lastEpoch = frame.Epoch;
     }
 
-    public void DispatchImmediateHeroMessages(WorldFrame frame) => this.ReadFrame(frame, HeroMessageDelivery.Immediate);
-    public void OnWorldFrame(WorldFrame frame) => this.ReadFrame(frame, HeroMessageDelivery.PresentationTimeline);
+    void IClientWorldComponent.OnBeforeWorldFrame(WorldFrame frame)
+        => this.ReadFrame(frame, HeroMessageDelivery.Immediate);
+
+    void IClientWorldComponent.OnWorldFrame(WorldFrame frame)
+        => this.ReadFrame(frame, HeroMessageDelivery.PresentationTimeline);
 
     private void ReadFrame(WorldFrame frame, HeroMessageDelivery delivery)
     {
@@ -76,7 +81,7 @@ internal sealed class HeroActionReplay(string localGuid, HeroMessageReceiver<Her
         }
     }
 
-    public void Tick(long nowMs)
+    void IClientWorldComponent.TickBeforeFrameReceiver(long nowMs)
     {
         if (!this.disposed)
         {

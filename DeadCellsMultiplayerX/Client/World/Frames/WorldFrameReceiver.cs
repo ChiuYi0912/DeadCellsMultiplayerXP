@@ -53,6 +53,8 @@ internal sealed class WorldFrameReceiver : IDisposable
 
     private readonly GuestGameSession session;
     private readonly int minimumEpochExclusive;
+    private Action<WorldFrame>? onFrameDelivered;
+
     public WorldFrameHistory History { get; } = new();
     public HeroSpawnCache HeroSpawns { get; } = new();
     private readonly FrameDeliveryStats stats = new();
@@ -80,11 +82,15 @@ internal sealed class WorldFrameReceiver : IDisposable
     /// </summary>
     private bool loggedFirstFrame;
 
-    public WorldFrameReceiver(GuestGameSession session, int minimumEpochExclusive = -1)
+    public WorldFrameReceiver(
+        GuestGameSession session,
+        Action<WorldFrame> onFrameDelivered,
+        int minimumEpochExclusive = -1)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(minimumEpochExclusive, -1);
         this.session = session;
         this.minimumEpochExclusive = minimumEpochExclusive;
+        this.onFrameDelivered = onFrameDelivered;
 
         this.sequencer = new FrameSequencer<WorldFrame>(
             new FrameSequencerPolicy
@@ -186,11 +192,6 @@ internal sealed class WorldFrameReceiver : IDisposable
     /// 渲染历史中缓存的帧数
     /// </summary>
     public int BufferedFrames => this.History.Count;
-
-    /// <summary>
-    /// 连续帧写入时间线后触发
-    /// </summary>
-    public event Action<WorldFrame>? FrameDelivered;
 
     /// <summary>Raised after the baseline delivery handlers return without invalidating this receiver.</summary>
     public event Action<int>? BaselineDelivered;
@@ -368,7 +369,7 @@ internal sealed class WorldFrameReceiver : IDisposable
         }
         this.disposed = true;
         this.ResetCore();
-        FrameDelivered = null;
+        this.onFrameDelivered = null;
         BaselineDelivered = null;
 
 #if DEBUG
@@ -583,7 +584,7 @@ internal sealed class WorldFrameReceiver : IDisposable
         {
             return;
         }
-        FrameDelivered?.Invoke(frame);
+        this.onFrameDelivered?.Invoke(frame);
 
         if (!this.disposed && this.generation == current)
         {
