@@ -53,19 +53,25 @@ public static class HeroUtils
             return;
         }
 
+        var level = LevelUtils.KeyOf(e._level);
+        if (!level.IsValid)
+        {
+            return;
+        }
+
         dyn.Life = e.life;
         dyn.MaxLife = e.maxLife;
         dyn.IsDead = e.destroyed || e.life <= 0;
 
-        spawn.SubLevelId = e._level.GetSubLevelIndex();
+        spawn.SubLevelId = level.SubLevelIndex;
         dyn.Affects = AffectCodec.Collect(
             (Hero)e,
             remoteTime / 1000.0,
             e.cd.baseFps);
 
-        spawn.LevelId = e._level.map?.id?.ToString() ?? string.Empty;
-        dyn.LevelId = spawn.LevelId;
-        dyn.SubLevelIndex = e._level.GetSubLevelIndex();
+        spawn.LevelId = level.LevelId;
+        dyn.LevelId = level.LevelId;
+        dyn.SubLevelIndex = level.SubLevelIndex;
         dyn.ChangeMask |= HeroDynamic.BitLevel;
 
         var hero = (Hero)e;

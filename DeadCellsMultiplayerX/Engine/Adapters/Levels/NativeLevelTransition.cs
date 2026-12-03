@@ -6,6 +6,7 @@ using dc.cine;
 using dc.hl.types;
 using dc.level;
 using dc.pr;
+using DeadCellsMultiplayerX.Engine.Utilities;
 using HashlinkNET.Native.Impl;
 using HaxeProxy.Runtime;
 
@@ -14,21 +15,23 @@ internal static class NativeLevelTransition
 {
     public static void Load(LevelTransition self)
     {
+        var game = Game.Class.ME;
         if (self.heroPosAfterBossRuneReload != null)
         {
-            var seed = Game.Class.ME.curLevel.map?.seed;
-            Game.Class.ME.loadMainLevel(self, self.mainId, Ref<bool>.In(true), seed);
+            var seed = game.curLevel?.map?.seed;
+            game.loadMainLevel(self, self.mainId, Ref<bool>.In(true), seed);
         }
         else if (self.mainId != null)
         {
-            Game.Class.ME.loadMainLevel(self, self.mainId, default, null);
+            game.loadMainLevel(self, self.mainId, default, null);
         }
         else
         {
-            Game.Class.ME.activateSubLevel(self.map, self.linkId,
+            game.activateSubLevel(self.map, self.linkId,
                 Ref<bool>.In(true), Ref<bool>.In(self.playAfterZDoorCine));
         }
 
+        LevelUtils.CaptureSubLevelIndices(game);
         Lib_std.gc_major.Invoke();
 
         if (self.get_isADlcPLevel())

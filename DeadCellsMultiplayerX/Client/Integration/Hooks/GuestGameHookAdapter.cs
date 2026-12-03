@@ -105,6 +105,7 @@ internal sealed class GuestGameHookAdapter(IGuestGameHookHost host, ILogger logg
         if (mainId is null || this.host.IsStopping || this.host.IsInitialLoading)
         {
             orig(self, mainId, map, linkId, heroPosAfterBossRuneReload, noLoadingData);
+            LevelUtils.CaptureSubLevelIndices(Game.Class.ME);
             return;
         }
 
@@ -113,7 +114,7 @@ internal sealed class GuestGameHookAdapter(IGuestGameHookHost host, ILogger logg
 
         if (authorized == null)
         {
-            _ = this.host.SubmitLevelVote(levelId).ContinueWith(
+            this.host.SubmitLevelVote(levelId).ContinueWith(
                 t => this.LogVoteFailure(t, levelId),
                 CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously,
@@ -136,6 +137,7 @@ internal sealed class GuestGameHookAdapter(IGuestGameHookHost host, ILogger logg
         }
 
         orig(self, mainId, map, linkId, heroPosAfterBossRuneReload, noLoadingData);
+        LevelUtils.CaptureSubLevelIndices(context.Value.Game);
         this.host.OnLevelConstructed(context.Value.Generation, self, context.Value.Game, levelId);
     }
 

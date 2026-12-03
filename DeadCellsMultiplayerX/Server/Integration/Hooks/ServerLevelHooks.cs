@@ -1,10 +1,15 @@
 namespace DeadCellsMultiplayerX.Server.Integration.Hooks;
 
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using dc;
 using dc.cine;
 using dc.hl.types;
+using dc.level;
+using dc.pr;
 using dc.tool;
 using DeadCellsMultiplayerX.Engine.Adapters.Levels;
+using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using DeadCellsMultiplayerX.Engine.Utilities;
+using HaxeProxy.Runtime;
 
 internal sealed class ServerLevelHooks(IServerLevelHookHost host)
 {
@@ -21,7 +26,20 @@ internal sealed class ServerLevelHooks(IServerLevelHookHost host)
             () => Hook_LevelTransition.loadNewLevel += this.Hook_LevelTransition_loadNewLevel,
             () => Hook_LevelTransition.loadNewLevel -= this.Hook_LevelTransition_loadNewLevel
         );
+        group.Subscribe(
+            () => Hook__LevelTransition.__constructor__ += Hook__LevelTransition___constructor__,
+            () => Hook__LevelTransition.__constructor__ -= Hook__LevelTransition___constructor__
+        );
     }
+
+    private static void Hook__LevelTransition___constructor__(
+        Hook__LevelTransition.orig___constructor__ orig, LevelTransition self, String mainId, LevelMap map,
+        int? linkId, CPoint heroPosAfterBossRuneReload, Ref<bool> noLoadingData)
+    {
+        orig(self, mainId, map, linkId, heroPosAfterBossRuneReload, noLoadingData);
+        LevelUtils.CaptureSubLevelIndices(Game.Class.ME);
+    }
+
     private void Hook_LevelTransition_loadNewLevel(Hook_LevelTransition.orig_loadNewLevel orig, LevelTransition self)
     {
         this.host.OnLevelLoading(self);

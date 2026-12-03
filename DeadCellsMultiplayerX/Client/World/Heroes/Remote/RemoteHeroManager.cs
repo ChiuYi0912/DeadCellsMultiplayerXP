@@ -8,6 +8,7 @@ using DeadCellsMultiplayerX.Client.World.Heroes.Local;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
+using DeadCellsMultiplayerX.Engine.Utilities;
 using DeadCellsMultiplayerX.Foundation.Lifecycle;
 
 /// <summary>Reconciles remote actors; each actor owns all of its presentation resources.</summary>
@@ -224,7 +225,12 @@ internal sealed class RemoteHeroManager(
         {
             return;
         }
-        var level = GuestGameSession.Game.curLevel;
+        var level = GuestGameSession.Game?.curLevel;
+        if (level == null || !LevelUtils.Matches(level, state.LevelId, state.SubLevelIndex))
+        {
+            return;
+        }
+
         var hero = new RemoteHero(level, history, spawn.GUID, () => session.SyncedTimeMs, interruptMobSkill);
 
         hero.init();

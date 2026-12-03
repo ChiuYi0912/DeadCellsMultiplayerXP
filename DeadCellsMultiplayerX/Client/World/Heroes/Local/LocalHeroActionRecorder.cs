@@ -238,10 +238,9 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
         var epoch = world.Epoch;
         var current = this.generation;
         var level = hero._level;
-        var levelId = level?.map?.id?.ToString() ?? string.Empty;
-        var subLevel = level?.GetSubLevelIndex() ?? -1;
+        var key = LevelUtils.KeyOfActiveLevel(GuestGameSession.Game, level);
         // Native state reads can re-enter game code. Do not publish into a replaced world/hero.
-        if (!this.CanRecord(hero) || this.generation != current || !ReferenceEquals(level, hero._level)
+        if (!key.IsValid || !this.CanRecord(hero) || this.generation != current || !ReferenceEquals(level, hero._level)
             || !ReferenceEquals(world, this.session.ClientWorld) || world.Epoch != epoch)
         {
             return false;
@@ -254,8 +253,8 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
             TypeId = typeId,
             Payload = payload,
             ClientTimeMs = this.session.SyncedTimeMs,
-            LevelId = levelId,
-            SubLevelIndex = subLevel,
+            LevelId = key.LevelId,
+            SubLevelIndex = key.SubLevelIndex,
         });
         return true;
     }

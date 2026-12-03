@@ -12,7 +12,7 @@ internal sealed class LocalHeroState
     public bool InCinematic { get; private set; }
     public string CurrentLevelId { get; private set; } = string.Empty;
     public int SubLevelIndex { get; private set; } = -1;
-    public bool InSubLevel { get; private set; }
+    public bool InSubLevel => this.SubLevelIndex > 0;
 
     internal void Capture(Game? game, Hero? hero, bool allowLevelFallback)
     {
@@ -21,17 +21,15 @@ internal sealed class LocalHeroState
         this.InCinematic = game?.hasCinematic() ?? false;
 
         var level = hero?._level ?? (allowLevelFallback ? game?.curLevel : null);
-
-        if (level == null)
+        var key = LevelUtils.KeyOfActiveLevel(game, level);
+        if (!key.IsValid)
         {
+            this.CurrentLevelId = string.Empty;
+            this.SubLevelIndex = -1;
             return;
         }
-        this.CurrentLevelId = level.map?.id?.ToString() ?? string.Empty;
 
-        this.SubLevelIndex = level.GetSubLevelIndex();
-
-        var levels = game?.subLevels;
-        var mainLevel = levels != null && levels.length > 0 ? levels.getDyn(0) : null;
-        this.InSubLevel = mainLevel != null && level != mainLevel;
+        this.CurrentLevelId = key.LevelId;
+        this.SubLevelIndex = key.SubLevelIndex;
     }
 }

@@ -2,6 +2,7 @@ namespace DeadCellsMultiplayerX.Client.Session.Guest;
 
 using dc.en;
 using dc.pr;
+using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Diagnostics;
 using DeadCellsMultiplayerX.Engine.Utilities;
@@ -39,6 +40,12 @@ internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger l
             return;
         }
 
+        var levelKey = LevelUtils.KeyOfActiveLevel(game, hero._level);
+        if (!levelKey.IsValid)
+        {
+            return;
+        }
+
         var epoch = this.sendBuffer.Epoch;
         var capturedTimeMs = this.host.SyncedTimeMs;
         var appliedPickupAward = this.host.AppliedItemDropAward;
@@ -47,7 +54,9 @@ internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger l
         // Native reads can reenter level loading. Publish only a still-current capture.
         if (!this.host.CanUploadFrames || this.disposed || this.UploadBroken
             || this.sendBuffer.Epoch != epoch || game != Game.Class.ME
-            || hero != game?.hero || hero.destroyed || this.host.AppliedItemDropAward != appliedPickupAward)
+            || hero != game?.hero || hero.destroyed || this.host.AppliedItemDropAward != appliedPickupAward
+            || new LevelKey(state.LevelId, state.SubLevelIndex) != levelKey
+            || LevelUtils.KeyOfActiveLevel(game, hero._level) != levelKey)
         {
             return;
         }
