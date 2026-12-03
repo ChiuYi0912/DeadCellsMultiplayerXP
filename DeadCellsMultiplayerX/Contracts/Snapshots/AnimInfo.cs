@@ -30,6 +30,7 @@ public class AnimInfo
     [Key(4)] public ulong PackedD { get; set; }
     [Key(5)] public string GroupName { get; set; } = string.Empty;
     [Key(6)] public long StartTime { get; set; }
+    [Key(7)] public AnimationPlaybackState? Playback { get; set; }
 
     public const ulong FrameMask = (1UL << 31) - 1;
     public const ulong PausedMask = 1UL << 31;
@@ -106,5 +107,7 @@ public class AnimInfo
         this.PackedC = source.PackedC;
         this.PackedD = source.PackedD;
         this.GroupName = source.GroupName;
+        this.StartTime = source.StartTime;
+        this.Playback = source.Playback;
     }
 }

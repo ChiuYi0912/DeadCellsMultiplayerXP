@@ -202,7 +202,7 @@ internal sealed class WorldFrameBuilder
             Epoch = this.Epoch,
             Sequence = this.Sequence,
             ServerTimeMs = serverTimeMs,
-            Heroes = [.. this.collector.GetActiveHeroDynamics()],
+            Heroes = [.. this.collector.GetActiveHeroDynamics(includeAnimationChanges: false)],
             Spawns = this.collector.GetAllSpawns(),
             Entities = entities.Entities,
             EntitySpawns = entities.Spawned,

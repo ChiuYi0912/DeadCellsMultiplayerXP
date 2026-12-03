@@ -76,6 +76,10 @@ public class HeroDynamic
     /// </summary>
     [Key(12)] public bool IsDead { get; set; }
 
+    public const int MaxAnimationChanges = 8;
+
+    [Key(13)] public List<AnimInfo>? AnimationChanges { get; set; }
+
     public const uint BitAll = BitPos | BitAnim | BitAffects | BitLevel;
 
 

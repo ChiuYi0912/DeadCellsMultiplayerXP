@@ -4,6 +4,7 @@ using dc.tool;
 using DeadCellsMultiplayerX.Contracts.Actions;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Loadout;
+using ModCore.Utilities;
 
 /// <summary>Owns this actor's hidden executor, equipment and action presentation.</summary>
 internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
@@ -50,21 +51,48 @@ internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
         => this.TryPrepareProxy(data.Slot, data.Item, InventItemKind.Indexes.Weapon, out var current)
             && current.Weapons.Present(data);
 
-    public bool Present(ShieldControlledData data) => !this.disposed && this.owner.IsActive
-        && data.Slot is >= 0 and <= 1 && this.owner.Animation.PlayShield(data, this.owner.SyncedTimeMs / 1000.0);
+    public bool Present(ShieldControlledData data)
+    {
+        if (this.disposed || !this.owner.IsActive || data.Slot is < 0 or > 1)
+        {
+            return false;
+        }
+        if (data.Phase == ShieldIntentKind.ParryStart)
+        {
+            this.PlayParryEffects(withText: false);
+        }
+        return data.Phase is ShieldIntentKind.HoldStart or ShieldIntentKind.HoldEnd
+            or ShieldIntentKind.ParryStart or ShieldIntentKind.ParryEnd;
+    }
 
     public bool Present(ShieldBlockData data)
     {
         if (this.disposed || !this.owner.IsActive || data.Slot is < 0 or > 1
-            || !this.owner.Animation.PlayShield(data))
+            || data.BlockKind is not (ShieldBlockKind.Full or ShieldBlockKind.Partial))
         {
             return false;
         }
+        this.PlayParryEffects(data.BlockKind == ShieldBlockKind.Full);
         if (data.SkillInterrupted)
         {
             this.owner.InterruptMobSkill(data.SourceNetId);
         }
         return true;
+    }
+
+    private void PlayParryEffects(bool withText)
+    {
+        var level = this.owner._level;
+        if (level?.fx == null)
+        {
+            return;
+        }
+        if (withText)
+        {
+            _ = this.owner.popText("Parade !".AsHaxeString(), 65535);
+        }
+        level.fx.shieldParryStart(this.owner, 4480637, null);
+        level.fx.frontShieldHit(this.owner, 6921449);
     }
 
     private bool CanUse(RemoteHeroProxy current) => !this.disposed && this.owner.IsActive

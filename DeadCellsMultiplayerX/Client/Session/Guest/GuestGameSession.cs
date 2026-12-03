@@ -256,6 +256,7 @@ internal sealed partial class GuestGameSession
         this.sessionHooks.Add(game);
         new GuestSaveHookAdapter(this).RegisterHooks(this.sessionHooks);
         game.RegisterHooks(this.sessionHooks);
+        this.Uploader.RegisterHooks(this.sessionHooks);
         var mobs = new GuestMobHookAdapter(this);
         this.sessionHooks.Add(mobs);
         mobs.RegisterHooks(this.sessionHooks);

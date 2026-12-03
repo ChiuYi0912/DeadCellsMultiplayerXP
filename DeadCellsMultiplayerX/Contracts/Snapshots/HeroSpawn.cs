@@ -69,13 +69,16 @@ public class HeroSpawn
 
         return this.GUID == o.GUID
             && this.TypeName == o.TypeName
-            && this.ColorMapModel == o.ColorMapModel
-            && this.ColorMapSkin == o.ColorMapSkin
             && this.SubLevelId == o.SubLevelId
-            && SpriteSame(this.MainSprite, o.MainSprite)
-            && GlowSame(this.GlowData, o.GlowData)
+            && this.HasSameAppearance(o)
             && LoadoutSame(this.Loadout, o.Loadout);
     }
+
+    internal bool HasSameAppearance(HeroSpawn other)
+        => this.ColorMapModel == other.ColorMapModel
+            && this.ColorMapSkin == other.ColorMapSkin
+            && SpriteSame(this.MainSprite, other.MainSprite)
+            && GlowSame(this.GlowData, other.GlowData);
 
     private static bool LoadoutSame(PlayerLoadout? a, PlayerLoadout? b)
     {
@@ -208,7 +211,6 @@ public class HeroSpawn
         }
 
         return a.AtlasName == b.AtlasName
-            && a.GroupName == b.GroupName
             && ByteEq(a.PivotData, b.PivotData);
     }
 

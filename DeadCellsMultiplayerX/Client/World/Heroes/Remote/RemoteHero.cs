@@ -119,7 +119,7 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
             }
             this.Motion.InterpolateMotion(previous.Pos, next.Pos, alpha);
             AffectCodec.UpsertActiveAffects(this, previous.Affects, nowSec, this.cd?.baseFps ?? 60.0);
-            this.Animation.SyncAnimation(previous.Anim, next.Anim, renderTimeSec);
+            this.Animation.SyncAnimation(previous, next, renderTimeSec);
         }
         base.fixedUpdate();
     }

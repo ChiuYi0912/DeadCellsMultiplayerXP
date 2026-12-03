@@ -11,15 +11,21 @@ using ModCore.Utilities;
 internal sealed class RemoteHeroAppearance(RemoteHero owner)
 {
     private readonly RemoteHero owner = owner;
-    private uint? appliedVersion;
+    private HeroSpawn? appliedSpawn;
 
-    public void Invalidate() => this.appliedVersion = null;
+    public void Invalidate() => this.appliedSpawn = null;
 
     public bool TryRefreshFromSpawn(HeroSpawn spawn)
     {
-        if (!this.owner.IsActive || this.appliedVersion == spawn.Version || string.IsNullOrEmpty(spawn.ColorMapModel)
+        if (!this.owner.IsActive || ReferenceEquals(this.appliedSpawn, spawn) || string.IsNullOrEmpty(spawn.ColorMapModel)
             || string.IsNullOrEmpty(spawn.ColorMapSkin) || spawn.MainSprite == null)
         {
+            return false;
+        }
+
+        if (this.appliedSpawn != null && spawn.HasSameAppearance(this.appliedSpawn))
+        {
+            this.appliedSpawn = spawn;
             return false;
         }
 
@@ -48,7 +54,7 @@ internal sealed class RemoteHeroAppearance(RemoteHero owner)
                 GameDataSerializer.Deserialize<virtual_animationIntensity_animationScale_animationSpeed_animationTextureMask_inner_key_outer_power_>(data),
                 this.owner.spr);
         }
-        this.appliedVersion = spawn.Version;
+        this.appliedSpawn = spawn;
         return true;
     }
 }

@@ -280,7 +280,7 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
         return false;
     }
 
-    public IReadOnlyCollection<HeroDynamic> GetActiveHeroDynamics()
+    public IReadOnlyCollection<HeroDynamic> GetActiveHeroDynamics(bool includeAnimationChanges = true)
     {
         var result = new List<HeroDynamic>();
         foreach (var channel in this.channels.Values)
@@ -304,7 +304,7 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
             {
                 if (hero?.Dynamic != null)
                 {
-                    result.Add(CopyDynamic(hero.Dynamic));
+                    result.Add(CopyDynamic(hero.Dynamic, includeAnimationChanges));
                 }
             }
         }
@@ -424,12 +424,15 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
     /// <summary>
     /// 复制动态状态 避免历史帧与收集器共享可变字段
     /// </summary>
-    private static HeroDynamic CopyDynamic(HeroDynamic source) => new()
+    private static HeroDynamic CopyDynamic(HeroDynamic source, bool includeAnimationChanges) => new()
     {
         GUID = source.GUID,
         ChangeMask = source.ChangeMask,
         Pos = source.Pos,
         Anim = source.Anim,
+        AnimationChanges = includeAnimationChanges && source.AnimationChanges?.Count <= HeroDynamic.MaxAnimationChanges
+            ? source.AnimationChanges
+            : null,
         Affects = source.Affects,
         Flags = source.Flags,
         LevelId = source.LevelId,

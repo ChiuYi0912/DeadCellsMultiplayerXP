@@ -32,11 +32,15 @@ public static class HeroUtils
         Entity hero,
         string clientId,
         long remoteTime)
+        => Collect(hero, clientId, remoteTime, null);
+
+    internal static (HeroSpawn spawn, HeroDynamic dyn) Collect(
+        Entity hero, string clientId, long remoteTime, AnimInfo? animation)
     {
         var spawn = new HeroSpawn { GUID = clientId };
         var dyn = new HeroDynamic { GUID = clientId, ChangeMask = HeroDynamic.BitAll };
 
-        FillAll(hero, spawn, dyn, remoteTime);
+        FillAll(hero, spawn, dyn, remoteTime, animation);
         return (spawn, dyn);
     }
 
@@ -45,6 +49,9 @@ public static class HeroUtils
         HeroSpawn spawn,
         HeroDynamic dyn,
         long remoteTime)
+        => FillAll(e, spawn, dyn, remoteTime, null);
+
+    private static void FillAll(Entity e, HeroSpawn spawn, HeroDynamic dyn, long remoteTime, AnimInfo? animation)
     {
         //spawn.TypeName = e.GetType().FullName ?? string.Empty;
 
@@ -107,7 +114,14 @@ public static class HeroUtils
                 e.dx, e.dy, e.bdx, e.bdy);
 
             FillSkinInfo((Hero)e, spawn);
-            FillAnimInfo(dyn, e.spr, remoteTime);
+            if (animation == null)
+            {
+                FillAnimInfo(dyn, e.spr, remoteTime);
+            }
+            else
+            {
+                dyn.Anim = animation;
+            }
             FillGlowData(e, spawn);
         }
     }
