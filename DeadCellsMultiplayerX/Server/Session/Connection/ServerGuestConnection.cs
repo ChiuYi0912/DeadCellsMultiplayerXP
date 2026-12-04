@@ -1,11 +1,10 @@
-﻿namespace DeadCellsMultiplayerX.Server.Session.Connection;
+namespace DeadCellsMultiplayerX.Server.Session.Connection;
 
-using DeadCellsMultiplayerX.Contracts.Levels;
 using System.Diagnostics;
 using dc.en;
+using DeadCellsMultiplayerX.Contracts.Levels;
 using DeadCellsMultiplayerX.Contracts.Lobby;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Diagnostics;
 using DeadCellsMultiplayerX.Networking.Rpc.Contracts;
 using DeadCellsMultiplayerX.Networking.Transport;
 using DeadCellsMultiplayerX.Server.Integration.Events;
@@ -67,7 +66,7 @@ internal sealed partial class ServerGuestConnection : IDisposable, System.IAsync
             throw new InvalidOperationException("Guest RPC is already initialized.");
         }
 
-        var rpc = this.stream.CreateJsonRpc("server-guest", NetLogSession.CreateJsonRpcFailureListener("server-guest"),
+        var rpc = this.stream.CreateJsonRpc("server-guest",
             out var mux, out var trace);
         this.rpc = rpc;
         this.rpcMux = mux;

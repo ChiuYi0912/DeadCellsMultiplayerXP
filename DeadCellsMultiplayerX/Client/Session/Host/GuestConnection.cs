@@ -3,7 +3,6 @@ namespace DeadCellsMultiplayerX.Client.Session.Host;
 using System.Diagnostics;
 using DeadCellsMultiplayerX.Client.Integration.Events;
 using DeadCellsMultiplayerX.Contracts.Lobby;
-using DeadCellsMultiplayerX.Diagnostics;
 using DeadCellsMultiplayerX.Foundation.Lifecycle;
 using DeadCellsMultiplayerX.Foundation.Versioning;
 using DeadCellsMultiplayerX.Networking.Rpc.Contracts;
@@ -60,7 +59,7 @@ internal sealed class GuestConnection : Disposable, IHostClientRPC, IDisposable
 
         this.host.LobbyInfo.Guests.Add(this.GuestInfo.Guid, this.GuestInfo);
 
-        this.rpc = this.connection.Stream.CreateJsonRpc("host-guest", NetLogSession.CreateJsonRpcFailureListener("host-guest"));
+        this.rpc = this.connection.Stream.CreateJsonRpc("host-guest");
 
         this.rpc.AddLocalRpcTarget(this);
         this.rpc.Disconnected += this.Rpc_Disconnected;

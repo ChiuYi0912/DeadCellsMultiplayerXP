@@ -2,6 +2,7 @@ namespace DeadCellsMultiplayerX.Client.Session.Host;
 
 using System.Diagnostics;
 using System.IO.Pipes;
+using DeadCellsMultiplayerX.Diagnostics;
 using DeadCellsMultiplayerX.Foundation.Lifecycle;
 using DeadCellsMultiplayerX.Foundation.Processes;
 using Microsoft;
@@ -18,6 +19,9 @@ internal sealed class HostSession(IServerProcessLauncher serverProcessLauncher) 
     private MultiplexingStream.Channel? mainChannel;
     private BinaryWriter? mainChannelWriter;
     private Process? serverProcess;
+    private TextWriter? serverLog;
+    private Task serverOutputTask = Task.CompletedTask;
+    private Task serverErrorTask = Task.CompletedTask;
     private bool canJoin = true;
 
     private readonly ILogger serverLogger = Log.Logger.ForContext("SourceContext", "Server");
@@ -33,24 +37,30 @@ internal sealed class HostSession(IServerProcessLauncher serverProcessLauncher) 
         this.inPipe = new(PipeDirection.In, HandleInheritability.Inheritable);
         this.outPipe = new(PipeDirection.Out, HandleInheritability.Inheritable);
 
-        this.serverProcess = this.serverProcessLauncher.Start(new ServerProcessOptions
+        try
         {
-            EnvironmentVariables =
+            this.serverLog = NetLogSession.CreateServerLog();
+            this.serverProcess = this.serverProcessLauncher.Start(new ServerProcessOptions
             {
-                ["DCMP_HOST_IN_PIPE"] = this.inPipe.GetClientHandleAsString(),
-                ["DCMP_HOST_OUT_PIPE"] = this.outPipe.GetClientHandleAsString(),
-            },
-            RedirectStandardOutput = true,
-            RedirectStandardError = false,
-        });
+                EnvironmentVariables =
+                {
+                    ["DCMP_HOST_IN_PIPE"] = this.inPipe.GetClientHandleAsString(),
+                    ["DCMP_HOST_OUT_PIPE"] = this.outPipe.GetClientHandleAsString(),
+                },
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            });
+        }
+        catch
+        {
+            this.Dispose();
+            throw;
+        }
 
+        this.serverOutputTask = this.RecordServerOutputAsync(this.serverProcess.StandardOutput, isError: false);
+        this.serverErrorTask = this.RecordServerOutputAsync(this.serverProcess.StandardError, isError: true);
         this.serverProcess.Exited += this.ServerProcess_Exited;
         this.serverProcess.EnableRaisingEvents = true;
-        //serverProcess.BeginErrorReadLine();
-        this.serverProcess.BeginOutputReadLine();
-
-        this.serverProcess.OutputDataReceived += this.ServerProcess_OutputDataReceived;
-        //serverProcess.ErrorDataReceived += ServerProcess_ErrorDataReceived;
 
         this.inPipe.DisposeLocalCopyOfClientHandle();
         this.outPipe.DisposeLocalCopyOfClientHandle();
@@ -89,17 +99,47 @@ internal sealed class HostSession(IServerProcessLauncher serverProcessLauncher) 
         this.Logger.Information("Server started");
     }
 
-    private void ServerProcess_ErrorDataReceived(object sender, DataReceivedEventArgs e)
+    private async Task RecordServerOutputAsync(StreamReader reader, bool isError)
     {
-
+        try
+        {
+            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            {
+                this.serverLog!.WriteLine($"[{(isError ? "stderr" : "stdout")}] {line}");
+                if (isError)
+                {
+                    this.serverLogger.Error("{ServerOutput}", line);
+                }
+                else
+                {
+                    this.serverLogger.Information("{ServerOutput}", line);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            this.Logger.Error(ex, "Failed to record server {Stream}", isError ? "stderr" : "stdout");
+        }
     }
 
-    private void ServerProcess_OutputDataReceived(object sender, DataReceivedEventArgs e) => this.serverLogger.Information(e.Data ?? "");
-
-    private void ServerProcess_Exited(object? sender, EventArgs e)
+    private async void ServerProcess_Exited(object? sender, EventArgs e)
     {
         this.Logger.Information("Server process exited.");
-        this.Dispose();
+        try
+        {
+            await this.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            this.Logger.Error(ex, "Host session shutdown failed after server exit");
+        }
+    }
+
+    private async ValueTask FinishServerLogAsync()
+    {
+        await Task.WhenAll(this.serverOutputTask, this.serverErrorTask).ConfigureAwait(false);
+        this.DisposeSafely(this.serverLog, "Server output log");
+        this.serverLog = null;
     }
 
     public void StartGame()
@@ -197,47 +237,16 @@ internal sealed class HostSession(IServerProcessLauncher serverProcessLauncher) 
         }
 
         this.serverProcess.Exited -= this.ServerProcess_Exited;
-        this.serverProcess.OutputDataReceived -= this.ServerProcess_OutputDataReceived;
     }
 
-    private void KillServerProcess()
-    {
-        var process = this.serverProcess;
-        if (process == null)
-        {
-            return;
-        }
-
-        this.serverProcess = null;
-        try
-        {
-            if (!process.HasExited)
-            {
-                process.Kill();
-                if (!process.WaitForExit(2000))
-                {
-                    this.Logger.Warning(
-                        "Server process did not exit within {TimeoutMs}ms",
-                        2000);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            // Best-effort: the worker may already be gone.
-            this.Logger.Warning(ex, "Server process kill failed");
-        }
-        finally
-        {
-            process.Dispose();
-        }
-    }
+    private void KillServerProcess() => DisposeAsyncBlocking(this.KillServerProcessAsync);
 
     private async ValueTask KillServerProcessAsync()
     {
         var process = this.serverProcess;
         if (process == null)
         {
+            await this.FinishServerLogAsync().ConfigureAwait(false);
             return;
         }
 
@@ -268,7 +277,21 @@ internal sealed class HostSession(IServerProcessLauncher serverProcessLauncher) 
         }
         finally
         {
-            process.Dispose();
+            try
+            {
+                if (!process.HasExited)
+                {
+                    // Preserve the shutdown timeout if terminating the worker failed.
+                    process.StandardOutput.Dispose();
+                    process.StandardError.Dispose();
+                }
+                // Keep the readers open until buffered output and the last partial line are saved.
+                await this.FinishServerLogAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                process.Dispose();
+            }
         }
     }
 }

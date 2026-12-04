@@ -22,19 +22,15 @@ internal static class StreamUtils
     }
 
     public static JsonRpc CreateJsonRpc(
-        this Stream stream, string role = "unknown", TraceListener? failureListener = null)
-        => stream.CreateJsonRpc(role, failureListener, out _, out _);
+        this Stream stream, string role = "unknown")
+        => stream.CreateJsonRpc(role, out _, out _);
 
     /// <summary>Exposes the transport resources to endpoints that own their full lifetime.</summary>
     public static JsonRpc CreateJsonRpc(
-        this Stream stream, string role, TraceListener? failureListener,
+        this Stream stream, string role,
         out MultiplexingStream multiplexingStream, out TraceSource traceSource)
     {
-        traceSource = new TraceSource("JSON-RPC", SourceLevels.Error);
-        if (failureListener != null)
-        {
-            traceSource.Listeners.Add(failureListener);
-        }
+        traceSource = new TraceSource($"JSON-RPC ({role})", SourceLevels.Error);
 
         MultiplexingStream? createdMux = null;
         LengthHeaderMessageHandler? handler = null;

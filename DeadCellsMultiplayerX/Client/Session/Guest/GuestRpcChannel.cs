@@ -1,7 +1,6 @@
 namespace DeadCellsMultiplayerX.Client.Session.Guest;
 
 using System.Diagnostics;
-using DeadCellsMultiplayerX.Diagnostics;
 using DeadCellsMultiplayerX.Networking.Transport;
 using Nerdbank.Streams;
 using Serilog;
@@ -22,9 +21,7 @@ internal sealed class GuestRpcChannel : IDisposable, IAsyncDisposable
     {
         this.stream = stream;
         this.logger = logger;
-        this.Rpc = stream.CreateJsonRpc(role,
-            NetLogSession.CreateJsonRpcFailureListener(role),
-            out this.multiplexingStream, out this.traceSource);
+        this.Rpc = stream.CreateJsonRpc(role, out this.multiplexingStream, out this.traceSource);
     }
 
     public JsonRpc Rpc { get; }
