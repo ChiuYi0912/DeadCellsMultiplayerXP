@@ -10,10 +10,9 @@ using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using Serilog;
 
-
 internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger logger)
 {
-    private readonly ClientFrameSendBuffer sendBuffer = new(host.GetPendingCommands);
+    private readonly ClientFrameSendBuffer sendBuffer = new();
     private readonly NativeAnimationCapture animations = new(() => host.SyncedTimeMs, () => host.CanUploadFrames);
 
     private readonly IGuestFrameUploaderHost host = host;
@@ -68,6 +67,8 @@ internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger l
         }
 
         state.Animation = animation;
+        state.HeroGeneration = this.host.GetHeroGeneration(hero);
+        var waitingCommand = this.host.RetainRequiredLoadout(spawn, state.HeroGeneration, capturedTimeMs);
         this.sendBuffer.StoreCapture(spawn, state, capturedTimeMs);
 
         if (this.uploadTask != null && !this.uploadTask.IsCompleted)
@@ -75,7 +76,8 @@ internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger l
             return;
         }
 
-        var frame = this.sendBuffer.BuildFrameAndRecord(this.host.AppliedLootAward, appliedPickupAward);
+        var frame = this.sendBuffer.BuildFrameAndRecord(this.host.AppliedLootAward, appliedPickupAward,
+            forceSpawn: waitingCommand != null);
         if (frame == null)
         {
             return;
@@ -87,6 +89,8 @@ internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger l
             return;
         }
 #endif
+
+        waitingCommand?.RequiredLoadoutFrame ??= frame.Sequence;
 
         this.uploadTask = this.RunUploadAsync(frame);
     }

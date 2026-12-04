@@ -14,4 +14,5 @@ public sealed class HeroEventMessage
     [Key(6)] public int SubLevelIndex { get; set; } = -1;
     [Key(7)] public uint TypeId { get; set; }
     [Key(8)] public byte[] Payload { get; set; } = [];
+    [Key(9)] public int HeroGeneration { get; set; }
 }

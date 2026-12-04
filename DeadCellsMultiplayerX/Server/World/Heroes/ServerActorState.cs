@@ -2,14 +2,13 @@ namespace DeadCellsMultiplayerX.Server.World.Heroes;
 
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Networking.HeroMessages;
-using DeadCellsMultiplayerX.Server.World.Heroes.Actions;
 
 /// <summary>
 /// 服务端动作的 epoch、事件编号与待广播结果；不持有 Hero。
 /// </summary>
 internal sealed class ServerActorState
 {
-    private readonly HeroEventJournal events = new();
+    private readonly List<HeroEventMessage> pendingEvents = [];
 
     private long nextEventId;
 
@@ -24,7 +23,7 @@ internal sealed class ServerActorState
     public long NextEventId() => ++this.nextEventId;
 
     public HeroEventMessage CreateEvent<TData>(string guid, long commandId, long timeMs,
-        string levelId, int subLevelIndex, TData data) where TData : class
+        string levelId, int subLevelIndex, int heroGeneration, TData data) where TData : class
     {
         var (typeId, payload) = HeroMessageProtocol.Codec.Encode(data, HeroMessageDirection.ServerToClient);
         return new HeroEventMessage
@@ -36,6 +35,7 @@ internal sealed class ServerActorState
             ServerTimeMs = timeMs,
             LevelId = levelId,
             SubLevelIndex = subLevelIndex,
+            HeroGeneration = heroGeneration,
             TypeId = typeId,
             Payload = payload,
         };
@@ -55,7 +55,7 @@ internal sealed class ServerActorState
     /// </summary>
     public void Reset()
     {
-        this.events.Clear();
+        this.pendingEvents.Clear();
         this.nextEventId = 0;
     }
 
@@ -63,14 +63,12 @@ internal sealed class ServerActorState
     /// 记录一次动作结果
     /// </summary>
     public void RecordEvent(HeroEventMessage outcome)
-        => this.events.Record(outcome);
+        => this.pendingEvents.Add(outcome);
 
     /// <summary>
     /// 读取待广播的动作结果
     /// </summary>
-    public void RecordBlock(HeroEventMessage message, ShieldBlockData data) => this.events.RecordBlock(message, data);
+    public List<HeroEventMessage> PeekEvents() => [.. this.pendingEvents];
 
-    public List<HeroEventMessage> PeekEvents() => this.events.Peek();
-
-    public void CommitEvents(int count) => this.events.Commit(count);
+    public void CommitEvents(int count) => this.pendingEvents.RemoveRange(0, count);
 }

@@ -8,9 +8,21 @@ public sealed class CommandLedger
 
     private readonly Dictionary<long, HeroEventMessage[]> results = [];
     private readonly Queue<long> order = new(CAPACITY);
+    private long highestStarted;
 
     public bool TryGetCached(long commandId, out HeroEventMessage[]? result)
         => this.results.TryGetValue(commandId, out result);
+
+    public bool TryBegin(long commandId)
+    {
+        if (commandId <= this.highestStarted)
+        {
+            return false;
+        }
+
+        this.highestStarted = commandId;
+        return true;
+    }
 
     public void Record(long commandId, HeroEventMessage[] result)
     {
@@ -31,6 +43,7 @@ public sealed class CommandLedger
 
     public void Clear()
     {
+        this.highestStarted = 0;
         this.results.Clear();
         this.order.Clear();
     }

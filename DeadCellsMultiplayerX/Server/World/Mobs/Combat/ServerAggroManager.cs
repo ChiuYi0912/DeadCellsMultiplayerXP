@@ -3,10 +3,9 @@ namespace DeadCellsMultiplayerX.Server.World.Mobs.Combat;
 using dc;
 using dc.en;
 using dc.pr;
-using dc.tool.atk;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
-using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using DeadCellsMultiplayerX.Server.World.Heroes;
+using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 
 /// <summary>
 /// 服务端 Ghost 仇恨协调器
@@ -24,7 +23,6 @@ internal sealed class ServerAggroManager : ServerActorComponent
         group.Subscribe(
             () => Hook_Mob.setNemesisTarget += this.Hook_Mob_setNemesisTarget,
             () => Hook_Mob.setNemesisTarget -= this.Hook_Mob_setNemesisTarget);
-
     }
 
     /// <summary>
@@ -123,17 +121,6 @@ internal sealed class ServerAggroManager : ServerActorComponent
 
         var target = mob.aTarget as Hero ?? mob.nemesisTarget as Hero;
         return this.IsUsableClientHero(target) ? target : null;
-    }
-
-    /// <summary>
-    /// 造成这次攻击的 Ghost
-    /// </summary>
-    public Hero? ResolveAttackerHero(AttackData? atk)
-    {
-        var entity = atk?.carrier ?? atk?.source;
-        return entity is Hero hero && this.IsUsableClientHero(hero)
-            ? hero
-            : null;
     }
 
     /// <summary>

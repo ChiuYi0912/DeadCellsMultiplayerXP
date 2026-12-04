@@ -1,6 +1,5 @@
 namespace DeadCellsMultiplayerX.Server.World.Replication.Frames;
 
-using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Networking.Frames;
 using Serilog;
@@ -98,11 +97,6 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
     /// 待广播的移除 GUID
     /// </summary>
     private readonly List<string> pendingRemoved = [];
-
-    /// <summary>
-    /// 客户端上传帧中携带的动作命令；由当前世界的 Hero 组件订阅。
-    /// </summary>
-    public event Action<string, IReadOnlyList<HeroCommandMessage>>? CommandsReceived;
 
     /// <summary>
     /// 当前世界 epoch
@@ -228,9 +222,9 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
         }
     }
 
-    /// <summary>
-    /// 获取所有客户端最新的英雄动态状态
-    /// </summary>
+    public bool HasDeliveredFrame(string guid, long sequence)
+        => this.channels.TryGetValue(guid, out var channel) && channel.Latest?.Sequence >= sequence;
+
     /// <summary>
     /// 获取指定客户端最新的英雄状态
     /// </summary>
@@ -382,11 +376,6 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
 
             upload.Dynamic.SpawnVersion = channel.SpawnVersion;
         }
-
-        if (frame.Commands is { Count: > 0 })
-        {
-            this.CommandsReceived?.Invoke(channel.Guid, frame.Commands);
-        }
     }
 
     private async Task<FrameSequencerBatch<ClientWorldFrame>> RequestFramesAsync(
@@ -440,6 +429,7 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
         Life = source.Life,
         MaxLife = source.MaxLife,
         IsDead = source.IsDead,
+        HeroGeneration = source.HeroGeneration,
     };
 
     /// <summary>

@@ -1,5 +1,6 @@
 namespace DeadCellsMultiplayerX.Networking.Rpc.Contracts;
 
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Levels;
 using DeadCellsMultiplayerX.Contracts.Lobby;
 using DeadCellsMultiplayerX.Contracts.Protocol;
@@ -70,6 +71,8 @@ internal partial interface IServerRPC
     /// </summary>
     public Task UploadClientWorldFrame(ClientWorldFrame frame);
 
+    public Task<bool> SubmitHeroCommands(HeroCommandMessage[] commands);
+
     /// <summary>
     /// 请求补发缺失的服务端世界帧;历史已淘汰时返回全量基线
     /// </summary>
@@ -79,5 +82,4 @@ internal partial interface IServerRPC
     /// 请求全量世界基线
     /// </summary>
     public Task<WorldResync> RequestWorldResync(int knownEpoch);
-
 }

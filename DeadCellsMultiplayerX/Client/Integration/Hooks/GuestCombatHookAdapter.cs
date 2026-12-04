@@ -1,12 +1,9 @@
 namespace DeadCellsMultiplayerX.Client.Integration.Hooks;
 
-using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
-using dc.en;
-using dc.hl.types;
-using dc.tool.weap;
-using dc.tool;
 using dc;
+using dc.hl.types;
+using dc.tool;
+using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 
 internal sealed class GuestCombatHookAdapter(IGuestCombatHookHost host)
 {
@@ -25,13 +22,7 @@ internal sealed class GuestCombatHookAdapter(IGuestCombatHookHost host)
         group.Subscribe(
             () => Hook_LevelAreaAffect.applyAnotherAffect += this.Hook_LevelAreaAffect_applyAnotherAffect,
             () => Hook_LevelAreaAffect.applyAnotherAffect -= this.Hook_LevelAreaAffect_applyAnotherAffect);
-
-        group.Subscribe(
-            () => Hook_BaseShield.counterGrenade += Hook_BaseShield_counterGrenade,
-            () => Hook_BaseShield.counterGrenade -= Hook_BaseShield_counterGrenade);
     }
-    private static void Hook_BaseShield_counterGrenade(Hook_BaseShield.orig_counterGrenade orig, BaseShield self, Grenade source)
-                => ShieldGrenadeCounter.Run(self, () => orig(self, source));
 
     /// <summary>
     /// 只允许服务端快照应用 LevelAreaAffect
@@ -73,7 +64,6 @@ internal sealed class GuestCombatHookAdapter(IGuestCombatHookHost host)
             }
             catch
             {
-
             }
 
             return;

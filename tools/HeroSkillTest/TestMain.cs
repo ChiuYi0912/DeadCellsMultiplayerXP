@@ -1,12 +1,11 @@
 namespace DeadCellsMultiplayerX.Tools.HeroSkillTest;
 
-using dc.en.hero;
-using dc.pr;
-using DeadCellsMultiplayerX.Client.Overrides;
-using DeadCellsMultiplayerX.Client.Overrides.Weapons;
-using ModCore.Mods;
+using dc.en;
+using dc.tool.skill;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using ModCore.Events.Interfaces.Game;
+using ModCore.Mods;
+using Serilog;
 
 public class TestMain(ModInfo info) : ModBase(info), IOnGameExit, IDisposable
 {
@@ -16,9 +15,8 @@ public class TestMain(ModInfo info) : ModBase(info), IOnGameExit, IDisposable
     {
         base.Initialize();
         this.hooks.Subscribe(
-            () => Hook__Beheaded.__constructor__ += this.Hook__Beheaded___constructor__,
-            () => Hook__Beheaded.__constructor__ -= this.Hook__Beheaded___constructor__);
-        OverridesHooks.Register(this.hooks);
+            () => Hook_OldSkill.prepare += Hook_OldSkill_prepare,
+            () => Hook_OldSkill.prepare -= Hook_OldSkill_prepare);
     }
 
     void IOnGameExit.OnGameExit() => this.Dispose();
@@ -29,9 +27,13 @@ public class TestMain(ModInfo info) : ModBase(info), IOnGameExit, IDisposable
         GC.SuppressFinalize(this);
     }
 
-    private void Hook__Beheaded___constructor__(Hook__Beheaded.orig___constructor__ orig, Beheaded arg1, Game game)
+    private static bool Hook_OldSkill_prepare(Hook_OldSkill.orig_prepare orig, OldSkill skill, int? data)
     {
-        orig(arg1, game);
-        arg1.weaponsManager = new ClientWeaponsManager(arg1);
+        var accepted = orig(skill, data);
+        if (skill.owner is Hero)
+        {
+            Log.Information("Native Hero skill preparation: {Skill}, accepted={Accepted}", skill.id?.ToString(), accepted);
+        }
+        return accepted;
     }
 }

@@ -4,12 +4,11 @@ using System.Diagnostics.CodeAnalysis;
 using dc;
 using dc.en.hero;
 using dc.pr;
+using dc.tool.skill;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
 using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
 using DeadCellsMultiplayerX.Engine.Utilities;
-using DeadCellsMultiplayerX.Server.Overrides.ActiveSkills;
-using DeadCellsMultiplayerX.Server.Overrides.Weapons;
 using DeadCellsMultiplayerX.Server.World.Heroes.Replication;
 using DeadCellsMultiplayerX.Simulation.Actions;
 
@@ -20,6 +19,9 @@ internal sealed class ServerHero : IDisposable
     private bool disposed;
     private bool heroReleased;
     private uint? appliedSpawnVersion;
+    private OldSkill? equipmentInUse;
+    private readonly long[] completedActions = new long[128];
+    private long highestCompletedAction;
 
     internal ServerHero(Game game, Level level, string ownerGuid, int cx, int cy)
     {
@@ -32,21 +34,44 @@ internal sealed class ServerHero : IDisposable
     public Beheaded Hero { get; private set; }
     public Entity Entity => this.Hero;
     public HeroInventory Inventory { get; private set; }
-    public ServerWeaponsManager Weapons => (ServerWeaponsManager)this.Hero.weaponsManager;
-    public ServerActiveSkillsManager Skills => (ServerActiveSkillsManager)this.Hero.activeSkillsManager;
     public HeroLoadoutMirror Loadout { get; } = new();
     public CommandLedger Commands { get; } = new();
     public bool IsAlive => !this.disposed && !this.heroReleased && !this.Hero.destroyed;
     public Level? Level { get; private set; }
     public LevelKey LevelKey { get; private set; }
+    public int HeroGeneration { get; private set; } = -1;
     public int Life { get; private set; }
     public int MaxLife { get; private set; }
     public bool IsDead { get; private set; }
     public bool CombatEnabled { get; private set; }
     public long LastStateMs { get; private set; }
 
+    internal bool HoldsEquipment => this.equipmentInUse != null && !this.equipmentInUse.destroyed
+        && this.equipmentInUse.chargeF > 0;
+
+    internal void RetainEquipmentUntilRelease(OldSkill skill) => this.equipmentInUse = skill;
+
+    internal bool TryFinishAction(long actionId)
+    {
+        if (actionId <= 0 || actionId <= this.highestCompletedAction - this.completedActions.Length)
+        {
+            return false;
+        }
+
+        var index = (int)(actionId % this.completedActions.Length);
+        if (this.completedActions[index] >= actionId)
+        {
+            return false;
+        }
+
+        this.completedActions[index] = actionId;
+        this.highestCompletedAction = System.Math.Max(this.highestCompletedAction, actionId);
+        return true;
+    }
+
     public bool NeedsSpawn(uint version) => this.appliedSpawnVersion != version;
     public void MarkSpawnApplied(uint version) => this.appliedSpawnVersion = version;
+    internal void SetHeroGeneration(int generation) => this.HeroGeneration = generation;
 
     public bool MatchesLevel(Level level)
         => this.IsAlive && ReferenceEquals(this.Hero._level, level)
@@ -61,10 +86,11 @@ internal sealed class ServerHero : IDisposable
         this.Level = null;
         this.CombatEnabled = false;
         this.appliedSpawnVersion = null;
+        this.equipmentInUse = null;
         this.InitializeHero(game, level, cx, cy);
     }
 
-    public void SetServerVitals()
+    public void RestorePlaceholderLife()
     {
         this.Hero.maxLife = ServerLife;
         this.Hero.life = ServerLife;
@@ -171,17 +197,16 @@ internal sealed class ServerHero : IDisposable
             return;
         }
         this.heroReleased = true;
+        this.equipmentInUse = null;
         try
         {
-            this.Weapons.CloseSynchronization();
-            this.Weapons.killEntities();
+            this.Hero.weaponsManager.killEntities();
         }
         finally
         {
             try
             {
-                this.Skills.CloseSynchronization();
-                this.Skills.killEntities();
+                this.Hero.activeSkillsManager.killEntities();
             }
             finally
             {
@@ -196,8 +221,6 @@ internal sealed class ServerHero : IDisposable
         var hero = new Beheaded(game);
         try
         {
-            hero.weaponsManager = new ServerWeaponsManager(hero);
-            hero.activeSkillsManager = new ServerActiveSkillsManager(hero);
             hero._targetable = false;
             // wakeup also registers level/team ownership and opponent signals.
             hero.wakeup(level, cx, cy);

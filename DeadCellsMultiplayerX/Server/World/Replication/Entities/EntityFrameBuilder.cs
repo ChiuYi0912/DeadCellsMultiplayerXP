@@ -16,11 +16,6 @@ internal sealed class EntityFrameBuilder(
     private readonly ServerEntityHandlerRegistry handlers = handlers;
 
     /// <summary>
-    /// 30Hz 实体位置历史，供服务端武器命中回退使用
-    /// </summary>
-    public ServerEntityHistory History { get; } = new();
-
-    /// <summary>
     /// 采集本 tick 的生成、状态与移除数据
     /// </summary>
     public EntityFrameSnapshot Collect(long serverTimeMs)
@@ -65,9 +60,9 @@ internal sealed class EntityFrameBuilder(
     }
 
     /// <summary>
-    /// 世界帧成功构建后，确认生成/移除数据并记录历史。
+    /// 世界帧成功构建后，确认生成和移除数据。
     /// </summary>
-    public void Commit(long serverTimeMs, EntityFrameSnapshot result)
+    public void Commit(EntityFrameSnapshot result)
     {
         foreach (var spawn in result.Spawned)
         {
@@ -77,7 +72,6 @@ internal sealed class EntityFrameBuilder(
             }
         }
         this.registry.CommitRemoved(result.Despawned);
-        this.History.Record(serverTimeMs, result.Entities);
     }
 
     /// <summary>

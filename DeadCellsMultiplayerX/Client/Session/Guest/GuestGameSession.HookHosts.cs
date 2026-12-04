@@ -94,6 +94,7 @@ internal sealed partial class GuestGameSession
     ClientMobModifierRegistry? IGuestMobHookHost.MobModifiers => this.ClientWorld?.MobModifiers;
 
     bool IGuestMobHookHost.IsDeathSuppressed(Mob mob) => this.ClientWorld?.IsDeathSuppressed(mob) == true;
+    bool IGuestMobHookHost.IsReplicatedMob(Mob mob) => this.ClientWorld?.IsReplicatedMob(mob) == true;
 
     byte[]? IGuestSaveHookHost.SaveData => this.saveData;
 }

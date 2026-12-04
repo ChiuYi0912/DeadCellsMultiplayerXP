@@ -56,17 +56,17 @@ internal sealed class HeroMessageCatalog
         catalog.Register<SkillUseData>(HeroMessageIds.SkillUse, HeroMessageDirection.ClientToServer);
         catalog.Register<ShieldControlData>(HeroMessageIds.ShieldControl, HeroMessageDirection.ClientToServer);
         catalog.Register<BowReleaseData>(HeroMessageIds.BowRelease, HeroMessageDirection.ClientToServer);
+        catalog.Register<HeroActionCancelledData>(HeroMessageIds.HeroActionCancelled, HeroMessageDirection.ClientToServer, maxPayloadBytes: 32);
+        catalog.Register<MobAttackResultData>(HeroMessageIds.MobAttackResult, HeroMessageDirection.ClientToServer, maxPayloadBytes: 64);
+        catalog.Register<MobAttackObservedData>(HeroMessageIds.ObservedMobAttack, HeroMessageDirection.ServerToClient,
+            maxPayloadBytes: 64, delivery: HeroMessageDelivery.PresentationTimeline);
         catalog.Register<ItemDropPickupData>(HeroMessageIds.ItemDropPickup, HeroMessageDirection.ClientToServer,
             schemaVersion: 3, maxPayloadBytes: 32);
         catalog.Register<GoldNuggetRequestData>(HeroMessageIds.GoldNuggetRequest, HeroMessageDirection.ClientToServer, maxPayloadBytes: 32);
         catalog.Register<CommandResultData>(HeroMessageIds.CommandResult, HeroMessageDirection.ServerToClient);
         catalog.Register<WeaponExecutedData>(HeroMessageIds.WeaponExecuted, HeroMessageDirection.ServerToClient,
             delivery: HeroMessageDelivery.PresentationTimeline);
-        catalog.Register<SkillUsedData>(HeroMessageIds.SkillUsed, HeroMessageDirection.ServerToClient,
-            delivery: HeroMessageDelivery.PresentationTimeline);
         catalog.Register<ShieldControlledData>(HeroMessageIds.ShieldControlled, HeroMessageDirection.ServerToClient,
-            delivery: HeroMessageDelivery.PresentationTimeline);
-        catalog.Register<ShieldBlockData>(HeroMessageIds.ShieldBlock, HeroMessageDirection.ServerToClient,
             delivery: HeroMessageDelivery.PresentationTimeline);
         catalog.Register<BowReleasedData>(HeroMessageIds.BowReleased, HeroMessageDirection.ServerToClient,
             delivery: HeroMessageDelivery.PresentationTimeline);

@@ -4,10 +4,8 @@ using dc.en;
 using dc.en.hero;
 using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
 
-
 internal static class HeroProxyFactory
 {
-
     /// <summary>Server proxy disposal: uses set_level(null).</summary>
     public static void DisposeServer(Beheaded hero)
     {
@@ -71,7 +69,6 @@ internal static class HeroProxyFactory
         if (hero._level != null && !hero.destroyed)
         {
             hero.destroy();
-
         }
     }
 }

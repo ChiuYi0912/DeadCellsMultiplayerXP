@@ -1,5 +1,6 @@
 namespace DeadCellsMultiplayerX.Server.Session.Connection;
 
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Levels;
 using DeadCellsMultiplayerX.Contracts.Lobby;
 using DeadCellsMultiplayerX.Contracts.Protocol;
@@ -181,6 +182,15 @@ internal sealed partial class ServerGuestConnection
         this.worlds.CurrentWorld?.ReceiveClientFrame(this.ConnectionGuid, frame);
     }
 
+    internal Task<bool> SubmitHeroCommandsAsync(HeroCommandMessage[] commands)
+    {
+        this.Session.VerifyGameThread();
+        var world = this.worlds.CurrentWorld;
+        return this.IsDisposed || this.Session.IsDisposed || world == null || !world.IsRunning
+            ? Task.FromResult(false)
+            : world.Actors.QueueHeroCommands(this.ConnectionGuid, commands);
+    }
+
     internal async Task<WorldFrameBundle> ReadWorldFramesAsync(WorldFrameRangeRequest request)
     {
         this.Session.VerifyGameThread();
@@ -216,5 +226,4 @@ internal sealed partial class ServerGuestConnection
             return world.Frames.BuildResync(this.Session.CurrentTimeStamp);
         }
     }
-
 }

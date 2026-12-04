@@ -109,14 +109,20 @@ internal sealed class ServerHeroManager : IDisposable
         return false;
     }
 
-    public void ChangeLevel(ServerHero hero, Level level, PosVector position)
+    public bool SyncHeroScope(ServerHero hero, Level level, PosVector position, int generation)
     {
         this.VerifyActive();
-        if (!hero.MatchesLevel(level))
+        if (generation < 0 || generation < hero.HeroGeneration)
+        {
+            return false;
+        }
+        if (!hero.MatchesLevel(level) || (hero.HeroGeneration >= 0 && generation != hero.HeroGeneration))
         {
             var game = this.game ?? throw new InvalidOperationException("Client heroes are not initialized.");
             hero.ChangeLevel(game, level, position.CX, position.CY);
         }
+        hero.SetHeroGeneration(generation);
+        return true;
     }
 
     public void Sync(ClientFrameCollector frames, long nowMs)
@@ -152,7 +158,10 @@ internal sealed class ServerHeroManager : IDisposable
                 hero.DisableCombat();
                 continue;
             }
-            this.ChangeLevel(hero, level, state.Pos);
+            if (!this.SyncHeroScope(hero, level, state.Pos, state.HeroGeneration))
+            {
+                continue;
+            }
             if (this.disposed)
             {
                 return;

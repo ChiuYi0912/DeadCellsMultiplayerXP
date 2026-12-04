@@ -16,7 +16,6 @@ internal sealed class RemoteHeroManager(
     GuestGameSession session,
     LocalHeroState localHero,
     string localGuid,
-    Action<uint> interruptMobSkill,
     WorldFrameHistory history,
     HeroSpawnCache heroSpawns)
     : DisposableEventReceiver, IClientWorldComponent, IOnLocalHeroInitDone
@@ -98,7 +97,8 @@ internal sealed class RemoteHeroManager(
 #endif
                 seen.Add(state.GUID);
                 this.heroes.TryGetValue(state.GUID, out var hero);
-                if (hero != null && (!hero.IsActive || hero.CreatedLevel != this.LocalLevel))
+                if (hero != null && (!hero.IsActive || hero.CreatedLevel != this.LocalLevel
+                    || hero.HeroGeneration != state.HeroGeneration))
                 {
                     this.Despawn(state.GUID);
                     hero = null;
@@ -162,22 +162,19 @@ internal sealed class RemoteHeroManager(
     public bool Present(HeroEventMessage message, WeaponExecutedData data)
         => this.FindPresentationHero(message)?.Actions.Present(data) == true;
 
-    public bool Present(HeroEventMessage message, SkillUsedData data)
-        => this.FindPresentationHero(message)?.Actions.Present(data) == true;
-
     public bool Present(HeroEventMessage message, BowReleasedData data)
         => this.FindPresentationHero(message)?.Actions.Present(data) == true;
 
     public bool Present(HeroEventMessage message, ShieldControlledData data)
         => this.FindPresentationHero(message)?.Actions.Present(data) == true;
 
-    public bool Present(HeroEventMessage message, ShieldBlockData data)
+    public bool Present(HeroEventMessage message, MobAttackObservedData data)
         => this.FindPresentationHero(message)?.Actions.Present(data) == true;
 
     private RemoteHero? FindPresentationHero(HeroEventMessage message)
     {
         var level = GuestGameSession.Game?.curLevel;
-        return level != null && this.TryGet(message.CasterGuid, out var hero)
+        return level != null && this.TryGet(message.CasterGuid, out var hero) && hero.HeroGeneration == message.HeroGeneration
             && ReferenceEquals(hero._level, level) && hero.CanPresent(message) ? hero : null;
     }
 
@@ -199,6 +196,18 @@ internal sealed class RemoteHeroManager(
             return true;
         }
         proxy = null!;
+        return false;
+    }
+
+    public bool IsCombatProxy(Hero hero)
+    {
+        foreach (var remote in this.heroes.Values)
+        {
+            if (ReferenceEquals(remote.Actions.Proxy?.Hero, hero))
+            {
+                return true;
+            }
+        }
         return false;
     }
 
@@ -231,7 +240,7 @@ internal sealed class RemoteHeroManager(
             return;
         }
 
-        var hero = new RemoteHero(level, history, spawn.GUID, () => session.SyncedTimeMs, interruptMobSkill);
+        var hero = new RemoteHero(level, history, spawn.GUID, () => session.SyncedTimeMs);
 
         hero.init();
         hero.SyncSpawnState(spawn);
@@ -247,7 +256,6 @@ internal sealed class RemoteHeroManager(
         this.heroes.Add(spawn.GUID, hero);
         this.Logger.Information("Created remote hero {Guid}: level={Level} position=({X},{Y})",
             spawn.GUID, hero.CreatedLevel, hero.cx + hero.xr, hero.cy + hero.yr);
-
     }
 
     private void ClearHeroes()
@@ -311,7 +319,6 @@ internal sealed class RemoteHeroManager(
             state.GUID, state.LevelId, state.SubLevelIndex, this.LocalLevelId, this.LocalSubLevel);
     }
 
-
     private void LogHeroSet(WorldFrame frame)
     {
         if (frame.Heroes == null)
@@ -347,5 +354,4 @@ internal sealed class RemoteHeroManager(
         this.Logger.Information("World frame heroes: {Heroes}", signature);
     }
 #endif
-
 }

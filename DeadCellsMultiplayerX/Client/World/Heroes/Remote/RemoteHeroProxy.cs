@@ -2,8 +2,6 @@ namespace DeadCellsMultiplayerX.Client.World.Heroes.Remote;
 
 using dc.en.hero;
 using dc.pr;
-using DeadCellsMultiplayerX.Client.Overrides.ActiveSkills;
-using DeadCellsMultiplayerX.Client.Overrides.Weapons;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
 using DeadCellsMultiplayerX.Engine.Utilities;
@@ -18,9 +16,6 @@ internal sealed class RemoteHeroProxy : IDisposable
     public string OwnerGuid { get; }
 
     public HeroInventory Inventory { get; }
-
-    public ClientWeaponsManager Weapons => (ClientWeaponsManager)this.Hero.weaponsManager;
-    public ClientActiveSkillsManager Skills => (ClientActiveSkillsManager)this.Hero.activeSkillsManager;
 
     public bool IsAlive => !this.disposed && !this.Hero.destroyed;
 
@@ -73,8 +68,6 @@ internal sealed class RemoteHeroProxy : IDisposable
         this.Hero.dy = dy;
     }
 
-
-
     public static RemoteHeroProxy? CreateClient(Game? game, Level? level, string ownerGuid)
     {
         if (game == null || level == null || game.hero?.spr == null)
@@ -88,9 +81,6 @@ internal sealed class RemoteHeroProxy : IDisposable
     private static Beheaded CreateBeheaded(Game game, Level level)
     {
         var hero = new Beheaded(game);
-        hero.weaponsManager = new ClientWeaponsManager(hero);
-        hero.activeSkillsManager = new ClientActiveSkillsManager(hero);
-
         hero.init();
         hero._level = level;
         hero._targetable = false;
@@ -101,7 +91,6 @@ internal sealed class RemoteHeroProxy : IDisposable
 
         hero.life = 1000;
         hero.maxLife = 1000;
-
 
         hero.initGfx();
         hero.spr.get_anim().removeAllStateAnims();
@@ -116,20 +105,6 @@ internal sealed class RemoteHeroProxy : IDisposable
         return hero;
     }
 
-    public static void DisposeProxy(Beheaded hero)
-    {
-        if (hero == null)
-        {
-            return;
-        }
-        HeroProxyFactory.DestroyPowers(hero);
-
-        if (hero._level != null && !hero.destroyed)
-        {
-            hero.destroy();
-        }
-    }
-
     public void Dispose()
     {
         if (this.disposed)
@@ -138,9 +113,6 @@ internal sealed class RemoteHeroProxy : IDisposable
         }
 
         this.disposed = true;
-        this.Weapons.CloseSynchronization();
-        this.Skills.CloseSynchronization();
-
-        DisposeProxy(this.Hero);
+        HeroProxyFactory.DisposeClient(this.Hero);
     }
 }

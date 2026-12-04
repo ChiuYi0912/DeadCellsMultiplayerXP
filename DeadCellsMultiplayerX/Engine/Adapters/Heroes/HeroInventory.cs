@@ -14,7 +14,9 @@ public sealed class HeroInventory(Hero hero)
 
     private readonly record struct SlotChange(InventItem? Current, InventItem? Next, int Ammo);
 
-    public bool EquipLoadout(PlayerLoadout loadout)
+    public bool EquipLoadout(PlayerLoadout loadout) => this.EquipLoadout(loadout, syncExistingAmmo: true);
+
+    internal bool EquipLoadout(PlayerLoadout loadout, bool syncExistingAmmo)
     {
         var inventory = this.hero.inventory;
 
@@ -37,7 +39,7 @@ public sealed class HeroInventory(Hero hero)
             slot: 0);
 
         var equipmentChanged =
-            CommitSlotChanges(inventory, weaponChanges, InventItemKind.Indexes.Weapon)
+            CommitSlotChanges(inventory, weaponChanges, InventItemKind.Indexes.Weapon, syncExistingAmmo)
             | CommitSlotChanges(inventory, activeChanges, InventItemKind.Indexes.Active)
             | CommitSlotChange(inventory, talismanChange, 0, InventItemKind.Indexes.Talisman);
 
@@ -138,12 +140,13 @@ public sealed class HeroInventory(Hero hero)
     private static bool CommitSlotChanges(
         Inventory inventory,
         SlotChange[] changes,
-        InventItemKind.Indexes kind)
+        InventItemKind.Indexes kind,
+        bool syncExistingAmmo = true)
     {
         var equipmentChanged = false;
         for (var slot = 0; slot < changes.Length; slot++)
         {
-            equipmentChanged |= CommitSlotChange(inventory, changes[slot], slot, kind);
+            equipmentChanged |= CommitSlotChange(inventory, changes[slot], slot, kind, syncExistingAmmo);
         }
 
         return equipmentChanged;
@@ -153,14 +156,17 @@ public sealed class HeroInventory(Hero hero)
         Inventory inventory,
         SlotChange change,
         int slot,
-        InventItemKind.Indexes kind)
+        InventItemKind.Indexes kind,
+        bool syncExistingAmmo = true)
     {
         var (current, next, ammo) = change;
 
-        next?.ammo = ammo;
-
         if (ReferenceEquals(current, next))
         {
+            if (syncExistingAmmo)
+            {
+                next?.ammo = ammo;
+            }
             return false;
         }
 
@@ -170,6 +176,7 @@ public sealed class HeroInventory(Hero hero)
             return true;
         }
 
+        next.ammo = ammo;
         if (current != null)
         {
             inventory.replace(current, next);

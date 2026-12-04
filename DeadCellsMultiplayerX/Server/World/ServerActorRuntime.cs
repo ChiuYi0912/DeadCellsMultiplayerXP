@@ -1,7 +1,8 @@
-﻿namespace DeadCellsMultiplayerX.Server.World;
+namespace DeadCellsMultiplayerX.Server.World;
 
 using dc.pr;
 using DeadCellsMultiplayerX.Contracts.Entities;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Loot;
 using DeadCellsMultiplayerX.Foundation.Lifecycle;
 using DeadCellsMultiplayerX.Server.World.Heroes;
@@ -21,13 +22,14 @@ internal sealed class ServerActorRuntime : Disposable
     private readonly ServerActorComponent[] tickOrder = [];
 
     public ServerActorRuntime(ServerHeroManager heroes, ClientFrameCollector frames, ServerEntityRegistry entities,
-        ServerEntityHistory history, Func<long> getTime, Func<int> getEpoch, ServerLootRuntime loot, ServerItemDropHandler itemDrops)
+        Func<long> getTime, Func<int> getEpoch, ServerLootRuntime loot, ServerItemDropHandler itemDrops,
+        ServerHeroCombatVisuals combatVisuals)
     {
         var aggro = new ServerAggroManager(heroes, entities, () => Game.Class.ME);
         this.components.Add(aggro);
-        this.heroes = new ServerHeroComponent(heroes, frames, entities, history, getTime, aggro, loot, itemDrops);
-        this.components.Add(this.heroes);
         this.mobs = new ServerMobRuntime(entities, getEpoch, getTime, heroes, aggro);
+        this.heroes = new ServerHeroComponent(heroes, frames, getTime, aggro, loot, itemDrops, this.mobs.RecordAttackResult, combatVisuals);
+        this.components.Add(this.heroes);
         this.components.Add(this.mobs);
         this.tickOrder = [this.heroes, aggro, this.mobs];
     }
@@ -79,4 +81,7 @@ internal sealed class ServerActorRuntime : Disposable
     }
 
     public void DumpHeroCommandJournal(TextWriter writer, int count) => this.heroes.DumpCommandJournal(writer, count);
+
+    public Task<bool> QueueHeroCommands(string guid, HeroCommandMessage[] commands)
+        => this.heroes.QueueCommands(guid, commands);
 }

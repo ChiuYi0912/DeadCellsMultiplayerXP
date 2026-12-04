@@ -1,5 +1,6 @@
 namespace DeadCellsMultiplayerX.Client.World.Mobs.Replication;
 
+using System.Diagnostics.CodeAnalysis;
 using dc;
 using dc.en;
 using dc.pr;
@@ -16,7 +17,6 @@ using DeadCellsMultiplayerX.Engine.Serialization;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using HaxeProxy.Runtime;
 using Serilog;
-using System.Diagnostics.CodeAnalysis;
 using LevelMob = dc.level.Mob;
 
 /// <summary>
@@ -126,6 +126,7 @@ internal sealed class ClientMobReplicator(
     /// <inheritdoc />
     public void Despawn(uint netId, HaxeProxyBase? native, EntityDespawnReason reason)
     {
+        this.mobModifiers.RemoveAttack(netId);
         try
         {
             if (native is Mob mob)
@@ -254,6 +255,7 @@ internal sealed class ClientMobReplicator(
     {
         // Entity pipeline releases all natives before resetting kind-specific state.
         this.states.Reset();
+        this.mobModifiers.ClearAttacks();
         this.authoritativeLevels.Clear();
         this.confirmedDead.Clear();
         this.suppressedDeaths.Clear();

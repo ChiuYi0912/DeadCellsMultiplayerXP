@@ -4,9 +4,10 @@ using dc.tool;
 using DeadCellsMultiplayerX.Contracts.Actions;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Loadout;
+using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
 using ModCore.Utilities;
 
-/// <summary>Owns this actor's hidden executor, equipment and action presentation.</summary>
+/// <summary>Owns the hidden Mob target and the equipment used by native sound cues.</summary>
 internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
 {
     private readonly RemoteHero owner = owner;
@@ -40,16 +41,26 @@ internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
     }
 
     public bool Present(WeaponExecutedData data)
-        => this.TryPrepareProxy(data.Slot, data.Item, InventItemKind.Indexes.Weapon, out var current)
-            && current.Weapons.Present(data);
-
-    public bool Present(SkillUsedData data)
-        => this.TryPrepareProxy(data.Slot, data.Item, InventItemKind.Indexes.Active, out var current)
-            && current.Skills.Present(data);
+    {
+        var weapon = this.ResolveWeapon(data.Slot, data.Item);
+        if (weapon == null)
+        {
+            return false;
+        }
+        weapon.playHitSfx(null, null, default, null, null);
+        return true;
+    }
 
     public bool Present(BowReleasedData data)
-        => this.TryPrepareProxy(data.Slot, data.Item, InventItemKind.Indexes.Weapon, out var current)
-            && current.Weapons.Present(data);
+    {
+        var weapon = this.ResolveWeapon(data.Slot, data.Item);
+        if (weapon == null)
+        {
+            return false;
+        }
+        weapon.playReleaseSfx(null, null, default, null, null);
+        return true;
+    }
 
     public bool Present(ShieldControlledData data)
     {
@@ -65,17 +76,15 @@ internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
             or ShieldIntentKind.ParryStart or ShieldIntentKind.ParryEnd;
     }
 
-    public bool Present(ShieldBlockData data)
+    public bool Present(MobAttackObservedData data)
     {
-        if (this.disposed || !this.owner.IsActive || data.Slot is < 0 or > 1
-            || data.BlockKind is not (ShieldBlockKind.Full or ShieldBlockKind.Partial))
+        if (this.disposed || !this.owner.IsActive)
         {
             return false;
         }
-        this.PlayParryEffects(data.BlockKind == ShieldBlockKind.Full);
-        if (data.SkillInterrupted)
+        if (data.Result is MobAttackResultKind.Blocked or MobAttackResultKind.Parried)
         {
-            this.owner.InterruptMobSkill(data.SourceNetId);
+            this.PlayParryEffects(data.Result == MobAttackResultKind.Parried);
         }
         return true;
     }
@@ -95,24 +104,15 @@ internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
         level.fx.frontShieldHit(this.owner, 6921449);
     }
 
-    private bool CanUse(RemoteHeroProxy current) => !this.disposed && this.owner.IsActive
-        && ReferenceEquals(current, this.proxy) && current.IsAlive;
-
-    private bool TryPrepareProxy(int slot, ItemRef? item, InventItemKind.Indexes kind, out RemoteHeroProxy current)
+    private Weapon? ResolveWeapon(int slot, ItemRef? item)
     {
-        current = null!;
-        if (item?.Kind != (int)kind || !this.EnsureProxy() || this.Proxy is not { } proxy)
+        var current = this.Proxy;
+        if (item == null || current == null
+            || HeroSyncNative.ResolveWeapon(current.Hero, slot, item.PermanentId, out var weapon) != HeroRejection.None)
         {
-            return false;
+            return null;
         }
-        _ = proxy.Inventory.EquipItem(slot, item);
-
-        if (!this.CanUse(proxy))
-        {
-            return false;
-        }
-        current = proxy;
-        return true;
+        return weapon != null && HeroSyncNative.MatchesIdentity(weapon.item, item) ? weapon : null;
     }
 
     public void ResetProxy()

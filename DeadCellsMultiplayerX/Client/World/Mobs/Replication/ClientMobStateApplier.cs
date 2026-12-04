@@ -113,7 +113,8 @@ internal sealed class ClientMobStateApplier(
     private void SyncAnimation(uint netId, Mob mob, AnimationSnapshot? previous, AnimationSnapshot? next,
         double renderTimeSec, bool handledByModifier)
     {
-        if (handledByModifier)
+        // Replacing the native cast clip discards its frame/end callbacks before the skill releases.
+        if (handledByModifier || this.mobModifiers.IsPlayingNativeAttack(mob))
         {
             this.ReleaseAnimation(netId);
             return;

@@ -11,13 +11,7 @@ using DeadCellsMultiplayerX.Engine.Serialization;
 using DeadCellsMultiplayerX.Simulation.Loadout;
 using Hashlink.Virtuals;
 using HaxeProxy.Runtime;
-using ModCore.Utilities;
 
-/// <summary>
-/// 采集 Hero 的同步信息。
-/// 思路：每次采集同时生成动态状态、外观静态数据与版本化 Loadout；
-/// Loadout 让晚加入/重连能直接恢复装备，而不必等对方第一次出手。
-/// </summary>
 public static class HeroUtils
 {
     /// <summary>
@@ -70,8 +64,22 @@ public static class HeroUtils
         dyn.ChangeMask |= HeroDynamic.BitLevel;
 
         var hero = (Hero)e;
-        var inventory = hero.inventory;
+        spawn.Loadout = CollectLoadout(hero);
 
+        if (e.spr != null)
+        {
+            dyn.Pos = new PosVector(
+                e.cx, e.cy, e.xr, e.yr, e.dir,
+                e.dx, e.dy, e.bdx, e.bdy);
+
+            FillSkinInfo(hero, spawn);
+            FillGlowData(e, spawn);
+        }
+    }
+
+    internal static PlayerLoadout CollectLoadout(Hero hero)
+    {
+        var inventory = hero.inventory;
         var loadout = new PlayerLoadout
         {
             Weapons =
@@ -93,17 +101,7 @@ public static class HeroUtils
         };
 
         loadout.Version = LoadoutCodec.ComputeVersion(loadout);
-        spawn.Loadout = loadout;
-
-        if (e.spr != null)
-        {
-            dyn.Pos = new PosVector(
-                e.cx, e.cy, e.xr, e.yr, e.dir,
-                e.dx, e.dy, e.bdx, e.bdy);
-
-            FillSkinInfo((Hero)e, spawn);
-            FillGlowData(e, spawn);
-        }
+        return loadout;
     }
 
     private static EquipmentSlot CreateSlot(InventItem? item)

@@ -64,7 +64,7 @@ internal sealed partial class ServerRuntime : Module<ServerRuntime>,
         {
             throw new InvalidOperationException("Server cannot attach another session.");
         }
-        var worlds = new WorldCoordinator(newSession, this.SavePath);
+        var worlds = new WorldCoordinator(newSession, this.SavePath, library => this.SpriteLibToAtlas.GetValueOrDefault(library));
         this.Session = newSession;
         this.Worlds = worlds;
         this.sessionTask = this.ObserveSessionAsync(newSession, worlds);

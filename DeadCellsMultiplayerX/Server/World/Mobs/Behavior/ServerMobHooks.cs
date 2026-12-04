@@ -1,11 +1,10 @@
 namespace DeadCellsMultiplayerX.Server.World.Mobs.Behavior;
 
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using dc;
 using dc.en;
 using dc.pr;
-using dc.tool.atk;
 using dc.tool.skill;
+using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Server.Integration.Events;
 using HaxeProxy.Runtime;
 using ModCore.Events;
@@ -32,12 +31,6 @@ internal sealed class ServerMobHooks(IServerMobHookHost host)
         group.Subscribe(
             () => Hook_Mob.postUpdate += this.Hook_Mob_postUpdate,
             () => Hook_Mob.postUpdate -= this.Hook_Mob_postUpdate);
-        // group.Subscribe(
-        //     () => Hook_Mob.onDamage += this.Hook_Mob_onDamage,
-        //     () => Hook_Mob.onDamage -= this.Hook_Mob_onDamage);
-        // group.Subscribe(
-        //     () => Hook_Mob.onDirectHitFromHero += this.Hook_Mob_onDirectHitFromHero,
-        //     () => Hook_Mob.onDirectHitFromHero -= this.Hook_Mob_onDirectHitFromHero);
         group.Subscribe(
             () => Hook_Mob.behaviourAi += this.Hook_Mob_behaviourAi,
             () => Hook_Mob.behaviourAi -= this.Hook_Mob_behaviourAi);
@@ -50,6 +43,9 @@ internal sealed class ServerMobHooks(IServerMobHookHost host)
         group.Subscribe(
             () => Hook_OldMobSkill.execute += this.Hook_OldMobSkill_execute,
             () => Hook_OldMobSkill.execute -= this.Hook_OldMobSkill_execute);
+        group.Subscribe(
+            () => Hook_OldSkill.interrupt += this.Hook_OldSkill_interrupt,
+            () => Hook_OldSkill.interrupt -= this.Hook_OldSkill_interrupt);
         group.Subscribe(
             () => Hook_Entity.dispose += this.Hook_Entity_dispose,
             () => Hook_Entity.dispose -= this.Hook_Entity_dispose);
@@ -96,12 +92,6 @@ internal sealed class ServerMobHooks(IServerMobHookHost host)
     private void Hook_Mob_postUpdate(Hook_Mob.orig_postUpdate orig, Mob self)
         => this.host.OnPostUpdate(self, () => orig(self));
 
-    private void Hook_Mob_onDamage(Hook_Mob.orig_onDamage orig, Mob self, AttackData atk)
-        => this.host.OnDamage(self, atk, () => orig(self, atk));
-
-    private void Hook_Mob_onDirectHitFromHero(Hook_Mob.orig_onDirectHitFromHero orig, Mob self, AttackData atk)
-        => this.host.OnDamage(self, atk, () => orig(self, atk));
-
     private void Hook_Mob_behaviourAi(Hook_Mob.orig_behaviourAi orig, Mob self)
     {
         if (!this.host.OnBehaviourAi(self))
@@ -127,6 +117,16 @@ internal sealed class ServerMobHooks(IServerMobHookHost host)
     {
         this.host.OnSkillExecute(self);
         orig(self, ratio);
+    }
+
+    private void Hook_OldSkill_interrupt(Hook_OldSkill.orig_interrupt orig, OldSkill self)
+    {
+        var charging = self.chargeF > 0;
+        orig(self);
+        if (charging && self is OldMobSkill skill && skill.owner is Mob mob && skill.chargeF <= 0)
+        {
+            this.host.OnSkillInterrupted(mob, skill);
+        }
     }
 
     private void Hook_Entity_dispose(Hook_Entity.orig_dispose orig, Entity self)

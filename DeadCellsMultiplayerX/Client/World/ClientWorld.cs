@@ -15,6 +15,7 @@ using DeadCellsMultiplayerX.Client.World.Mobs.Behavior;
 using DeadCellsMultiplayerX.Client.World.Mobs.Replication;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
+using DeadCellsMultiplayerX.Contracts.MobBehavior;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Foundation.Lifecycle;
 using DeadCellsMultiplayerX.Networking.HeroMessages;
@@ -53,16 +54,15 @@ internal sealed class ClientWorld : Disposable
 
         this.localHeroTracker = new LocalHeroTracker(session.CanRepairHeroTargetability);
         this.remoteHeroes = new RemoteHeroManager(
-            session, this.localHeroTracker.State, localGuid, this.InterruptRemoteMobSkill,
+            session, this.localHeroTracker.State, localGuid,
             this.frameReceiver.History, this.frameReceiver.HeroSpawns);
         var receiver = new HeroMessageReceiver<HeroEventMessage, bool>(HeroMessageProtocol.Catalog,
             HeroMessageDirection.ServerToClient);
         receiver.Bind<CommandResultData>(session.AcknowledgeCommand);
         receiver.Bind<WeaponExecutedData>(this.remoteHeroes.Present);
         receiver.Bind<BowReleasedData>(this.remoteHeroes.Present);
-        receiver.Bind<SkillUsedData>(this.remoteHeroes.Present);
         receiver.Bind<ShieldControlledData>(this.remoteHeroes.Present);
-        receiver.Bind<ShieldBlockData>(this.remoteHeroes.Present);
+        receiver.Bind<MobAttackObservedData>(this.remoteHeroes.Present);
         receiver.Seal();
         this.actionReplay = new HeroActionReplay(localGuid, receiver);
         this.remoteHeroes.HeroRemoved += this.actionReplay.RemoveHero;
@@ -74,6 +74,7 @@ internal sealed class ClientWorld : Disposable
         this.entityReplication.RegisterHandler(this.remoteMobs);
         this.entityReplication.RegisterHandler(this.loot);
         this.entityReplication.RegisterHandler(this.itemDrops);
+        this.entityReplication.RegisterHandler(new ClientHeroCombatVisuals(localGuid, this.frameReceiver.History));
         this.entityReplication.DebugLabels.Register(new MobDebugTextProvider(session));
 
         this.areaAffects = new ClientAreaAffectState(session);
@@ -219,6 +220,11 @@ internal sealed class ClientWorld : Disposable
     internal bool IsApplyingServerAreaAffect => this.areaAffects.IsApplyingServer;
 
     internal bool IsDeathSuppressed(Mob mob) => this.remoteMobs.IsDeathSuppressed(mob);
+    internal bool IsReplicatedMob(Mob mob) => !this.IsDisposed && this.entityStore.IsReplicated(mob);
+    internal bool IsRemoteCombatHero(Hero hero) => this.remoteHeroes.IsCombatProxy(hero);
+
+    internal bool TryGetMobAttack(Mob mob, dc.tool.skill.OldMobSkill skill, out MobModifierEvent action)
+        => this.MobModifiers.TryGetAttack(mob, skill, out action);
     internal void RequestGoldNugget(dc.en.inter.GoldNugget nugget) => this.loot.RequestGoldNugget(nugget);
 
     /// <summary>
@@ -376,19 +382,4 @@ internal sealed class ClientWorld : Disposable
         this.DisposeSafely(this.remoteHeroes, "remote heroes");
         this.DisposeSafely(this.localHeroTracker, "local hero tracker");
     }
-
-    private void InterruptRemoteMobSkill(uint netId)
-    {
-        if (this.IsDisposed || netId == 0 || !this.TryGetRemoteMob(netId, out var mob))
-        {
-            return;
-        }
-
-        var animation = mob.spr?.get_anim();
-        if (animation != null && !animation.destroyed)
-        {
-            animation.stopWithStateAnims();
-        }
-    }
-
 }

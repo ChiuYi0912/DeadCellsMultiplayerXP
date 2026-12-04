@@ -10,4 +10,5 @@ public enum EntityKind : byte
     Interactive = 5,
     Door = 6,
     ItemDrop = 7,
+    HeroCombatVisual = 8,
 }

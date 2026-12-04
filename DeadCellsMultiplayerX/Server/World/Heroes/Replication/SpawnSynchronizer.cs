@@ -8,7 +8,7 @@ internal sealed class SpawnSynchronizer(ClientFrameCollector frames)
 
     public void Sync(ServerHero hero)
     {
-        if (!hero.IsAlive)
+        if (!hero.IsAlive || hero.HoldsEquipment)
         {
             return;
         }
@@ -39,7 +39,7 @@ internal sealed class SpawnSynchronizer(ClientFrameCollector frames)
 
         if (spawn.Loadout != null)
         {
-            _ = hero.Inventory.EquipLoadout(hero.Loadout.MergePickedUpEquipment(spawn.Loadout));
+            _ = hero.Inventory.EquipLoadout(hero.Loadout.MergePickedUpEquipment(spawn.Loadout), syncExistingAmmo: false);
         }
 
         hero.MarkSpawnApplied(spawn.Version);

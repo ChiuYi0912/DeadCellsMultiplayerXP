@@ -61,4 +61,5 @@ public class EntityDynamic
     [Key(9)] public byte[]? Extra { get; set; }
 
     [Key(10)] public LootMagnetState? LootMagnet { get; set; }
+    [Key(11)] public HeroCombatVisualState? CombatVisual { get; set; }
 }

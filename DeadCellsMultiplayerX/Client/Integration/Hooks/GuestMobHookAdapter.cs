@@ -1,14 +1,13 @@
 namespace DeadCellsMultiplayerX.Client.Integration.Hooks;
 
-using DeadCellsMultiplayerX.Engine.Adapters.Mobs;
+using dc;
+using dc.en;
+using dc.en.inter;
+using dc.pr;
+using dc.tool.skill;
 using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Death;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Foundation.Lifecycle;
-using dc.en.inter;
-using dc.en;
-using dc.pr;
-using dc.tool.skill;
-using dc;
 using ModCore.Events;
 
 internal sealed class GuestMobHookAdapter(IGuestMobHookHost host) : ScopedEventReceiver, IOnMobDeathRequested
@@ -22,16 +21,16 @@ internal sealed class GuestMobHookAdapter(IGuestMobHookHost host) : ScopedEventR
             () => Hook_Mob.aiLocked -= this.Hook_Mob_aiLocked);
 
         group.Subscribe(
-            () => Hook_Mob.canUpdate += Hook_Mob_canUpdate,
-            () => Hook_Mob.canUpdate -= Hook_Mob_canUpdate);
+            () => Hook_Mob.canUpdate += this.Hook_Mob_canUpdate,
+            () => Hook_Mob.canUpdate -= this.Hook_Mob_canUpdate);
 
         group.Subscribe(
             () => Hook_Mob.fixedUpdate += this.Hook_Mob_fixedUpdate,
             () => Hook_Mob.fixedUpdate -= this.Hook_Mob_fixedUpdate);
 
         group.Subscribe(
-            () => Hook_Mob.moveBlocked += Hook_Mob_moveBlocked,
-            () => Hook_Mob.moveBlocked -= Hook_Mob_moveBlocked);
+            () => Hook_Mob.moveBlocked += this.Hook_Mob_moveBlocked,
+            () => Hook_Mob.moveBlocked -= this.Hook_Mob_moveBlocked);
 
         group.Subscribe(
             () => Hook_Mob.initSkills += this.Hook_Mob_initSkills,
@@ -42,16 +41,15 @@ internal sealed class GuestMobHookAdapter(IGuestMobHookHost host) : ScopedEventR
             () => Hook_Level.attachMobs -= Hook_Level_attachMobs);
 
         group.Subscribe(
-            () => Hook_OldMobSkill.update += Hook_OldMobSkill_update,
-            () => Hook_OldMobSkill.update -= Hook_OldMobSkill_update);
+            () => Hook_OldMobSkill.update += this.Hook_OldMobSkill_update,
+            () => Hook_OldMobSkill.update -= this.Hook_OldMobSkill_update);
 
         group.Subscribe(
-            () => Hook_OldSkill.interrupt += Hook_OldSkill_interrupt,
-            () => Hook_OldSkill.interrupt -= Hook_OldSkill_interrupt);
-
+            () => Hook_OldSkill.isReady += this.Hook_OldSkill_isReady,
+            () => Hook_OldSkill.isReady -= this.Hook_OldSkill_isReady);
         group.Subscribe(
-            () => Hook_OldSkill.isReady += Hook_OldSkill_isReady,
-            () => Hook_OldSkill.isReady -= Hook_OldSkill_isReady);
+            () => Hook_OldSkill.prepare += this.Hook_OldSkill_prepare,
+            () => Hook_OldSkill.prepare -= this.Hook_OldSkill_prepare);
     }
     private void Hook_Mob_initSkills(Hook_Mob.orig_initSkills orig, Mob self)
     {
@@ -145,14 +143,6 @@ internal sealed class GuestMobHookAdapter(IGuestMobHookHost host) : ScopedEventR
         self.nbTotalMobs = nbTotal;
     }
 
-    private static void Hook_OldSkill_interrupt(Hook_OldSkill.orig_interrupt orig, OldSkill self)
-    {
-        if (self is not OldMobSkill)
-        {
-            orig(self);
-        }
-    }
-
     EventResult<bool> IOnMobDeathRequested.ShouldSuppressMobDeath(Mob mob)
         => this.host.IsDeathSuppressed(mob) ? new(true) : default;
 
@@ -163,20 +153,58 @@ internal sealed class GuestMobHookAdapter(IGuestMobHookHost host) : ScopedEventR
         this.host.MobModifiers?.OnMobFixedUpdate(self, this.host.SyncedTimeMs);
     }
 
-    private static bool Hook_Mob_canUpdate(Hook_Mob.orig_canUpdate _, Mob __)
-        => true;
+    private bool Hook_Mob_canUpdate(Hook_Mob.orig_canUpdate orig, Mob self)
+        => this.host.IsReplicatedMob(self) || orig(self);
 
-    private bool Hook_Mob_aiLocked(Hook_Mob.orig_aiLocked _, Mob self)
-        => this.host.MobModifiers?.DispatchAiLocked(self, this.host.SyncedTimeMs) ?? true;
+    private bool Hook_Mob_aiLocked(Hook_Mob.orig_aiLocked orig, Mob self)
+        => this.host.IsReplicatedMob(self)
+            ? this.host.MobModifiers?.DispatchAiLocked(self, this.host.SyncedTimeMs) ?? true
+            : orig(self);
 
-    private static bool Hook_OldSkill_isReady(Hook_OldSkill.orig_isReady _, OldSkill __)
-        => true;
+    private bool Hook_OldSkill_isReady(Hook_OldSkill.orig_isReady orig, OldSkill self)
+        => (self is OldMobSkill skill && this.host.MobModifiers?.IsPreparingFromServer(skill) == true) || orig(self);
 
-    private static void Hook_OldMobSkill_update(Hook_OldMobSkill.orig_update _, OldMobSkill self)
-        => self.MobSkillUpdate();
+    private bool Hook_OldSkill_prepare(Hook_OldSkill.orig_prepare orig, OldSkill self, int? data)
+    {
+        if (self is OldMobSkill skill && skill.owner is Mob mob && this.host.IsReplicatedMob(mob)
+            && this.host.MobModifiers?.IsPreparingFromServer(skill) != true)
+        {
+            return false;
+        }
+        return orig(self, data);
+    }
 
-    private static bool Hook_Mob_moveBlocked(Hook_Mob.orig_moveBlocked _, Mob __)
-        => false;
+    private void Hook_OldMobSkill_update(Hook_OldMobSkill.orig_update orig, OldMobSkill self)
+    {
+        if (self.owner is not Mob mob || !this.host.IsReplicatedMob(mob))
+        {
+            orig(self);
+            return;
+        }
 
+        // Native manual skills still update their charge and execute, but never select a new attack.
+        var manual = self.manual;
+        var allowInAir = self.allowInAir;
+        var interruptOnNoTarget = self.interruptOnNoTarget;
+        self.manual = true;
+        if (this.host.MobModifiers?.RestoreAttackTarget(mob, self) == true)
+        {
+            // Replica physics are disabled: their grounded cooldown cannot validate server-approved casts.
+            self.allowInAir = true;
+            self.interruptOnNoTarget = false;
+        }
+        try
+        {
+            orig(self);
+        }
+        finally
+        {
+            self.manual = manual;
+            self.allowInAir = allowInAir;
+            self.interruptOnNoTarget = interruptOnNoTarget;
+        }
+    }
 
+    private bool Hook_Mob_moveBlocked(Hook_Mob.orig_moveBlocked orig, Mob self)
+        => !this.host.IsReplicatedMob(self) && orig(self);
 }

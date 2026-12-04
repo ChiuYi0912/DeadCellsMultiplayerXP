@@ -2,13 +2,13 @@ namespace DeadCellsMultiplayerX.Contracts.Protocol;
 
 public static class ProtocolVersion
 {
-    public const int Major = 5;
+    public const int Major = 6;
 
     public const int Minor = 0;
 
     public const uint RequiredCapabilities = (uint)(
         ProtocolCapabilities.MechanismHeroMessages
-        | ProtocolCapabilities.ServerShieldState
+        | ProtocolCapabilities.ClientMobHitAuthority
         | ProtocolCapabilities.ReliableHeroCommands
         | ProtocolCapabilities.AuthoritativeLootMagnet
         | ProtocolCapabilities.AuthoritativeRoomEquipment
@@ -17,7 +17,7 @@ public static class ProtocolVersion
 
     public const uint SupportedCapabilities = (uint)(
         ProtocolCapabilities.MechanismHeroMessages
-        | ProtocolCapabilities.ServerShieldState
+        | ProtocolCapabilities.ClientMobHitAuthority
         | ProtocolCapabilities.ReliableHeroCommands
         | ProtocolCapabilities.AuthoritativeLootMagnet
         | ProtocolCapabilities.AuthoritativeRoomEquipment
@@ -35,7 +35,7 @@ public enum ProtocolCapabilities : uint
 
     MechanismHeroMessages = 1u << 3,
 
-    ServerShieldState = 1u << 1,
+    ClientMobHitAuthority = 1u << 1,
 
     ReliableHeroCommands = 1u << 2,
 

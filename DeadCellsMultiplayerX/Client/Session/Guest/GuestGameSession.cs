@@ -18,6 +18,7 @@ using DeadCellsMultiplayerX.Contracts.Protocol;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Diagnostics;
 using DeadCellsMultiplayerX.Engine.Adapters.Levels;
+using DeadCellsMultiplayerX.Engine.Hooks.Heroes;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Foundation.Versioning;
 using DeadCellsMultiplayerX.Networking.HeroMessages;
@@ -261,6 +262,8 @@ internal sealed partial class GuestGameSession
         this.sessionHooks.Add(mobs);
         mobs.RegisterHooks(this.sessionHooks);
         new GuestCombatHookAdapter(this).RegisterHooks(this.sessionHooks);
+        new HeroReplicaHooks(hero => this.ClientWorld?.IsRemoteCombatHero(hero) == true)
+            .RegisterHooks(this.sessionHooks);
 
         var mobDrops = new GuestMobDropSuppression();
         this.sessionHooks.Add(mobDrops);
@@ -437,6 +440,7 @@ internal sealed partial class GuestGameSession
         }
 
         this.Clock.Tick();
+        this.SendPendingHeroCommands(this.SyncedTimeMs);
 
         if (this.CanTickWorld)
         {
@@ -461,7 +465,6 @@ internal sealed partial class GuestGameSession
         }
     }
 
-
     private void OnNativeLevelEntered(long generation, LevelTransition transition, dc.pr.Game game, string levelId)
     {
         if (this.IsDisposed || generation != this.levelLifecycle.Generation || game != Game
@@ -470,6 +473,7 @@ internal sealed partial class GuestGameSession
             return;
         }
         this.ClearLevelEntrySubscription();
+        this.localActions.OnLevelEntered(game.hero);
         this.Logger.Information("Guest native level entered: generation={Generation} target={LevelId}", generation, levelId);
         this.CreateAndStartWorld(game, this.levelLifecycle.MinimumEpochExclusive);
     }
@@ -642,6 +646,9 @@ internal sealed partial class GuestGameSession
 
     internal bool RecordHeroCommand<TData>(Hero hero, TData data) where TData : class
         => this.localActions.RecordCommand(hero, data);
+
+    internal bool IsLocalHero(Hero? hero) => hero != null && this.localActions.IsLocalHero(hero);
+    internal Hero? LocalHero => this.localActions.LocalHero;
 
     internal void ObserveWorldEpoch(int epoch)
     {

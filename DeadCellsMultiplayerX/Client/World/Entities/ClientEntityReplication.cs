@@ -52,7 +52,8 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IClient
                 {
                     return;
                 }
-                if (spawn != null && spawn.NetId != 0)
+                if (spawn != null && spawn.NetId != 0
+                    && this.handlers.TryGetValue(spawn.Kind, out var spawnHandler) && spawnHandler.ShouldTrack(spawn))
                 {
                     this.TryCreate(this.Store.Track(spawn));
                 }

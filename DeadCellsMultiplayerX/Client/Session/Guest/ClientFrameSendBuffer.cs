@@ -1,17 +1,13 @@
 namespace DeadCellsMultiplayerX.Client.Session.Guest;
 
-using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 
 /// <summary>
 /// 客户端发送缓冲
 /// 保存最新采集结果，组装上传帧并保留服务端 NACK 补发历史
 /// </summary>
-internal sealed class ClientFrameSendBuffer(Func<long, IReadOnlyList<HeroCommandMessage>> pendingCommands)
+internal sealed class ClientFrameSendBuffer
 {
-    private readonly Func<long, IReadOnlyList<HeroCommandMessage>> pendingCommands = pendingCommands
-            ?? throw new ArgumentNullException(nameof(pendingCommands));
-
     /// <summary>
     /// 缓冲最大存储值
     /// </summary>
@@ -89,7 +85,7 @@ internal sealed class ClientFrameSendBuffer(Func<long, IReadOnlyList<HeroCommand
     /// <summary>
     /// 用最近一次采集构建世界帧,分配序号并写入发送历史
     /// </summary>
-    public ClientWorldFrame? BuildFrameAndRecord(long appliedLootAward, long appliedItemDropAward)
+    public ClientWorldFrame? BuildFrameAndRecord(long appliedLootAward, long appliedItemDropAward, bool forceSpawn)
     {
         if (this.capturedDynamic == null)
         {
@@ -109,7 +105,7 @@ internal sealed class ClientFrameSendBuffer(Func<long, IReadOnlyList<HeroCommand
         // 静态数据在首次、变化时附带,并定期重发作为关键帧
         this.framesSinceSpawn++;
         if (this.capturedSpawn != null
-            && (this.lastSpawn == null
+            && (forceSpawn || this.lastSpawn == null
                 || !this.capturedSpawn.SameAs(this.lastSpawn)
                 || this.framesSinceSpawn >= SPAWN_REFRESH_FRAMES))
         {
@@ -125,7 +121,6 @@ internal sealed class ClientFrameSendBuffer(Func<long, IReadOnlyList<HeroCommand
             ClientTimeMs = this.capturedTimeMs,
             FrameId = frame,
             Heroes = [upload],
-            Commands = [.. this.pendingCommands(this.capturedTimeMs)],
             AppliedLootAward = appliedLootAward,
             AppliedItemDropAward = appliedItemDropAward,
         };

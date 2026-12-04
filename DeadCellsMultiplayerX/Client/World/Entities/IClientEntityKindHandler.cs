@@ -1,14 +1,15 @@
 namespace DeadCellsMultiplayerX.Client.World.Entities;
 
+using System.Diagnostics.CodeAnalysis;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.EntityEvents;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using HaxeProxy.Runtime;
-using System.Diagnostics.CodeAnalysis;
 
 internal interface IClientEntityKindHandler
 {
     public EntityKind Kind { get; }
+    public bool ShouldTrack(EntitySpawn spawn) => true;
 
     public bool TryCreate(EntitySpawn spawn, [NotNullWhen(true)] out HaxeProxyBase? native);
 

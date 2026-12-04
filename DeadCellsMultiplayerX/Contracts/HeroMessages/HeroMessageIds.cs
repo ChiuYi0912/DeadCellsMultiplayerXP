@@ -8,11 +8,12 @@ public static class HeroMessageIds
     public const uint BowRelease = 0x1004;
     public const uint GoldNuggetRequest = 0x1007;
     public const uint ItemDropPickup = 0x1008;
+    public const uint HeroActionCancelled = 0x1009;
+    public const uint MobAttackResult = 0x100A;
+    public const uint ObservedMobAttack = 0x2007;
 
     public const uint CommandResult = 0x2001;
     public const uint WeaponExecuted = 0x2002;
-    public const uint SkillUsed = 0x2003;
     public const uint ShieldControlled = 0x2004;
-    public const uint ShieldBlock = 0x2005;
     public const uint BowReleased = 0x2006;
 }

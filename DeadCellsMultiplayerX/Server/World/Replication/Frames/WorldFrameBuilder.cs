@@ -2,8 +2,8 @@ namespace DeadCellsMultiplayerX.Server.World.Replication.Frames;
 
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.EntityEvents;
-using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Contracts.Loot;
+using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Server.World.Replication.Areas;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using Serilog;
@@ -213,12 +213,6 @@ internal sealed class WorldFrameBuilder
         };
     }
 
-    /// <summary>
-    /// 获取最新广播帧
-    /// </summary>
-    public WorldFrame? GetLatest()
-        => this.history.Count > 0 ? this.history[^1] : null;
-
     public void Clear()
     {
         this.history.Clear();
@@ -275,7 +269,7 @@ internal sealed class WorldFrameBuilder
         };
 
         // Native reads finish before any queue is consumed.
-        this.entityBuilder.Commit(serverTimeMs, entities);
+        this.entityBuilder.Commit(entities);
         this.collector.CommitChanges(frame.Spawned.Count, frame.Despawned.Count);
         this.heroes.CommitHeroEvents(frame.HeroEvents.Count);
         foreach (var (source, count) in pending)

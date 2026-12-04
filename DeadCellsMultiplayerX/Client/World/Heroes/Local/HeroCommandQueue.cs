@@ -2,13 +2,11 @@ namespace DeadCellsMultiplayerX.Client.World.Heroes.Local;
 
 using DeadCellsMultiplayerX.Contracts.Actions;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
+using DeadCellsMultiplayerX.Contracts.Loadout;
 
-/// <summary>
-/// 未确认动作命令队列
-/// </summary>
 internal sealed class HeroCommandQueue
 {
-    private const int MAX_PENDING = 64;
+    private const int MAX_PENDING = 128;
     private const long RETENTION_MS = 5000;
 
     private readonly SortedDictionary<long, PendingCommand> pending = [];
@@ -20,24 +18,22 @@ internal sealed class HeroCommandQueue
 
     public long NextCommandId() => ++this.nextCommandId;
 
-    public void Enqueue(HeroCommandMessage command)
+    public bool TryEnqueue(HeroCommandMessage command, PlayerLoadout? requiredLoadout)
     {
-        if (command == null || command.CommandId <= 0)
+        if (command.Epoch != this.epoch || this.pending.Count >= MAX_PENDING)
         {
-            return;
+            return false;
         }
 
         this.pending[command.CommandId] = new PendingCommand(
             command,
-            command.ClientTimeMs + RETENTION_MS);
+            command.ClientTimeMs + RETENTION_MS,
+            requiredLoadout);
 
-        while (this.pending.Count > MAX_PENDING)
-        {
-            _ = this.pending.Remove(this.pending.Keys.First());
-        }
+        return true;
     }
 
-    public IReadOnlyList<HeroCommandMessage> GetPending(long nowMs)
+    public IReadOnlyList<HeroCommandMessage> GetPending(long nowMs, int maxCount)
     {
         this.Prune(nowMs);
 
@@ -46,13 +42,54 @@ internal sealed class HeroCommandQueue
             return [];
         }
 
-        var result = new List<HeroCommandMessage>(this.pending.Count);
+        var result = new List<HeroCommandMessage>(Math.Min(this.pending.Count, maxCount));
+        var includesLoadout = false;
         foreach (var entry in this.pending.Values)
         {
+            if (entry.RequiredLoadout != null)
+            {
+                if (includesLoadout || !entry.Command.RequiredLoadoutFrame.HasValue)
+                {
+                    break;
+                }
+                includesLoadout = true;
+            }
             result.Add(entry.Command);
+            if (result.Count == maxCount)
+            {
+                break;
+            }
         }
 
         return result;
+    }
+
+    public bool TryGetRequiredLoadout(long nowMs, int generation, out HeroCommandMessage command, out PlayerLoadout loadout)
+    {
+        this.Prune(nowMs);
+        foreach (var entry in this.pending.Values)
+        {
+            if (entry.RequiredLoadout != null && entry.Command.HeroGeneration == generation)
+            {
+                command = entry.Command;
+                loadout = entry.RequiredLoadout;
+                return true;
+            }
+        }
+        command = null!;
+        loadout = null!;
+        return false;
+    }
+
+    public void AcknowledgeBatch(HeroCommandMessage[] commands)
+    {
+        foreach (var command in commands)
+        {
+            if (command.Epoch == this.epoch)
+            {
+                this.pending.Remove(command.CommandId);
+            }
+        }
     }
 
     public bool Acknowledge(HeroEventMessage message, CommandResultData result, string localGuid)
@@ -85,6 +122,8 @@ internal sealed class HeroCommandQueue
         this.nextCommandId = 0;
     }
 
+    public void DiscardPending() => this.pending.Clear();
+
     private void Prune(long nowMs)
     {
         while (this.pending.Count > 0)
@@ -101,5 +140,6 @@ internal sealed class HeroCommandQueue
 
     private readonly record struct PendingCommand(
         HeroCommandMessage Command,
-        long ExpiresAtMs);
+        long ExpiresAtMs,
+        PlayerLoadout? RequiredLoadout);
 }

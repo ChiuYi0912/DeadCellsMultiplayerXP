@@ -20,7 +20,6 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
     private static readonly ILogger Logger = Log.ForContext<RemoteHero>();
     private readonly WorldFrameHistory history;
     private readonly Func<long> syncedTimeMs;
-    private readonly Action<uint> interruptMobSkill;
     private readonly SpriteAnimationPlayer animation;
     private LevelKey targetLevel;
     private bool componentsReleased;
@@ -28,13 +27,12 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
     private bool loggedLevelWait;
 
     public RemoteHero(Level level, WorldFrameHistory history, string guid,
-        Func<long> syncedTimeMs, Action<uint> interruptMobSkill, int x = 0, int y = 0)
+        Func<long> syncedTimeMs, int x = 0, int y = 0)
         : base(level, x, y)
     {
         this.history = history;
         this.Guid = guid;
         this.syncedTimeMs = syncedTimeMs;
-        this.interruptMobSkill = interruptMobSkill;
         this.CreatedLevel = LevelUtils.KeyOf(level);
         this.Motion = new RemoteHeroMotion(this);
         this.animation = new();
@@ -46,6 +44,7 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
 
     public string Guid { get; }
     public LevelKey CreatedLevel { get; }
+    public int HeroGeneration { get; private set; }
     public bool IsActive => !this.componentsReleased && !this.destroyed;
     public long SyncedTimeMs => this.syncedTimeMs();
     public RemoteHeroMotion Motion { get; }
@@ -87,6 +86,7 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
 
     public void SnapToState(HeroDynamic state)
     {
+        this.HeroGeneration = state.HeroGeneration;
         this.targetLevel = LevelKey.Make(state.LevelId, state.SubLevelIndex);
         this.Motion.SnapTo(state.Pos);
     }
@@ -128,8 +128,6 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
     internal bool CanPresent(HeroEventMessage message) => this.IsActive
         && message.LevelId == this.CreatedLevel.LevelId
         && message.SubLevelIndex == this.CreatedLevel.SubLevelIndex;
-
-    internal void InterruptMobSkill(uint netId) => this.interruptMobSkill(netId);
 
     public override void destroy()
     {

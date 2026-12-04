@@ -3,9 +3,10 @@ namespace DeadCellsMultiplayerX.Server.World.Mobs.Behavior;
 using dc.en;
 using dc.pr;
 using dc.tool._Cooldown;
-using dc.tool.atk;
 using dc.tool.skill;
 using DeadCellsMultiplayerX.Contracts.EntityEvents;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
+using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Behavior;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Server.World.Heroes;
 using DeadCellsMultiplayerX.Server.World.Mobs.Combat;
@@ -44,7 +45,34 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
 
     void IServerMobHookHost.RegisterMob(Mob mob, dc.level.Mob? descriptor, Level level)
         => this.entities.Register(mob, descriptor, level);
-    void IServerMobHookHost.UnregisterMob(Mob mob) => this.entities.Unregister(mob);
+    void IServerMobHookHost.UnregisterMob(Mob mob)
+    {
+        if (this.entities.TryGetNetId(mob, out var netId))
+        {
+            this.attacks.Remove(netId);
+        }
+        this.entities.Unregister(mob);
+    }
+
+    internal bool RecordAttackResult(ServerHero actor, MobAttackResultData result)
+    {
+        var now = this.clock();
+        if (this.IsDisposed || !this.attacks.TryRecordResult(actor.OwnerGuid, actor.LevelKey, result, now, out var action))
+        {
+            return false;
+        }
+
+        if (result.SkillInterrupted && this.attacks.IsCurrent(action)
+            && this.entities.TryGetMob(action.NetId, out var source) && !source.destroyed)
+        {
+            var skill = NativeMobSkill.Find(source, action.SkillId);
+            if (skill != null && skill.chargeF > 0)
+            {
+                skill.interrupt();
+            }
+        }
+        return true;
+    }
 
     public void TryAttach(Mob mob)
     {
@@ -61,7 +89,7 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
         this.modifiers.Tick(nowMs);
         if (!this.IsDisposed)
         {
-            _ = this.attacks.Tick(nowMs);
+            this.attacks.ExpireResults(nowMs);
         }
     }
 
@@ -130,13 +158,6 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
         }
     }
 
-    public void OnDamage(Mob mob, AttackData atk, Action original)
-    {
-        var hero = this.aggro.ResolveAttackerHero(atk)
-            ?? this.aggro.ResolveMobHero(mob);
-        this.aggro.RunAsHero(hero, original);
-    }
-
     /// <summary>
     /// 返回 true 表示修改器已接管 AI 行为。
     /// </summary>
@@ -201,5 +222,13 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
         }
 
         this.modifiers.DispatchSkillExecute(mob, skill, this.clock());
+    }
+
+    public void OnSkillInterrupted(Mob mob, OldMobSkill skill)
+    {
+        if (!this.IsDisposed && this.entities.TryGetNetId(mob, out var id))
+        {
+            this.attacks.End(id, skill.id.ToString(), this.clock());
+        }
     }
 }

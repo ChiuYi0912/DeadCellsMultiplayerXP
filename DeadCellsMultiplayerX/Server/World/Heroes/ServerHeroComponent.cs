@@ -3,12 +3,13 @@ namespace DeadCellsMultiplayerX.Server.World.Heroes;
 using dc;
 using dc.en;
 using dc.tool.atk;
-using dc.tool.weap;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
+using DeadCellsMultiplayerX.Engine.Hooks.Heroes;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using DeadCellsMultiplayerX.Networking.HeroMessages;
 using DeadCellsMultiplayerX.Server.World.Heroes.Actions.Commands;
+using DeadCellsMultiplayerX.Server.World.Heroes.Actions.Execution;
 using DeadCellsMultiplayerX.Server.World.Heroes.Replication;
-using DeadCellsMultiplayerX.Server.World.Heroes.Shield;
 using DeadCellsMultiplayerX.Server.World.Items;
 using DeadCellsMultiplayerX.Server.World.Loot;
 using DeadCellsMultiplayerX.Server.World.Mobs.Combat;
@@ -16,9 +17,9 @@ using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using DeadCellsMultiplayerX.Server.World.Replication.Frames;
 
 /// <summary>
-/// 持有原生 Hero 管理器、同步、动作与格挡状态，以及自身的 Hook 租约。
+/// 在游戏线程维护服务端 Hero、装备状态和已经收件的动作命令。
 /// </summary>
-internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFrameSource, IServerHeroHookHost, IServerShieldHookHost
+internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFrameSource, IServerHeroHookHost
 {
     private readonly ServerHeroManager heroes;
     private readonly ServerAggroManager aggro;
@@ -26,66 +27,94 @@ internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFra
     private readonly ServerActorState actorState = new();
     private readonly SpawnSynchronizer spawns;
     private readonly ServerHeroMessages messages;
-    private readonly ShieldAttackArbiter shield;
+    private readonly ServerHeroCombat combat;
     private readonly HookGroup hooks = new();
+    private readonly Queue<(string Guid, HeroCommandMessage[] Commands, long? LoadoutFrame, TaskCompletionSource<bool> Completion)> pending = [];
 
     public ServerHeroComponent(ServerHeroManager heroes, ClientFrameCollector frames,
-        ServerEntityRegistry entities, ServerEntityHistory history, Func<long> getTime, ServerAggroManager aggro,
-        ServerLootRuntime loot, ServerItemDropHandler itemDrops)
+        Func<long> getTime, ServerAggroManager aggro, ServerLootRuntime loot, ServerItemDropHandler itemDrops,
+        Func<ServerHero, MobAttackResultData, bool> reportMobAttack, ServerHeroCombatVisuals combatVisuals)
     {
         this.heroes = heroes;
         this.aggro = aggro;
         this.frames = frames;
         this.spawns = new SpawnSynchronizer(frames);
-        this.shield = new ShieldAttackArbiter(this.actorState, entities, getTime);
+        this.combat = new ServerHeroCombat(combatVisuals);
         this.messages = new ServerHeroMessages(this.actorState, heroes, this.spawns,
-            frames, entities, history, getTime, loot, itemDrops);
+            frames, this.combat, reportMobAttack, getTime, loot, itemDrops);
+        this.combat.RegisterHooks(this.hooks);
+        new HeroAttackHooks(static target => target is not Hero, this.RunNativeHit).RegisterHooks(this.hooks);
+        new HeroReplicaHooks(hero => heroes.TryGet(hero, out _)).RegisterHooks(this.hooks);
 
-        this.hooks.Subscribe(() => this.frames.CommandsReceived += this.HandleCommands,
-            () => this.frames.CommandsReceived -= this.HandleCommands);
         new ServerHeroHooks(this).RegisterHooks(this.hooks);
-        new ServerShieldHooks(this).RegisterHooks(this.hooks);
-
     }
 
     bool IServerHeroHookHost.IsClientHero(Entity entity) => this.heroes.TryGet(entity, out _);
     void IServerHeroHookHost.RunAsHero(Hero hero, Action original) => this.aggro.RunAsHero(hero, original);
 
-    public void OnShieldBlock(BaseShield shield, AttackData? sourceAtk, bool fullParry)
+    private void RunNativeHit(Hook__AttackUtils.orig_hit orig, AttackData attack, Entity target)
     {
-        if (!this.IsDisposed && shield.owner is { } owner && this.heroes.TryGet(owner, out var hero))
+        if (attack.source is Hero hero && this.heroes.TryGet(hero, out _))
         {
-            this.shield.OnBlock(hero, shield, sourceAtk, fullParry);
+            using var context = HeroContextScope.Enter(hero._level?.game, hero);
+            orig(attack, target);
+            return;
         }
-    }
-
-    public void OnShieldCounter(BaseShield shield, AttackData? sourceAtk, bool fullParry)
-    {
-        if (!this.IsDisposed && shield.owner is { } owner && this.heroes.TryGet(owner, out _))
-        {
-            this.shield.OnCounter(shield, sourceAtk, fullParry);
-        }
+        orig(attack, target);
     }
 
     public void DumpCommandJournal(TextWriter writer, int count) => this.messages.Journal.Dump(writer, count);
 
     protected override void OnBeginEpoch(int epoch)
     {
+        this.combat.Clear();
         this.actorState.BeginEpoch(epoch);
         this.messages.BeginEpoch();
-        this.shield.Clear();
         this.Logger.Information("Client hero action epoch begin: {Epoch}", epoch);
     }
 
-    protected override void OnTick(long nowMs) => this.heroes.Sync(this.frames, nowMs);
+    protected override void OnTick(long nowMs)
+    {
+        this.heroes.Sync(this.frames, nowMs);
+        this.combat.Tick(nowMs);
+        var count = this.pending.Count;
+        while (count-- > 0 && this.pending.TryDequeue(out var batch))
+        {
+            if (this.IsDisposed || !this.frames.TryGetHeroState(batch.Guid, out var current)
+                || batch.Commands[^1].HeroGeneration > current.HeroGeneration
+                || (batch.LoadoutFrame is long sequence && !this.frames.HasDeliveredFrame(batch.Guid, sequence)))
+            {
+                batch.Completion.TrySetResult(false);
+                continue;
+            }
+
+            var completed = false;
+            try
+            {
+                foreach (var command in batch.Commands)
+                {
+                    this.messages.Handle(batch.Guid, command);
+                }
+                completed = true;
+            }
+            finally
+            {
+                batch.Completion.TrySetResult(completed);
+            }
+        }
+    }
 
     protected override void MyDispose()
     {
+        while (this.pending.TryDequeue(out var batch))
+        {
+            batch.Completion.TrySetResult(false);
+        }
         this.DisposeSafely(this.heroes, "client heroes");
+        this.combat.Clear();
         this.hooks.Dispose();
         this.DisposeSafely(this.messages, "hero messages");
         this.actorState.Reset();
-        this.shield.Clear();
     }
 
     void IServerHeroFrameSource.SyncEquipment()
@@ -96,24 +125,40 @@ internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFra
         }
     }
 
-    List<HeroEventMessage> IServerHeroFrameSource.PeekHeroEvents()
-    {
-        this.shield.Clear();
-        return this.actorState.PeekEvents();
-    }
+    List<HeroEventMessage> IServerHeroFrameSource.PeekHeroEvents() => this.actorState.PeekEvents();
 
     void IServerHeroFrameSource.CommitHeroEvents(int count) => this.actorState.CommitEvents(count);
 
-    private void HandleCommands(string senderGuid, IReadOnlyList<HeroCommandMessage> commands)
+    public Task<bool> QueueCommands(string senderGuid, HeroCommandMessage[] commands)
     {
-        if (this.IsDisposed || commands == null)
+        if (this.IsDisposed || commands == null || commands.Length is 0 or > 32 || this.pending.Count >= 64
+            || !this.heroes.TryGet(senderGuid, out _))
         {
-            return;
+            return Task.FromResult(false);
         }
 
+        long previous = 0;
+        long? loadoutFrame = null;
         foreach (var command in commands)
         {
-            this.messages.Handle(senderGuid, command);
+            if (command == null || command.CommandId <= previous || command.Epoch != this.actorState.Epoch
+                || command.Payload == null || command.Payload.Length > HeroMessageCatalog.DefaultMaxPayloadBytes)
+            {
+                return Task.FromResult(false);
+            }
+            previous = command.CommandId;
+            if (command.RequiredLoadoutFrame is long sequence)
+            {
+                if (command.TypeId != HeroMessageIds.SkillUse || loadoutFrame.HasValue || sequence < 0)
+                {
+                    return Task.FromResult(false);
+                }
+                loadoutFrame = sequence;
+            }
         }
+
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        this.pending.Enqueue((senderGuid, commands, loadoutFrame, completion));
+        return completion.Task;
     }
 }

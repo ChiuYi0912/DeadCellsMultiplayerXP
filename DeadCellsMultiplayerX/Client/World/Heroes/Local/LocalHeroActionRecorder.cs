@@ -1,21 +1,40 @@
 namespace DeadCellsMultiplayerX.Client.World.Heroes.Local;
 
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using System.Runtime.CompilerServices;
+using dc;
 using dc.en;
 using dc.tool;
+using dc.tool.atk;
 using dc.tool.hero;
 using dc.tool.hero.weap;
+using dc.tool.skill;
 using dc.tool.weap;
 using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Contracts.Actions;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
+using DeadCellsMultiplayerX.Contracts.Loadout;
+using DeadCellsMultiplayerX.Contracts.MobBehavior;
+using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
+using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Behavior;
+using DeadCellsMultiplayerX.Engine.Hooks.Heroes;
+using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using DeadCellsMultiplayerX.Networking.HeroMessages;
+using ModCore.Utilities;
+using Serilog;
 
 internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDisposable
 {
+    private static readonly ILogger Logger = Log.ForContext<LocalHeroActionRecorder>();
+
     private void RegisterHooks(HookGroup group)
     {
+        group.Subscribe(() => Hook_OldSkill.prepare += this.Hook_OldSkill_prepare,
+            () => Hook_OldSkill.prepare -= this.Hook_OldSkill_prepare);
+        group.Subscribe(() => Hook_OldSkill.interrupt += this.Hook_OldSkill_interrupt,
+            () => Hook_OldSkill.interrupt -= this.Hook_OldSkill_interrupt);
+        group.Subscribe(() => Hook_OldSkill.onDispose += this.Hook_OldSkill_onDispose,
+            () => Hook_OldSkill.onDispose -= this.Hook_OldSkill_onDispose);
         group.Subscribe(
             () => Hook_HeroActiveSkillsManager.onActiveSkill += this.Hook_HeroActiveSkillsManager_onActiveSkill,
             () => Hook_HeroActiveSkillsManager.onActiveSkill -= this.Hook_HeroActiveSkillsManager_onActiveSkill);
@@ -38,15 +57,32 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
             () => Hook_BaseShield.onShieldEndParry += this.Hook_BaseShield_onShieldEndParry,
             () => Hook_BaseShield.onShieldEndParry -= this.Hook_BaseShield_onShieldEndParry);
 
+        new HeroAttackHooks(this.OwnsTarget, this.ObserveHit, this.OwnsAttack).RegisterHooks(group);
+        group.Subscribe(
+            () => Hook_BaseShield.onShieldBlock += this.Hook_BaseShield_onShieldBlock,
+            () => Hook_BaseShield.onShieldBlock -= this.Hook_BaseShield_onShieldBlock);
+        group.Subscribe(() => Hook_OldMobSkill.execute += this.Hook_OldMobSkill_execute,
+            () => Hook_OldMobSkill.execute -= this.Hook_OldMobSkill_execute);
+        group.Subscribe(() => Hook_Entity.init += this.Hook_Entity_init,
+            () => Hook_Entity.init -= this.Hook_Entity_init);
     }
 
-    private readonly GuestGameSession session = session ?? throw new ArgumentNullException(nameof(session));
+    private readonly GuestGameSession session = session;
     private readonly Dictionary<BaseShield, ShieldState> shields = [with(ReferenceEqualityComparer.Instance)];
     private readonly HookGroup hooks = new();
     private bool initialized;
     private bool disposed;
     private int generation;
+    private dc.pr.Level? localLevel;
+    private long nextActionId;
+    private readonly Dictionary<OldSkill, long> preparing = [with(ReferenceEqualityComparer.Instance)];
     private BaseBow? releasingBow;
+    private AttackData? observedAttack;
+    private MobAttackResultKind? shieldResult;
+    private MobModifierEvent? executingAction;
+    private Mob? executingMob;
+    private readonly ConditionalWeakTable<Entity, MobModifierEvent> projectileActions = [];
+    private readonly ConditionalWeakTable<MobModifierEvent, StrongBox<int>> hitIndices = [];
 
     private sealed class ShieldState
     {
@@ -55,6 +91,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
     }
 
     internal HeroCommandQueue Commands { get; } = new();
+    internal Hero? LocalHero { get; private set; }
 
     public void Init()
     {
@@ -64,6 +101,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
             return;
         }
         this.initialized = true;
+        this.LocalHero = GuestGameSession.Game?.hero;
         this.RegisterHooks(this.hooks);
     }
 
@@ -73,6 +111,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
         {
             this.generation++;
             this.shields.Clear();
+            this.preparing.Clear();
         }
     }
 
@@ -80,22 +119,131 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
     {
         if (!this.disposed && ReferenceEquals(hero, GuestGameSession.Game?.hero))
         {
+            this.LocalHero = hero;
+            this.localLevel = hero._level;
             this.generation++;
+            this.Commands.DiscardPending();
             this.shields.Clear();
+            this.preparing.Clear();
         }
     }
+
+    internal bool IsLocalHero(Hero hero) => ReferenceEquals(hero, this.LocalHero);
+
+    internal int ObserveLevel(Hero hero)
+    {
+        if (this.IsLocalHero(hero) && !ReferenceEquals(this.localLevel, hero._level))
+        {
+            this.localLevel = hero._level;
+            this.generation++;
+            this.Commands.DiscardPending();
+            this.preparing.Clear();
+            this.shields.Clear();
+        }
+        return this.generation;
+    }
+
+    internal void OnLevelEntered(Hero? hero)
+    {
+        this.LocalHero = hero;
+        this.localLevel = hero?._level;
+        this.generation++;
+        this.Commands.DiscardPending();
+        this.preparing.Clear();
+        this.shields.Clear();
+    }
+
+    private bool Hook_OldSkill_prepare(Hook_OldSkill.orig_prepare orig, OldSkill skill, int? data)
+    {
+        if (skill.owner is not Hero hero || !this.CanRecord(hero) || !IsEquipmentSkill(hero, skill))
+        {
+            return orig(skill, data);
+        }
+
+        this.ObserveLevel(hero);
+        if (this.preparing.ContainsKey(skill))
+        {
+            return orig(skill, data);
+        }
+        var id = ++this.nextActionId;
+        this.preparing.Add(skill, id);
+        var accepted = false;
+        try
+        {
+            accepted = orig(skill, data);
+            return accepted;
+        }
+        finally
+        {
+            if (!accepted && this.preparing.GetValueOrDefault(skill) == id)
+            {
+                this.preparing.Remove(skill);
+            }
+        }
+    }
+
+    private static bool IsEquipmentSkill(Hero hero, OldSkill skill)
+    {
+        if (skill is WeaponSkill weaponSkill)
+        {
+            var item = weaponSkill.weapon?.item;
+            return item != null && item.posID is >= 0 and <= 1
+                && ReferenceEquals(hero.inventory.getEquippedWeaponOn(item.posID), item);
+        }
+
+        for (var slot = 0; slot < System.Math.Min(2, hero.inventory.nbActives); slot++)
+        {
+            var item = hero.inventory.getActiveOn(slot);
+            if (item != null && ReferenceEquals(hero.activeSkillsManager.getOldSkill(item), skill))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void Hook_OldSkill_interrupt(Hook_OldSkill.orig_interrupt orig, OldSkill skill)
+    {
+        var before = skill.chargeF;
+        orig(skill);
+        if (before > 0 && skill.chargeF <= 0 && skill.owner is Hero hero && this.CanRecord(hero)
+            && this.preparing.Remove(skill, out var id))
+        {
+            this.RecordCommand(hero, new HeroActionCancelledData(), id);
+        }
+    }
+
+    private void Hook_OldSkill_onDispose(Hook_OldSkill.orig_onDispose orig, OldSkill self)
+    {
+        this.preparing.Remove(self);
+        orig(self);
+    }
+
+    private long MarkReleased(OldSkill? skill)
+        => skill != null && this.preparing.Remove(skill, out var id) ? id : ++this.nextActionId;
 
     private void Hook_HeroActiveSkillsManager_onActiveSkill(Hook_HeroActiveSkillsManager.orig_onActiveSkill orig,
         HeroActiveSkillsManager self, int id, double ratio)
     {
         var hero = self.hero;
-        var local = ReferenceEquals(hero, GuestGameSession.Game?.hero);
-        var item = local && id is >= 0 and <= 1 ? hero?.inventory?.getActiveOn(id) : null;
-        var permanentId = item?.permanentId ?? 0;
-        orig(self, id, ratio);
-        if (local && hero != null && item != null)
+        var item = hero != null && this.CanRecord(hero) && id is >= 0 and <= 1 ? hero.inventory.getActiveOn(id) : null;
+        if (hero == null || item == null)
         {
-            _ = this.RecordCommand(hero, new SkillUseData { Slot = id, ItemPermanentId = permanentId });
+            orig(self, id, ratio);
+            return;
+        }
+
+        var generation = this.ObserveLevel(hero);
+        var permanentId = item.permanentId;
+        var actionId = this.MarkReleased(self.getOldSkill(item));
+        var pose = HeroSyncNative.CaptureExecutionState(hero);
+        var requiredLoadout = item.hasTag("SingleUse".AsHaxeString()) || item.hasTag("TransformOnUse".AsHaxeString())
+            ? HeroUtils.CollectLoadout(hero) : null;
+        orig(self, id, ratio);
+        if (generation == this.generation && ReferenceEquals(this.localLevel, hero._level))
+        {
+            _ = this.RecordCommand(hero, new SkillUseData { Slot = id, ItemPermanentId = permanentId },
+                actionId, pose, requiredLoadout);
         }
     }
 
@@ -107,20 +255,26 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
             orig(self, weapon);
             return;
         }
-        var hero = self?.hero;
-        var local = hero != null && ReferenceEquals(hero, GuestGameSession.Game?.hero);
-        var item = local ? weapon?.item : null;
+        var hero = self.hero;
+        var item = hero != null && this.CanRecord(hero) ? weapon.item : null;
         var slot = item?.posID ?? -1;
-        if (!local || hero == null || weapon == null || item == null || slot is < 0 or > 1)
+        if (hero == null || item == null || slot is < 0 or > 1)
         {
             orig(self, weapon);
             return;
         }
 
+        var generation = this.ObserveLevel(hero);
         var cycle = weapon.get_cycle();
         var permanentId = item.permanentId;
+        var actionId = this.MarkReleased(weapon.get_curSkill());
+        var pose = HeroSyncNative.CaptureExecutionState(hero);
         orig(self, weapon);
-        _ = this.RecordCommand(hero, new WeaponExecuteData { Slot = slot, ItemPermanentId = permanentId, Cycle = cycle });
+        if (generation == this.generation && ReferenceEquals(this.localLevel, hero._level))
+        {
+            _ = this.RecordCommand(hero, new WeaponExecuteData { Slot = slot, ItemPermanentId = permanentId, Cycle = cycle },
+                actionId, pose);
+        }
     }
 
     private void Hook_BaseShield_onShieldChargeStart(Hook_BaseShield.orig_onShieldChargeStart orig, BaseShield self)
@@ -132,8 +286,9 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
     private void Hook_BaseBow_dynamicChargeExecute(Hook_BaseBow.orig_dynamicChargeExecute orig, BaseBow self)
     {
         var hero = self.owner;
-        if (hero == null || !ReferenceEquals(hero, GuestGameSession.Game?.hero)
-            || self.item is not { } item || item.posID is < 0 or > 1)
+        var item = self.item;
+        if (hero == null || !this.IsLocalHero(hero)
+            || item == null || item.posID is < 0 or > 1)
         {
             orig(self);
             return;
@@ -145,7 +300,9 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
             Cycle = self.get_cycle(),
             ChargeFrames = self.bowChargeF,
         };
-        var generation = this.generation;
+        var generation = this.ObserveLevel(hero);
+        var actionId = this.MarkReleased(self.get_curSkill());
+        var pose = HeroSyncNative.CaptureExecutionState(hero);
         var world = this.session.ClientWorld;
         var level = hero._level;
         var previous = this.releasingBow;
@@ -161,7 +318,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
         if (generation == this.generation && ReferenceEquals(world, this.session.ClientWorld)
             && ReferenceEquals(level, hero._level))
         {
-            _ = this.RecordCommand(hero, data);
+            _ = this.RecordCommand(hero, data, actionId, pose);
         }
     }
 
@@ -185,7 +342,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
 
     private void RecordShield(BaseShield shield, ShieldIntentKind phase)
     {
-        var hero = GuestGameSession.Game?.hero;
+        var hero = this.LocalHero;
         if (this.disposed || !this.session.CanRecordActions || shield == null || shield.destroyed
             || hero == null || !ReferenceEquals(shield.owner, hero)
             || shield.item == null || shield.item.posID is < 0 or > 1)
@@ -228,7 +385,8 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
         }
     }
 
-    internal bool RecordCommand<TData>(Hero hero, TData data) where TData : class
+    internal bool RecordCommand<TData>(Hero hero, TData data, long actionId = 0, HeroExecutionState? pose = null,
+        PlayerLoadout? requiredLoadout = null) where TData : class
     {
         var world = this.session.ClientWorld;
         if (!this.CanRecord(hero) || world == null || world.Epoch < 0)
@@ -236,7 +394,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
             return false;
         }
         var epoch = world.Epoch;
-        var current = this.generation;
+        var current = this.ObserveLevel(hero);
         var level = hero._level;
         var key = LevelUtils.KeyOfActiveLevel(GuestGameSession.Game, level);
         // Native state reads can re-enter game code. Do not publish into a replaced world/hero.
@@ -246,7 +404,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
             return false;
         }
         var (typeId, payload) = HeroMessageProtocol.Codec.Encode(data, HeroMessageDirection.ClientToServer);
-        this.Commands.Enqueue(new HeroCommandMessage
+        var queued = this.Commands.TryEnqueue(new HeroCommandMessage
         {
             Epoch = epoch,
             CommandId = this.Commands.NextCommandId(),
@@ -255,12 +413,142 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
             ClientTimeMs = this.session.SyncedTimeMs,
             LevelId = key.LevelId,
             SubLevelIndex = key.SubLevelIndex,
-        });
-        return true;
+            ActionId = actionId,
+            HeroGeneration = current,
+            ReleasePose = pose,
+        }, requiredLoadout);
+        if (!queued)
+        {
+            Logger.Warning("Hero command queue unavailable: epoch={Epoch} type={TypeId} pending={Pending}",
+                epoch, typeId, this.Commands.PendingCount);
+        }
+        return queued;
     }
 
     private bool CanRecord(Hero hero) => !this.disposed && this.session.CanRecordActions
-        && !hero.destroyed && ReferenceEquals(hero, GuestGameSession.Game?.hero);
+        && !hero.destroyed && this.IsLocalHero(hero);
+
+    private bool OwnsTarget(Entity target)
+    {
+        var world = this.session.ClientWorld;
+        return world == null || ((target is not Hero || this.IsLocalHero((Hero)target))
+            && (target is not Mob mob || !world.IsReplicatedMob(mob)));
+    }
+
+    private bool OwnsAttack(AttackData attack)
+        => (attack.source is Hero hero && this.IsLocalHero(hero))
+            || (attack.sourceWeapon?.owner is Hero weaponOwner && this.IsLocalHero(weaponOwner));
+
+    private void ObserveHit(Hook__AttackUtils.orig_hit orig, AttackData attack, Entity target)
+    {
+        var world = this.session.ClientWorld;
+        var action = this.FindMobAttack(attack);
+        if (target is not Hero hero || world == null || action == null || !this.IsLocalHero(hero)
+            || world.Epoch != action.Epoch)
+        {
+            orig(attack, target);
+            return;
+        }
+
+        var previous = this.observedAttack;
+        var previousShield = this.shieldResult;
+        OldMobSkill? nativeSkill = null;
+        if (world.TryGetRemoteMob(action.NetId, out var source))
+        {
+            nativeSkill = NativeMobSkill.Find(source, action.SkillId);
+        }
+        var charging = nativeSkill?.chargeF > 0;
+        this.observedAttack = attack;
+        this.shieldResult = null;
+        MobAttackResultKind result;
+        try
+        {
+            orig(attack, hero);
+            result = this.shieldResult ?? (attack.hitResult?.Index switch
+            {
+                HitResult.Indexes.Miss => MobAttackResultKind.Miss,
+                HitResult.Indexes.Block => MobAttackResultKind.Blocked,
+                _ => MobAttackResultKind.Hit,
+            });
+        }
+        finally
+        {
+            this.observedAttack = previous;
+            this.shieldResult = previousShield;
+        }
+
+        if (ReferenceEquals(world, this.session.ClientWorld) && world.Epoch == action.Epoch)
+        {
+            var index = this.hitIndices.GetValue(action, static _ => new StrongBox<int>());
+            this.RecordCommand(hero, new MobAttackResultData
+            {
+                MobNetId = action.NetId,
+                MobActionId = action.ActionId,
+                HitIndex = ++index.Value,
+                Result = result,
+                SkillInterrupted = result == MobAttackResultKind.Parried && charging
+                    && nativeSkill != null && !nativeSkill.destroyed && nativeSkill.chargeF <= 0,
+            });
+        }
+    }
+
+    private MobModifierEvent? FindMobAttack(AttackData attack)
+    {
+        if (attack.carrier is Entity carrier && this.projectileActions.TryGetValue(carrier, out var origin))
+        {
+            return origin;
+        }
+        if (attack.source is Entity source && this.projectileActions.TryGetValue(source, out origin))
+        {
+            return origin;
+        }
+
+        return this.executingMob != null && (ReferenceEquals(this.executingMob, attack.source)
+            || (attack.source == null && attack.carrier == null)) ? this.executingAction : null;
+    }
+
+    private void Hook_OldMobSkill_execute(Hook_OldMobSkill.orig_execute orig, OldMobSkill skill, double? ratio)
+    {
+        if (skill.owner is not Mob mob || this.session.ClientWorld == null
+            || !this.session.ClientWorld.TryGetMobAttack(mob, skill, out var action))
+        {
+            orig(skill, ratio);
+            return;
+        }
+
+        var previousAction = this.executingAction;
+        var previousMob = this.executingMob;
+        this.executingAction = action;
+        this.executingMob = mob;
+        try
+        {
+            orig(skill, ratio);
+        }
+        finally
+        {
+            this.executingAction = previousAction;
+            this.executingMob = previousMob;
+        }
+    }
+
+    private void Hook_Entity_init(Hook_Entity.orig_init orig, Entity entity)
+    {
+        if (this.executingAction != null && entity is Bullet or Grenade)
+        {
+            this.projectileActions.AddOrUpdate(entity, this.executingAction);
+        }
+        orig(entity);
+    }
+
+    private void Hook_BaseShield_onShieldBlock(Hook_BaseShield.orig_onShieldBlock orig,
+        BaseShield shield, AttackData attack, bool fullParry)
+    {
+        orig(shield, attack, fullParry);
+        if (ReferenceEquals(this.observedAttack, attack) && this.IsLocalHero(shield.owner))
+        {
+            this.shieldResult = fullParry ? MobAttackResultKind.Parried : MobAttackResultKind.Blocked;
+        }
+    }
 
     public void Dispose()
     {
@@ -273,5 +561,6 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
         this.hooks.Dispose();
         this.Commands.Clear();
         this.shields.Clear();
+        this.preparing.Clear();
     }
 }

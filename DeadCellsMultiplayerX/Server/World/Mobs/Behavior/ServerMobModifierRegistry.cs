@@ -8,11 +8,9 @@ using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.MobBehavior;
 using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Behavior;
 using DeadCellsMultiplayerX.Engine.Utilities;
-using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using DeadCellsMultiplayerX.Server.World.Heroes;
-using DeadCellsMultiplayerX.Server.World.Mobs.Behavior.Zombie;
 using DeadCellsMultiplayerX.Server.World.Mobs.Combat;
-using GameZombie = dc.en.mob.Zombie;
+using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 
 /// <summary>
 /// 服务端 mob 修改器注册器。
@@ -41,10 +39,6 @@ internal sealed class ServerMobModifierRegistry
         this.heroes = heroes;
         this.attacks = attacks;
         this.events = events;
-
-        this.inner.Register<GameZombie>(
-            ctx => new ZombieServerModifier(
-                ctx.Entities, () => ctx.Epoch, () => ctx.CurrentTimeStamp, ctx.Heroes, ctx.Attacks));
     }
 
     /// <summary>
@@ -105,7 +99,7 @@ internal sealed class ServerMobModifierRegistry
     /// </summary>
     public void DispatchSkillPrepare(Mob mob, OldSkill skill, Entity target, int? data, long tick)
     {
-        if (mob == null || mob.destroyed || skill == null || skill.destroyed)
+        if (mob == null || mob.destroyed || skill is not OldMobSkill || skill.destroyed)
         {
             return;
         }
@@ -153,7 +147,15 @@ internal sealed class ServerMobModifierRegistry
         });
     }
 
-    public void DispatchSkillExecute(Mob mob, OldSkill skill, long tick) => this.inner.DispatchSkillExecute(mob, skill, tick);
+    public void DispatchSkillExecute(Mob mob, OldSkill skill, long tick)
+    {
+        // prepareOnOwnerTarget executes zero-charge skills directly, without calling OldSkill.prepare.
+        if (skill.chargeMaxF <= 0 && !this.inner.TryGet(mob, out _))
+        {
+            this.CollectSkillPrepare(mob, skill, mob.aTarget, skill.data, tick);
+        }
+        this.inner.DispatchSkillExecute(mob, skill, tick);
+    }
 
     public void DispatchMobDied(Mob mob, long tick)
         => this.inner.DispatchMobDied(mob, tick);

@@ -25,7 +25,7 @@ internal static class ServerHeroStateMirror
             return false;
         }
         hero.SyncLevel();
-        hero.SetServerVitals();
+        hero.RestorePlaceholderLife();
 
         var combat = !state.IsDead && state.Life > 0;
         hero.SetCombatEnabled(combat);

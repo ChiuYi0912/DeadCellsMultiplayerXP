@@ -1,5 +1,6 @@
 namespace DeadCellsMultiplayerX.Server.Session.Connection;
 
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Levels;
 using DeadCellsMultiplayerX.Contracts.Lobby;
 using DeadCellsMultiplayerX.Contracts.Protocol;
@@ -46,6 +47,9 @@ internal sealed class ServerGuestRpc(ServerGuestConnection connection) : IServer
 
     public Task<WorldFrameBundle> RequestWorldFrames(WorldFrameRangeRequest request)
         => connection.ReadWorldFramesAsync(request);
+
+    public Task<bool> SubmitHeroCommands(HeroCommandMessage[] commands)
+        => connection.SubmitHeroCommandsAsync(commands);
 
     public Task<WorldResync> RequestWorldResync(int knownEpoch)
         => connection.BuildWorldResyncAsync(knownEpoch);

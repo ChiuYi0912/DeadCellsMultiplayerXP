@@ -11,10 +11,10 @@ public class HeroDynamic
     public const uint BitPos = 1 << 0;
     public const uint BitAnim = 1 << 1;
     public const uint BitAffects = 1 << 2;
-    public const uint BitLevel = 1 << 3;    //检查levelid和sublevelid是否可用
+    public const uint BitLevel = 1 << 3;
 
-    public const uint FlagDespawn = 1 << 0;   // 销毁（进入子关卡或者以切换关卡）
-    public const uint FlagRespawn = 1 << 1;   // 重新生成
+    public const uint FlagDespawn = 1 << 0;
+    public const uint FlagRespawn = 1 << 1;
 
     /// <summary>
     /// 客户id
@@ -75,9 +75,9 @@ public class HeroDynamic
     /// 是否死亡
     /// </summary>
     [Key(12)] public bool IsDead { get; set; }
+    [Key(13)] public int HeroGeneration { get; set; }
 
     public const uint BitAll = BitPos | BitAnim | BitAffects | BitLevel;
-
 
     [IgnoreMember]
     public bool HasPos => (this.ChangeMask & BitPos) != 0;

@@ -80,41 +80,8 @@ internal static class HeroSyncNative
         return skill == null ? HeroRejection.ExecutionFailed : HeroRejection.None;
     }
 
-    public static bool HasCycle(Weapon weapon, int cycle)
-        => cycle >= 0 && weapon.skills != null && cycle < weapon.skills.length;
-
     public static bool MatchesIdentity(InventItem item, ItemRef snapshot)
         => item.permanentId == snapshot.PermanentId
             && (int)item.kind.Index == snapshot.Kind
             && ItemCodec.GetItemId(item) == snapshot.ItemId;
-
-    public static bool TryRestoreExecutionState(Hero hero, HeroExecutionState state)
-    {
-        if (hero.destroyed || hero._level == null
-            || !double.IsFinite(state.XR) || !double.IsFinite(state.YR)
-            || !double.IsFinite(state.DX) || !double.IsFinite(state.DY)
-            || state.Dir is not (-1 or 1))
-        {
-            return false;
-        }
-
-        hero.setPosCase(state.CX, state.CY, state.XR, state.YR);
-        hero.dir = state.Dir;
-        hero.dx = state.DX;
-        hero.dy = state.DY;
-        hero.setBrutalityTier(state.BrutalityTier);
-        hero.setSurvivalTier(state.SurvivalTier);
-        hero.setTacticTier(state.TacticTier);
-        return true;
-    }
-
-    public static void RestoreHudIcon(int slot)
-    {
-        var skills = dc.ui.HUD.Class.ME?.skillPowers;
-        if (skills != null && slot >= 0 && slot < skills.length
-            && skills.getDyn(slot) is dc.ui.hud.Skill skill)
-        {
-            skill.showIcon();
-        }
-    }
 }

@@ -1,11 +1,12 @@
 namespace DeadCellsMultiplayerX.Server;
 
-using DeadCellsMultiplayerX.Contracts.Levels;
 using dc.cine;
+using dc.libs.heaps.slib;
 using dc.pr;
+using DeadCellsMultiplayerX.Contracts.Levels;
+using DeadCellsMultiplayerX.Server.Session;
 using DeadCellsMultiplayerX.Server.World;
 using DeadCellsMultiplayerX.Server.World.Heroes;
-using DeadCellsMultiplayerX.Server.Session;
 using Microsoft.VisualStudio.Threading;
 using Serilog;
 
@@ -18,6 +19,7 @@ internal sealed class WorldCoordinator : IDisposable, System.IAsyncDisposable
     private readonly ServerSession session;
     private readonly ServerGameLoader loader;
     private readonly string savePath;
+    private readonly Func<SpriteLib, string?> atlasOf;
     private readonly ILogger logger = Log.ForContext<WorldCoordinator>();
     private readonly CancellationTokenSource lifetime;
     private readonly CancellationToken token;
@@ -32,11 +34,12 @@ internal sealed class WorldCoordinator : IDisposable, System.IAsyncDisposable
     public ServerWorld? CurrentWorld { get; private set; }
     public int Epoch { get; private set; }
 
-    public WorldCoordinator(ServerSession session, string savePath)
+    public WorldCoordinator(ServerSession session, string savePath, Func<SpriteLib, string?> atlasOf)
     {
         session.VerifyGameThread();
         this.session = session;
         this.savePath = savePath;
+        this.atlasOf = atlasOf;
         this.loader = new(session.GameContext, Thread.CurrentThread, savePath);
         this.lifetime = CancellationTokenSource.CreateLinkedTokenSource(session.DisposeToken);
         this.token = this.lifetime.Token;
@@ -157,7 +160,7 @@ internal sealed class WorldCoordinator : IDisposable, System.IAsyncDisposable
         var clients = this.session.ConnectedGuests.Where(client => !client.IsDisposed).ToArray();
         var clientIds = clients.Select(client => client.ConnectionGuid).ToArray();
         var heroes = new ServerHeroManager(clientIds, clientIds.Length);
-        this.CurrentWorld = new(() => this.session.CurrentTimeStamp, ++this.Epoch, heroes);
+        this.CurrentWorld = new(() => this.session.CurrentTimeStamp, ++this.Epoch, heroes, this.atlasOf);
         foreach (var guest in clients)
         {
             this.CurrentWorld.AddGuest(guest.ConnectionGuid, guest.RequestClientFrames);
