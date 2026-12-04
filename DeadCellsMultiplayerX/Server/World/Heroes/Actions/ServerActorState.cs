@@ -1,4 +1,4 @@
-namespace DeadCellsMultiplayerX.Server.World.Heroes;
+namespace DeadCellsMultiplayerX.Server.World.Heroes.Actions;
 
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Networking.HeroMessages;

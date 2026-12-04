@@ -1,4 +1,4 @@
-namespace DeadCellsMultiplayerX.Server.World;
+namespace DeadCellsMultiplayerX.Server.World.Actors;
 
 using DeadCellsMultiplayerX.Foundation.Lifecycle;
 

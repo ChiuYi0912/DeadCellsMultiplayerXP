@@ -15,6 +15,7 @@ using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using DeadCellsMultiplayerX.Foundation.Lifecycle;
 using DeadCellsMultiplayerX.Server.World.Heroes;
+using DeadCellsMultiplayerX.Server.World.Replication;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using MessagePack;
 

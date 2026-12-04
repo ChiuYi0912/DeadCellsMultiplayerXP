@@ -1,8 +1,9 @@
-namespace DeadCellsMultiplayerX.Server.World.Mobs.Behavior;
+namespace DeadCellsMultiplayerX.Server.World.Mobs.Hooks;
 
 using dc.en;
 using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Death;
 using DeadCellsMultiplayerX.Foundation.Lifecycle;
+using DeadCellsMultiplayerX.Server.World.Mobs.Behavior;
 using DeadCellsMultiplayerX.Server.World.Mobs.Combat;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 

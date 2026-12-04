@@ -1,4 +1,4 @@
-namespace DeadCellsMultiplayerX.Server.World;
+namespace DeadCellsMultiplayerX.Server.World.Actors;
 
 using dc.pr;
 using DeadCellsMultiplayerX.Contracts.Entities;
@@ -6,9 +6,10 @@ using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Loot;
 using DeadCellsMultiplayerX.Foundation.Lifecycle;
 using DeadCellsMultiplayerX.Server.World.Heroes;
+using DeadCellsMultiplayerX.Server.World.Heroes.Replication;
 using DeadCellsMultiplayerX.Server.World.Items;
 using DeadCellsMultiplayerX.Server.World.Loot;
-using DeadCellsMultiplayerX.Server.World.Mobs.Behavior;
+using DeadCellsMultiplayerX.Server.World.Mobs;
 using DeadCellsMultiplayerX.Server.World.Mobs.Combat;
 using DeadCellsMultiplayerX.Server.World.Replication.Areas;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;

@@ -1,4 +1,4 @@
-namespace DeadCellsMultiplayerX.Server.World.Replication.Entities;
+namespace DeadCellsMultiplayerX.Server.World.Replication;
 
 using DeadCellsMultiplayerX.Contracts.Entities;
 

@@ -1,4 +1,4 @@
-namespace DeadCellsMultiplayerX.Server.World.Heroes.Actions.Commands;
+namespace DeadCellsMultiplayerX.Server.World.Heroes.Actions;
 
 using System.Diagnostics;
 using dc.pr;
@@ -13,7 +13,7 @@ using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using DeadCellsMultiplayerX.Networking.HeroMessages;
-using DeadCellsMultiplayerX.Server.World.Heroes.Actions.Execution;
+using DeadCellsMultiplayerX.Server.World.Heroes.Combat;
 using DeadCellsMultiplayerX.Server.World.Heroes.Replication;
 using DeadCellsMultiplayerX.Server.World.Items;
 using DeadCellsMultiplayerX.Server.World.Loot;

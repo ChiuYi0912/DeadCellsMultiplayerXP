@@ -1,4 +1,4 @@
-namespace DeadCellsMultiplayerX.Server.World.Heroes;
+namespace DeadCellsMultiplayerX.Server.World.Heroes.Hooks;
 
 using dc;
 using dc.en;

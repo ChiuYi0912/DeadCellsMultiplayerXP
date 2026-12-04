@@ -1,4 +1,4 @@
-namespace DeadCellsMultiplayerX.Server.World.Heroes.Actions.Execution;
+namespace DeadCellsMultiplayerX.Server.World.Heroes.Combat;
 
 using dc.en;
 using dc.tool;
@@ -10,7 +10,7 @@ using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
 using DeadCellsMultiplayerX.Engine.Adapters.Items;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
-using DeadCellsMultiplayerX.Server.World.Replication.Entities;
+using DeadCellsMultiplayerX.Server.World.Heroes.Replication;
 using HaxeProxy.Runtime;
 using ModCore.Utilities;
 

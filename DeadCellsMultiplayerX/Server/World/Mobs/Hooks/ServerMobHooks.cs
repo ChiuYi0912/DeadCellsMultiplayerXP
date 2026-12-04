@@ -1,4 +1,4 @@
-namespace DeadCellsMultiplayerX.Server.World.Mobs.Behavior;
+namespace DeadCellsMultiplayerX.Server.World.Mobs.Hooks;
 
 using dc;
 using dc.en;

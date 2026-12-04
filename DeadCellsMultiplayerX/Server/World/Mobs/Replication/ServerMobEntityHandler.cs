@@ -1,4 +1,4 @@
-namespace DeadCellsMultiplayerX.Server.World.Replication.Entities.Mobs;
+namespace DeadCellsMultiplayerX.Server.World.Mobs.Replication;
 
 using dc.hl.types;
 using DeadCellsMultiplayerX.Contracts.Entities;
@@ -7,6 +7,7 @@ using DeadCellsMultiplayerX.Engine.Adapters.Animation;
 using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Engine.Serialization;
+using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using ModCore.Utilities;
 using EntityMob = dc.en.Mob;
 using LevelMob = dc.level.Mob;

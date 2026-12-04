@@ -1,4 +1,4 @@
-namespace DeadCellsMultiplayerX.Server.World.Replication.Entities;
+namespace DeadCellsMultiplayerX.Server.World.Heroes.Replication;
 
 using dc;
 using dc.en;
@@ -9,6 +9,7 @@ using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Engine.Adapters.Animation;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Server.World.Heroes;
+using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using MessagePack;
 
 /// <summary>Replicates the sprites of actual server projectiles and deployables.</summary>
