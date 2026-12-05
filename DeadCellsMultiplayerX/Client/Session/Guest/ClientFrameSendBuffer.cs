@@ -34,9 +34,22 @@ internal sealed class ClientFrameSendBuffer
 
     public void RecordVisualEffect(LevelKey level, int generation, HeroVisualEffectSample sample)
     {
+        var isTrail = sample.Effect.Particle?.Kind == HeroParticleEffectKind.TailLine;
+        if (isTrail && this.visualEffects.Count(entry => entry.Sample.Effect.Particle?.Kind == HeroParticleEffectKind.TailLine)
+            >= HeroParticleEffect.MaxTrailsPerUpload)
+        {
+            return;
+        }
+
         if (this.visualEffects.Count == HeroVisualEffectData.MaxEffectsPerUpload)
         {
-            this.visualEffects.RemoveAt(0);
+            if (isTrail)
+            {
+                return;
+            }
+
+            var trailIndex = this.visualEffects.FindIndex(entry => entry.Sample.Effect.Particle?.Kind == HeroParticleEffectKind.TailLine);
+            this.visualEffects.RemoveAt(trailIndex >= 0 ? trailIndex : 0);
         }
         this.visualEffects.Add((level, generation, sample));
     }

@@ -58,6 +58,7 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
             () => Hook_BaseShield.onShieldEndParry -= this.Hook_BaseShield_onShieldEndParry);
 
         this.RegisterVisualEffectHooks(group);
+        this.RegisterParticleEffectHooks(group);
         new HeroAttackHooks(this.OwnsTarget, this.ObserveHit, this.OwnsAttack).RegisterHooks(group);
         group.Subscribe(
             () => Hook_BaseShield.onShieldBlock += this.Hook_BaseShield_onShieldBlock,
@@ -447,12 +448,8 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
         if (target is not Hero hero || world == null || action == null || !this.IsLocalHero(hero)
             || world.Epoch != action.Epoch)
         {
-            var owner = attack.source as Hero;
-            if (owner == null || !this.IsLocalHero(owner))
-            {
-                owner = attack.sourceWeapon?.owner;
-            }
-            if (owner != null && this.CanRecord(owner))
+            var owner = this.FindParticleAttackOwner(attack);
+            if (owner != null || this.weaponEffectOwner != null)
             {
                 this.WithWeaponEffectOwner(owner, () => orig(attack, target));
             }
@@ -550,6 +547,10 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
         {
             this.projectileActions.AddOrUpdate(entity, this.executingAction);
         }
+        else
+        {
+            this.TrackParticleEmitter(entity);
+        }
         orig(entity);
     }
 
@@ -572,6 +573,7 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
         this.disposed = true;
         this.generation++;
         this.hooks.Dispose();
+        this.particleEmitters.Clear();
         this.Commands.Clear();
         this.shields.Clear();
         this.preparing.Clear();

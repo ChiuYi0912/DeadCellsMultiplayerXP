@@ -123,7 +123,14 @@ internal sealed partial class LocalHeroActionRecorder
         double x, double y, int dir, double? scale, double? speed, bool? add, Ref<bool> loop)
     {
         var particle = orig(self, id, x, y, dir, scale, speed, add, loop);
-        this.QueueTextureAnimation(self, particle);
+        if (this.capturingBloodParticles && this.weaponEffectOwner is { } hero)
+        {
+            this.RecordParticleEffect(hero, self, new HeroParticleEffect(HeroParticleEffectKind.BloodHit, x, y, Direction: dir));
+        }
+        else
+        {
+            this.QueueTextureAnimation(self, particle);
+        }
         return particle;
     }
 

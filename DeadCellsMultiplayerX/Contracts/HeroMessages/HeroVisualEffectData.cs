@@ -5,6 +5,7 @@ using MessagePack;
 public enum HeroVisualEffectKind : byte
 {
     Sprite = 1,
+    Particle = 2,
 }
 
 public enum HeroEffectAtlas : byte
@@ -31,14 +32,16 @@ public enum HeroEffectPivotMode : byte
 [MessagePackObject]
 public sealed record HeroVisualEffectData(
     [property: Key(0)] HeroVisualEffectKind Kind,
-    [property: Key(1)] HeroSpriteEffect? Sprite)
+    [property: Key(1)] HeroSpriteEffect? Sprite = null,
+    [property: Key(2)] HeroParticleEffect? Particle = null)
 {
     internal const int MaxEffectsPerUpload = 12;
     internal const long MaxAgeMs = 1000;
 
     internal bool IsValid() => this.Kind switch
     {
-        HeroVisualEffectKind.Sprite => this.Sprite?.IsValid() == true,
+        HeroVisualEffectKind.Sprite => this.Particle == null && this.Sprite?.IsValid() == true,
+        HeroVisualEffectKind.Particle => this.Sprite == null && this.Particle?.IsValid() == true,
         _ => false,
     };
 }

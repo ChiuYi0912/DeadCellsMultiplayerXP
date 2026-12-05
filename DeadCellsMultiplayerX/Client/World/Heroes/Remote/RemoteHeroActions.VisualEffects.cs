@@ -25,6 +25,7 @@ internal sealed partial class RemoteHeroActions
         return data.Kind switch
         {
             HeroVisualEffectKind.Sprite when data.Sprite is { } sprite => this.PlaySpriteEffect(message.ServerTimeMs, sprite),
+            HeroVisualEffectKind.Particle when data.Particle is { } particle => this.PlayParticleEffect(message.ServerTimeMs, particle),
             _ => false,
         };
     }
