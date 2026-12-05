@@ -92,13 +92,21 @@ internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger l
         state.Animation = animation;
         state.HeroGeneration = this.host.GetHeroGeneration(hero);
         var waitingCommand = this.host.RetainRequiredLoadout(spawn, state.HeroGeneration, capturedTimeMs);
-        this.sendBuffer.StoreCapture(spawn, state, capturedTimeMs);
-
         if (this.uploadTask != null && !this.uploadTask.IsCompleted)
         {
             return;
         }
 
+        var combatVisuals = this.host.CaptureCombatVisuals(hero, levelKey, this.animations, capturedTimeMs);
+        if (this.sendBuffer.Epoch != epoch || this.disposed || !this.host.CanUploadFrames || game != Game.Class.ME
+            || hero != game?.hero || hero.destroyed || this.host.AppliedItemDropAward != appliedPickupAward
+            || LevelUtils.KeyOfActiveLevel(game, hero._level) != levelKey
+            || this.host.GetHeroGeneration(hero) != state.HeroGeneration)
+        {
+            return;
+        }
+
+        this.sendBuffer.StoreCapture(spawn, state, capturedTimeMs, combatVisuals);
         var frame = this.sendBuffer.BuildFrameAndRecord(this.host.AppliedLootAward, appliedPickupAward,
             forceSpawn: waitingCommand != null);
         if (frame == null)

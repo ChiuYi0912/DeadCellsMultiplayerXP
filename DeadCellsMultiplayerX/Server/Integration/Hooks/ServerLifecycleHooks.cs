@@ -4,7 +4,6 @@ using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using ModCore.Modules;
 using ModCore;
 using dc.h3d.mat;
-using dc.hl.types;
 using dc.hxd;
 using dc.hxd.res;
 using dc.libs.heaps.slib;
@@ -32,9 +31,6 @@ internal sealed class ServerLifecycleHooks(IServerLifecycleHookHost host)
             () => Hook_Texture.dispose += this.Hook_Texture_dispose,
             () => Hook_Texture.dispose -= this.Hook_Texture_dispose);
         group.Subscribe(
-            () => dc.libs.heaps.slib.assets.Hook__Atlas.load += this.Hook__Atlas_load,
-            () => dc.libs.heaps.slib.assets.Hook__Atlas.load -= this.Hook__Atlas_load);
-        group.Subscribe(
             () => Hook__Save.fileName += this.Hook__Save_fileName,
             () => Hook__Save.fileName -= this.Hook__Save_fileName);
         group.Subscribe(
@@ -58,13 +54,6 @@ internal sealed class ServerLifecycleHooks(IServerLifecycleHookHost host)
         }
 
         return orig(self, path, c);
-    }
-
-    private SpriteLib Hook__Atlas_load(dc.libs.heaps.slib.assets.Hook__Atlas.orig_load orig, dc.String atlasPath, HlAction onReload, ArrayObj notZeroBaseds, ArrayObj properties)
-    {
-        var lib = orig(atlasPath, onReload, notZeroBaseds, properties);
-        this.host.RecordAtlas(lib, atlasPath.ToString());
-        return lib;
     }
 
     private void Hook_TitleScreen_initTitleScreen(Hook_TitleScreen.orig_initTitleScreen orig, TitleScreen self, SpriteLib titleLib, Ref<int> bgType)

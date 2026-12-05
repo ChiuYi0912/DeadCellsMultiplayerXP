@@ -13,4 +13,5 @@ public class HeroUpload
     [Key(2)] public HeroSpawn? Spawn { get; set; }
     [Key(3)] public HeroDynamic Dynamic { get; set; } = null!;
     [Key(4)] public List<HeroVisualEffectSample>? VisualEffects { get; set; }
+    [Key(5)] public List<HeroCombatVisualSample>? CombatVisuals { get; set; }
 }

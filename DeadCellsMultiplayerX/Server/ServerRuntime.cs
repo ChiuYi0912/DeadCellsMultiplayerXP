@@ -52,7 +52,6 @@ internal sealed partial class ServerRuntime : Module<ServerRuntime>,
     /// <summary>
     /// 图集路径映射。
     /// </summary>
-    internal Dictionary<object, string> SpriteLibToAtlas { get; } = [];
 
     /// <summary>
     /// 在 TitleScreen 创建会话后挂载。
@@ -64,7 +63,7 @@ internal sealed partial class ServerRuntime : Module<ServerRuntime>,
         {
             throw new InvalidOperationException("Server cannot attach another session.");
         }
-        var worlds = new WorldCoordinator(newSession, this.SavePath, library => this.SpriteLibToAtlas.GetValueOrDefault(library));
+        var worlds = new WorldCoordinator(newSession, this.SavePath);
         this.Session = newSession;
         this.Worlds = worlds;
         this.sessionTask = this.ObserveSessionAsync(newSession, worlds);

@@ -13,17 +13,16 @@ internal sealed class ClientFrameSendBuffer
     private const int MAX_HISTORY = 256;
     private const int SPAWN_REFRESH_FRAMES = 60;
 
-
-    private readonly List<ClientWorldFrame> history = [];
-    private readonly List<(LevelKey Level, int Generation, HeroVisualEffectSample Sample)> visualEffects = [];
-
-
     private long firstSequence;
     private long frameId;
 
     private HeroSpawn? lastSpawn;
     private HeroSpawn? capturedSpawn;
     private HeroDynamic? capturedDynamic;
+
+    private List<HeroCombatVisualSample>? capturedCombatVisuals;
+    private readonly List<ClientWorldFrame> history = [];
+    private readonly List<(LevelKey Level, int Generation, HeroVisualEffectSample Sample)> visualEffects = [];
 
     private int framesSinceSpawn;
     private long capturedTimeMs;
@@ -57,10 +56,12 @@ internal sealed class ClientFrameSendBuffer
     /// <summary>
     /// 保存上传器采集的最新状态；上传请求在途时允许覆盖尚未组帧的结果。
     /// </summary>
-    public void StoreCapture(HeroSpawn spawn, HeroDynamic state, long syncedTimeMs)
+    public void StoreCapture(HeroSpawn spawn, HeroDynamic state, long syncedTimeMs,
+        List<HeroCombatVisualSample>? combatVisuals = null)
     {
         this.capturedSpawn = spawn;
         this.capturedDynamic = state;
+        this.capturedCombatVisuals = combatVisuals;
         this.capturedTimeMs = syncedTimeMs;
     }
 
@@ -83,6 +84,7 @@ internal sealed class ClientFrameSendBuffer
             FrameId = (uint)frame,
             Dynamic = this.capturedDynamic,
             VisualEffects = this.CollectVisualEffects(this.capturedDynamic),
+            CombatVisuals = this.capturedCombatVisuals,
         };
 
         // 静态数据在首次、变化时附带,并定期重发作为关键帧
@@ -224,6 +226,7 @@ internal sealed class ClientFrameSendBuffer
         this.visualEffects.Clear();
         this.capturedSpawn = null;
         this.capturedDynamic = null;
+        this.capturedCombatVisuals = null;
         this.capturedTimeMs = 0;
     }
 }

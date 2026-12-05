@@ -1,6 +1,5 @@
 namespace DeadCellsMultiplayerX.Server.World;
 
-using dc.libs.heaps.slib;
 using DeadCellsMultiplayerX.Contracts.Loot;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Server.World.Actors;
@@ -39,7 +38,7 @@ internal sealed class ServerWorld : IDisposable
     /// <summary>供世界初始化和成员变更使用；由 Actor 的 Hero 组件负责销毁。</summary>
     public ServerHeroManager Heroes { get; }
 
-    public ServerWorld(Func<long> getTime, int epoch, ServerHeroManager heroes, Func<SpriteLib, string?> atlasOf)
+    public ServerWorld(Func<long> getTime, int epoch, ServerHeroManager heroes)
     {
         this.getTime = getTime;
         this.Epoch = epoch;
@@ -54,19 +53,19 @@ internal sealed class ServerWorld : IDisposable
         this.loot = new ServerLootRuntime(this.Entities);
         this.itemDrops = new ServerItemDropHandler(this.Entities);
         entityHandlers.Register(this.itemDrops);
-        this.combatVisuals = new(this.Entities, this.Heroes, atlasOf, getTime);
+        this.combatVisuals = new(this.Entities);
+        this.ClientFrames.HeroFrameDelivered += this.combatVisuals.Receive;
         entityHandlers.Register(this.combatVisuals);
         this.itemDrops.RegisterHooks();
         this.EntityBuilder = new(this.Entities, entityHandlers);
         this.Actors = new(this.Heroes, this.ClientFrames, this.Entities,
-            getTime, () => this.ClientFrames.Epoch, this.loot, this.itemDrops, this.combatVisuals);
+            getTime, () => this.ClientFrames.Epoch, this.loot, this.itemDrops);
         this.Frames = this.Actors.CreateFrameBuilder(this.ClientFrames, this.EntityBuilder, this.AreaAffects,
             this.loot.CollectPendingAwards, this.loot.CollectBrokenGoldNuggets, this.itemDrops.CollectPendingAwards);
         // Initialize before native creation registers entities and attaches modifiers.
         this.Frames.BeginEpoch(epoch);
         this.Actors.BeginEpoch(epoch);
         this.mobEntities.RegisterHooks();
-        this.combatVisuals.RegisterHooks();
     }
 
     public void AddGuest(string guid, Func<ClientFrameRangeRequest, Task<ClientFrameBundle>> requestFrames)
@@ -80,6 +79,7 @@ internal sealed class ServerWorld : IDisposable
     {
         this.VerifyActive();
         this.ClientFrames.Unregister(guid);
+        this.combatVisuals.RemoveOwner(guid);
         this.Heroes.RemoveClient(guid);
     }
 
@@ -93,6 +93,7 @@ internal sealed class ServerWorld : IDisposable
         this.itemDrops.RegisterReadyDrops();
         var now = this.getTime();
         this.ClientFrames.Tick(now);
+        this.combatVisuals.Sweep(now);
         this.Actors.Tick(now);
         if (this.IsDisposed)
         {
@@ -173,7 +174,7 @@ internal sealed class ServerWorld : IDisposable
         // 组件先完成原生清理，再解除各自的 Hook；注册表此时仍可查询。
         this.Cleanup(this.Actors.Dispose, "actor components and client heroes");
         this.Cleanup(this.mobEntities.Dispose, "mob animation capture");
-        this.Cleanup(this.combatVisuals.Dispose, "hero combat visuals");
+        this.ClientFrames.HeroFrameDelivered -= this.combatVisuals.Receive;
         this.Cleanup(this.itemDrops.Dispose, "item drops");
         this.Cleanup(this.loot.Dispose, "loot");
         this.Cleanup(this.Frames.Clear, "world frame history");

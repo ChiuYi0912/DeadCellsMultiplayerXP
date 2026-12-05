@@ -269,7 +269,7 @@ internal sealed class ServerHeroMessages : IDisposable
             return new ExecutionResult(HeroRejection.InvalidRequest);
         }
         using var heroContext = HeroContextScope.Enter(context.Level.game, context.Actor.Hero);
-        return new ExecutionResult(this.combat.ReleaseSkill(context.Actor, data));
+        return new ExecutionResult(ServerHeroCombat.ReleaseSkill(context.Actor, data));
     }
 
     private ExecutionResult ReleaseBow(Context context, BowReleaseData data)

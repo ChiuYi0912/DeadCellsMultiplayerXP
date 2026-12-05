@@ -61,11 +61,12 @@ internal sealed partial class LocalHeroActionRecorder
             () => Hook_Fx.tailLineFree -= this.Hook_Fx_tailLineFree);
     }
 
-    private void TrackParticleEmitter(Entity entity)
+    private void TrackWeaponEffectEmitter(Entity entity)
     {
-        if (this.weaponEffectOwner is { } hero && entity is Bullet or Grenade or Active)
+        if (this.weaponEffectOwner is { } hero && entity is Bullet or Grenade or AnathemaProjectile or Active)
         {
             this.particleEmitters.AddOrUpdate(entity, new ParticleEmitter(hero, this.generation));
+            this.TrackCombatVisual(entity);
         }
     }
 
@@ -116,6 +117,10 @@ internal sealed partial class LocalHeroActionRecorder
         var owner = this.FindBulletParticleOwner(self);
         if (owner != null)
         {
+            if (!self.destroyed)
+            {
+                this.TrackCombatVisual(self);
+            }
             this.WithWeaponEffectOwner(owner, () => orig(self));
             return;
         }

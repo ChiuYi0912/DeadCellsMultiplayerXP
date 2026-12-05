@@ -1,156 +1,196 @@
 namespace DeadCellsMultiplayerX.Server.World.Heroes.Replication;
 
-using dc;
-using dc.en;
-using dc.libs.heaps.slib;
-using dc.tool.skill;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Engine.Adapters.Animation;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
-using DeadCellsMultiplayerX.Server.World.Heroes;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using MessagePack;
 
-/// <summary>Replicates the sprites of actual server projectiles and deployables.</summary>
-internal sealed class ServerHeroCombatVisuals(
-    ServerEntityRegistry entities, ServerHeroManager heroes, Func<SpriteLib, string?> atlasOf, Func<long> clock)
-    : IServerEntityKindHandler, IDisposable
+/// <summary>Relays client-owned weapon sprites through the world entity stream.</summary>
+internal sealed class ServerHeroCombatVisuals(ServerEntityRegistry entities) : IServerEntityKindHandler
 {
-    private readonly NativeAnimationCapture animation = new(clock);
-    private readonly HookGroup hooks = new();
-    private ServerHero? owner;
+    private const long MAX_SNAPSHOT_AGE_MS = 1500;
+    private readonly Dictionary<string, Owner> owners = [];
+
+    private sealed class Owner(LevelKey level, int generation)
+    {
+        public LevelKey Level { get; } = level;
+        public int Generation { get; } = generation;
+        public long LastCaptureMs { get; set; }
+        public Dictionary<uint, Visual> Visuals { get; } = [];
+        public Dictionary<uint, Visual> PendingRemoval { get; } = [];
+    }
+
+    private sealed class Visual(string guid, LevelKey level, HeroCombatVisualSample sample)
+    {
+        public string OwnerGuid { get; } = guid;
+        public LevelKey Level { get; } = level;
+        public HeroCombatVisualSample Sample { get; set; } = sample;
+        public AnimationSnapshot? Animation { get; set; }
+    }
 
     public EntityKind Kind => EntityKind.HeroCombatVisual;
 
-    public void RegisterHooks()
+    public void Receive(string guid, HeroUpload upload, long nowMs)
     {
-        this.animation.RegisterHooks(this.hooks);
-        this.hooks.Subscribe(() => Hook_Entity.init += this.Hook_Entity_init,
-            () => Hook_Entity.init -= this.Hook_Entity_init);
-        this.hooks.Subscribe(() => Hook_Entity.dispose += this.Hook_Entity_dispose,
-            () => Hook_Entity.dispose -= this.Hook_Entity_dispose);
-        this.hooks.Subscribe(() => Hook_OldSkill.execute += this.Hook_OldSkill_execute,
-            () => Hook_OldSkill.execute -= this.Hook_OldSkill_execute);
-        this.hooks.Subscribe(() => Hook_Bullet.postUpdate += this.Hook_Bullet_postUpdate,
-            () => Hook_Bullet.postUpdate -= this.Hook_Bullet_postUpdate);
+        var state = upload.Dynamic;
+        var level = LevelKey.Make(state.LevelId, state.SubLevelIndex);
+        if (!level.IsValid || level.LevelId.Length > 128 || state.HeroGeneration < 0
+            || upload.ClientTime < nowMs - MAX_SNAPSHOT_AGE_MS || upload.ClientTime > nowMs + 200
+            || upload.CombatVisuals is { Count: > HeroCombatVisualSample.MaxPerHero })
+        {
+            return;
+        }
+
+        if (this.owners.TryGetValue(guid, out var owner)
+            && (owner.Level != level || owner.Generation != state.HeroGeneration))
+        {
+            this.RemoveOwner(guid, EntityDespawnReason.LevelUnloaded);
+            owner = null;
+        }
+
+        var samples = upload.CombatVisuals;
+        if (owner == null)
+        {
+            if (samples is not { Count: > 0 })
+            {
+                return;
+            }
+            owner = new Owner(level, state.HeroGeneration);
+            this.owners.Add(guid, owner);
+        }
+        owner.LastCaptureMs = upload.ClientTime;
+        var seen = new HashSet<uint>();
+
+        foreach (var sample in samples ?? [])
+        {
+            if (sample?.IsValid() != true || !seen.Add(sample.LocalId))
+            {
+                continue;
+            }
+
+            if (!owner.Visuals.TryGetValue(sample.LocalId, out var visual))
+            {
+                owner.PendingRemoval.Remove(sample.LocalId, out visual);
+            }
+            if (visual != null && (visual.Sample.Atlas != sample.Atlas || visual.Sample.Layer != sample.Layer))
+            {
+                entities.Remove(visual, EntityDespawnReason.Removed);
+                visual = null;
+            }
+            if (visual == null)
+            {
+                visual = new Visual(guid, level, sample);
+                entities.Register(this.Kind, visual, null, null);
+            }
+
+            owner.Visuals[sample.LocalId] = visual;
+            visual.Sample = sample;
+            visual.Animation = sample.ValidAnimation(upload.ClientTime) ?? new AnimationSnapshot
+            {
+                Current = new AnimationSample
+                {
+                    PlaybackId = 1,
+                    SampleTimeMs = upload.ClientTime,
+                    GroupName = sample.Group,
+                    Frame = sample.Frame,
+                    Options = AnimationClipOptions.HoldPose,
+                },
+            };
+        }
+
+        foreach (var (id, visual) in owner.Visuals)
+        {
+            if (!seen.Contains(id))
+            {
+                // A short-lived projectile can be created and removed between two world frames.
+                if (owner.PendingRemoval.Count < HeroCombatVisualSample.MaxPerHero
+                    && entities.TryGetNetId(visual, out var netId) && entities.TryGet(netId, out var entry)
+                    && !entry.SpawnBroadcast)
+                {
+                    owner.PendingRemoval.Add(id, visual);
+                }
+                else
+                {
+                    entities.Remove(visual, EntityDespawnReason.Removed);
+                }
+                owner.Visuals.Remove(id);
+            }
+        }
     }
 
-    public T Capture<T>(ServerHero actor, Func<T> execute)
+    public void Sweep(long nowMs)
     {
-        var previous = this.owner;
-        this.owner = actor;
-        try
+        foreach (var (guid, owner) in this.owners)
         {
-            return execute();
-        }
-        finally
-        {
-            this.owner = previous;
+            if (nowMs - owner.LastCaptureMs > MAX_SNAPSHOT_AGE_MS)
+            {
+                this.RemoveOwner(guid);
+                continue;
+            }
+
+            foreach (var (id, visual) in owner.PendingRemoval)
+            {
+                if (entities.TryGetNetId(visual, out var netId) && entities.TryGet(netId, out var entry)
+                    && entry.SpawnBroadcast)
+                {
+                    entities.Remove(visual, EntityDespawnReason.Removed);
+                    owner.PendingRemoval.Remove(id);
+                }
+            }
+            if (owner.Visuals.Count == 0 && owner.PendingRemoval.Count == 0)
+            {
+                this.owners.Remove(guid);
+            }
         }
     }
 
-    public bool IsAlive(ServerEntityEntry entry) => entry.Native is Entity entity && !entity.destroyed;
+    public void RemoveOwner(string guid, EntityDespawnReason reason = EntityDespawnReason.Removed)
+    {
+        if (this.owners.Remove(guid, out var owner))
+        {
+            foreach (var visual in owner.Visuals.Values)
+            {
+                entities.Remove(visual, reason);
+            }
+            foreach (var visual in owner.PendingRemoval.Values)
+            {
+                entities.Remove(visual, reason);
+            }
+        }
+    }
+
+    public bool IsAlive(ServerEntityEntry entry) => entry.Native is Visual;
 
     public bool TryPrepareSpawn(ServerEntityEntry entry)
     {
-        if (entry.Native is not Entity entity || entity.spr == null || entity._level == null
-            || entity.spr.lib == null || atlasOf(entity.spr.lib) is not string atlas
-            || entity.spr.groupName == null)
+        if (entry.Native is not Visual visual)
         {
             return false;
         }
 
-        ServerEntityRegistry.UpdateLevel(entry, entity._level);
+        var sample = visual.Sample;
+        entry.Spawn.LevelId = visual.Level.LevelId;
+        entry.Spawn.SubLevelIndex = visual.Level.SubLevelIndex;
         entry.Spawn.EntityData = MessagePackSerializer.Serialize(new HeroCombatVisualSpawn
         {
-            OwnerGuid = (string)entry.Descriptor!,
-            Atlas = atlas,
-            Group = entity.spr.groupName.ToString(),
-            Frame = entity.spr.frame,
-            Layer = entity.curLayer,
+            OwnerGuid = visual.OwnerGuid,
+            Atlas = sample.Atlas,
+            Group = sample.Group,
+            Frame = sample.Frame,
+            Layer = sample.Layer,
         });
         entry.SpawnSerialized = true;
         return true;
     }
 
     public EntityDynamic? BuildDynamic(ServerEntityEntry entry, long serverTimeMs)
-    {
-        if (entry.Native is not Entity entity || entity.spr == null)
-        {
-            return null;
-        }
-
-        var sprite = entity.spr;
-        var level = new LevelKey(entry.Spawn.LevelId, entry.Spawn.SubLevelIndex);
-        return new EntityDynamic
+        => entry.Native is Visual visual ? new EntityDynamic
         {
             NetId = entry.NetId,
             Kind = this.Kind,
-            LevelId = level.LevelId,
-            SubLevelIndex = level.SubLevelIndex,
-            Pos = new PosVector(entity.cx, entity.cy, entity.xr, entity.yr, entity.dir, entity.dx, entity.dy, entity.bdx, entity.bdy),
-            Animation = this.animation.Capture(sprite, level, serverTimeMs),
-            CombatVisual = new HeroCombatVisualState(sprite.x, sprite.y, sprite.rotation, sprite.scaleX,
-                sprite.scaleY, sprite.alpha, sprite.visible),
-        };
-    }
-
-    public void Dispose()
-    {
-        this.hooks.Dispose();
-        this.animation.Clear();
-    }
-
-    private void Hook_Entity_init(Hook_Entity.orig_init orig, Entity self)
-    {
-        orig(self);
-        if (this.owner != null && (self is Active or Bullet or Grenade) && !self.destroyed && self._level != null)
-        {
-            this.Track(self, this.owner);
-        }
-    }
-
-    private void Hook_Entity_dispose(Hook_Entity.orig_dispose orig, Entity self)
-    {
-        if ((self is Active or Bullet or Grenade) && entities.TryGetNetId(self, out var id)
-            && entities.TryGet(id, out var entry) && entry.Kind == this.Kind)
-        {
-            entities.Remove(self, EntityDespawnReason.Removed);
-        }
-        orig(self);
-    }
-
-    private void Hook_Bullet_postUpdate(Hook_Bullet.orig_postUpdate orig, Bullet self)
-    {
-        orig(self);
-        if (!self.destroyed && self.spr != null && self._level != null && !entities.TryGetNetId(self, out _)
-            && self.atk?.source is Hero hero && heroes.TryGet(hero, out var actor))
-        {
-            this.Track(self, actor);
-        }
-    }
-
-    private void Hook_OldSkill_execute(Hook_OldSkill.orig_execute orig, OldSkill self, double? ratio)
-    {
-        if (self.owner is not Hero hero || !heroes.TryGet(hero, out var actor))
-        {
-            orig(self, ratio);
-            return;
-        }
-
-        var previous = this.owner;
-        this.owner = actor;
-        try
-        {
-            orig(self, ratio);
-        }
-        finally
-        {
-            this.owner = previous;
-        }
-    }
-
-    private void Track(Entity entity, ServerHero actor)
-        => entities.Register(this.Kind, entity, actor.OwnerGuid, entity._level);
+            LevelId = visual.Level.LevelId,
+            SubLevelIndex = visual.Level.SubLevelIndex,
+            Animation = visual.Animation,
+            CombatVisual = visual.Sample.State,
+        } : null;
 }

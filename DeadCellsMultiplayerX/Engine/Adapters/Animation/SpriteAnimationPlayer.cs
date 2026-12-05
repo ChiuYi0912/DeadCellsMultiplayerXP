@@ -61,7 +61,8 @@ internal sealed class SpriteAnimationPlayer
         var holdPose = sample.Options.HasFlag(AnimationClipOptions.HoldPose);
         var active = anim.stack.length > 0 ? anim.stack.getDyn(0) as AnimInstance : null;
         var replacedLocally = active != null && active.group?.ToString() != sample.GroupName;
-        var restart = changed || replacedLocally || (holdPose && sprite.frame != sample.Frame);
+        var restart = changed || replacedLocally
+            || (holdPose && (sprite.frame != sample.Frame || sprite.groupName?.ToString() != sample.GroupName));
         if (restart && !StartClip(sprite, anim, sample))
         {
             return;

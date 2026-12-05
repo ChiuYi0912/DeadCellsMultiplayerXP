@@ -2,20 +2,40 @@ namespace DeadCellsMultiplayerX.Client.World.Entities;
 
 using System.Diagnostics.CodeAnalysis;
 using dc;
+using dc.h2d;
 using dc.libs.heaps.slib;
 using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Client.World.Frames;
 using DeadCellsMultiplayerX.Contracts.Entities;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Engine.Adapters.Animation;
 using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Networking.Time;
+using Hashlink.Virtuals;
 using HaxeProxy.Runtime;
 using MessagePack;
 using ModCore.Utilities;
 
 internal sealed class ClientHeroCombatVisuals(string localGuid, WorldFrameHistory history) : IClientEntityKindHandler
 {
-    private readonly Dictionary<uint, (HSprite Sprite, SpriteAnimationPlayer Animation)> sprites = [];
+    internal const string GameElementsAtlas = "atlas/gameElements.atlas";
+    internal const string CommonFxAtlas = "atlas/fxCommon.atlas";
+    internal const string WeaponFxAtlas = "atlas/fxWeapon.atlas";
+    internal const string EnemyFxAtlas = "atlas/fxEnemy.atlas";
+    internal const string DisplaceFxAtlas = "atlas/fxDisplace.atlas";
+
+    private readonly Dictionary<uint, Visual> sprites = [];
+    private double frameTimeMs;
+
+    private sealed class Visual(HSprite sprite)
+    {
+        public HSprite Sprite { get; } = sprite;
+        public SpriteAnimationPlayer Animation { get; } = new();
+        public HeroCombatVisualState? Style { get; set; }
+        public double FirstFrameMs { get; set; } = -1;
+        public double RemoveAtMs { get; set; } = double.PositiveInfinity;
+    }
 
     public EntityKind Kind => EntityKind.HeroCombatVisual;
 
@@ -31,30 +51,95 @@ internal sealed class ClientHeroCombatVisuals(string localGuid, WorldFrameHistor
         }
 
         var level = LevelUtils.ResolveLevel(GuestGameSession.Game, spawn.LevelId, spawn.SubLevelIndex);
-        var scroller = level?.scroller;
-        var library = Assets.Class.lib.get(appearance.Atlas.AsHaxeString());
+        if (level?.scroller is not { } scroller)
+        {
+            return false;
+        }
+        var assets = Assets.Class;
+        var library = appearance.Atlas switch
+        {
+            GameElementsAtlas => assets.gameElements,
+            CommonFxAtlas => assets.fx,
+            WeaponFxAtlas => assets.fxWeapon,
+            EnemyFxAtlas => assets.fxEnemy,
+            DisplaceFxAtlas => assets.fxDisplace,
+            _ => FindCachedAtlas(appearance.Atlas.AsHaxeString(), markUsed: true),
+        };
         var group = appearance.Group.AsHaxeString();
-        if (scroller is null || library == null || library.groups.get(group) == null)
+        if (library?.groups?.get(group) is not LibGroup clip || clip.frames == null
+            || appearance.Frame >= clip.frames.length || clip.frames.getDyn(appearance.Frame) is not FrameData)
         {
             return false;
         }
 
         var sprite = new HSprite(library, group, Ref<int>.In(appearance.Frame), null);
         sprite.set_visible(false);
-        scroller!.addChildAt(sprite, appearance.Layer);
+        scroller.addChildAt(sprite, appearance.Layer);
         native = sprite;
         return true;
     }
 
+    internal static SpriteLib? FindCachedAtlas(String key, bool markUsed = false)
+    {
+        if (Assets.Class.lib.cache.get(key) is not HaxeProxyBase entry)
+        {
+            return null;
+        }
+        var cached = entry.ToVirtual<virtual_lib_used_>();
+        var library = cached.lib;
+        if (library == null || library.isDestroyed())
+        {
+            return null;
+        }
+
+        if (markUsed)
+        {
+            cached.used = true;
+        }
+        return library;
+    }
+
     public void OnCreated(EntitySpawn spawn, HaxeProxyBase native)
-        => this.sprites.Add(spawn.NetId, ((HSprite)native, new SpriteAnimationPlayer()));
+    {
+        if (this.sprites.TryGetValue(spawn.NetId, out var previous))
+        {
+            this.RemoveSprite(spawn.NetId, previous);
+        }
+        this.sprites.Add(spawn.NetId, new Visual((HSprite)native));
+    }
+
+    public void OnWorldFrame(WorldFrame frame, Func<uint, bool> tryRecreate)
+    {
+        this.frameTimeMs = frame.ServerTimeMs;
+        foreach (var state in frame.Entities)
+        {
+            if (state?.Kind != this.Kind || !this.sprites.TryGetValue(state.NetId, out var visual))
+            {
+                continue;
+            }
+            if (visual.Sprite.destroyed)
+            {
+                tryRecreate(state.NetId);
+            }
+            else if (visual.FirstFrameMs < 0)
+            {
+                visual.FirstFrameMs = this.frameTimeMs;
+            }
+        }
+    }
 
     public void Tick(long nowMs)
     {
         var nowSec = nowMs / 1000.0;
         foreach (var (id, visual) in this.sprites)
         {
-            if (visual.Sprite.destroyed || !history.TryGetEntityBracket(id, nowSec,
+            if (nowMs >= visual.RemoveAtMs)
+            {
+                this.RemoveSprite(id, visual);
+                continue;
+            }
+            if (visual.Sprite.destroyed || nowMs < visual.FirstFrameMs + SnapshotTiming.INTERPOLATION_DELAY_MS
+                || !history.TryGetEntityBracket(id, nowSec,
                     out var previous, out var next, out var ratio, out var renderTime)
                 || previous.CombatVisual == null || next.CombatVisual == null)
             {
@@ -63,23 +148,33 @@ internal sealed class ClientHeroCombatVisuals(string localGuid, WorldFrameHistor
 
             var a = previous.CombatVisual;
             var b = next.CombatVisual;
+            var style = ratio < 0.5 ? a : b;
             var sprite = visual.Sprite;
+            ApplyStyle(visual, style);
             sprite.x = double.Lerp(a.X, b.X, ratio);
             sprite.y = double.Lerp(a.Y, b.Y, ratio);
             sprite.rotation = a.Rotation + (System.Math.IEEERemainder(b.Rotation - a.Rotation, System.Math.Tau) * ratio);
-            sprite.scaleX = ratio < 0.5 ? a.ScaleX : b.ScaleX;
-            sprite.scaleY = ratio < 0.5 ? a.ScaleY : b.ScaleY;
+            sprite.scaleX = style.ScaleX;
+            sprite.scaleY = style.ScaleY;
             sprite.alpha = double.Lerp(a.Alpha, b.Alpha, ratio);
-            sprite.set_visible(ratio < 0.5 ? a.Visible : b.Visible);
+            sprite.set_visible(style.Visible);
             visual.Animation.SyncAnimation(sprite, previous.Animation, next.Animation, renderTime);
         }
     }
 
     public void Despawn(uint netId, HaxeProxyBase? native, EntityDespawnReason reason)
     {
-        if (this.sprites.Remove(netId, out var visual))
+        if (this.sprites.TryGetValue(netId, out var visual) && ReferenceEquals(visual.Sprite, native))
         {
-            visual.Animation.Reset();
+            if (!visual.Sprite.destroyed && reason is EntityDespawnReason.Removed or EntityDespawnReason.Reconciled)
+            {
+                visual.RemoveAtMs = this.frameTimeMs + SnapshotTiming.INTERPOLATION_DELAY_MS;
+            }
+            else
+            {
+                this.RemoveSprite(netId, visual);
+            }
+            return;
         }
         if (native is HSprite sprite && !sprite.destroyed)
         {
@@ -87,23 +182,83 @@ internal sealed class ClientHeroCombatVisuals(string localGuid, WorldFrameHistor
         }
     }
 
+    public void OnEpochReset()
+    {
+        foreach (var (id, visual) in this.sprites)
+        {
+            this.RemoveSprite(id, visual);
+        }
+        this.frameTimeMs = 0;
+    }
+
+    private void RemoveSprite(uint id, Visual visual)
+    {
+        this.sprites.Remove(id);
+        visual.Animation.Reset();
+        if (!visual.Sprite.destroyed)
+        {
+            visual.Sprite.remove();
+        }
+    }
+
+    private static void ApplyStyle(Visual visual, HeroCombatVisualState style)
+    {
+        var sprite = visual.Sprite;
+        var previous = visual.Style;
+        if (previous?.Blend != style.Blend)
+        {
+            sprite.blendMode = style.Blend switch
+            {
+                HeroEffectBlend.Add => new BlendMode.Add(),
+                HeroEffectBlend.AlphaAdd => new BlendMode.AlphaAdd(),
+                HeroEffectBlend.SoftAdd => new BlendMode.SoftAdd(),
+                _ => new BlendMode.Alpha(),
+            };
+        }
+        if (previous?.Tint != style.Tint && sprite.color is { } color)
+        {
+            color.x = ((style.Tint >> 16) & 0xFF) / 255.0;
+            color.y = ((style.Tint >> 8) & 0xFF) / 255.0;
+            color.z = (style.Tint & 0xFF) / 255.0;
+        }
+        if (previous?.PivotMode != style.PivotMode || previous.PivotX != style.PivotX || previous.PivotY != style.PivotY)
+        {
+            var pivot = sprite.pivot ?? new SpritePivot();
+            pivot.isUndefined = style.PivotMode == HeroEffectPivotMode.AtlasDefault;
+            pivot.usingFactor = style.PivotMode == HeroEffectPivotMode.Ratio;
+            if (pivot.usingFactor)
+            {
+                pivot.centerFactorX = style.PivotX;
+                pivot.centerFactorY = style.PivotY;
+            }
+            else
+            {
+                pivot.coordX = style.PivotX;
+                pivot.coordY = style.PivotY;
+            }
+            sprite.pivot = pivot;
+            sprite.setFrame(sprite.frame);
+        }
+        visual.Style = style;
+    }
+
     private static bool TryReadSpawn(EntitySpawn spawn, [NotNullWhen(true)] out HeroCombatVisualSpawn? appearance)
     {
         appearance = null;
-        if (spawn.EntityData.Length is 0 or > 2048)
+        if (spawn.EntityData is not { Length: > 0 and <= 2048 } data)
         {
             return false;
         }
 
         try
         {
-            appearance = MessagePackSerializer.Deserialize<HeroCombatVisualSpawn>(spawn.EntityData);
+            appearance = MessagePackSerializer.Deserialize<HeroCombatVisualSpawn>(data);
         }
         catch (MessagePackSerializationException)
         {
             return false;
         }
-        return appearance != null && !string.IsNullOrEmpty(appearance.Atlas) && !string.IsNullOrEmpty(appearance.Group)
-            && appearance.Frame >= 0;
+        return appearance?.OwnerGuid is { Length: > 0 } && HeroCombatVisualSample.IsValidSprite(
+            appearance.Atlas, appearance.Group, appearance.Frame, appearance.Layer);
     }
 }

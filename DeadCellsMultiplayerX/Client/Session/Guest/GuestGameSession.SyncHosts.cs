@@ -1,8 +1,10 @@
 namespace DeadCellsMultiplayerX.Client.Session.Guest;
 
 using dc.en;
+using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
+using DeadCellsMultiplayerX.Engine.Adapters.Animation;
 
 internal sealed partial class GuestGameSession
 {
@@ -18,6 +20,8 @@ internal sealed partial class GuestGameSession
 
     bool IGuestFrameUploaderHost.CanUploadFrames => this.CanUploadFrames;
     int IGuestFrameUploaderHost.GetHeroGeneration(Hero hero) => this.localActions.ObserveLevel(hero);
+    List<HeroCombatVisualSample>? IGuestFrameUploaderHost.CaptureCombatVisuals(Hero hero, LevelKey level,
+        NativeAnimationCapture animations, long nowMs) => this.localActions.CaptureCombatVisuals(hero, level, animations, nowMs);
 
     HeroCommandMessage? IGuestFrameUploaderHost.RetainRequiredLoadout(HeroSpawn spawn, int generation, long nowMs)
     {

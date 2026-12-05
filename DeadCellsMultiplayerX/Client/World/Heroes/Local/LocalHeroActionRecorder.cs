@@ -112,6 +112,8 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
         if (!this.disposed && this.Commands.ObserveEpoch(epoch))
         {
             this.generation++;
+            this.combatVisuals.Clear();
+            this.combatAtlases.Clear();
             this.shields.Clear();
             this.preparing.Clear();
         }
@@ -124,6 +126,7 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
             this.LocalHero = hero;
             this.localLevel = hero._level;
             this.generation++;
+            this.combatVisuals.Clear();
             this.Commands.DiscardPending();
             this.shields.Clear();
             this.preparing.Clear();
@@ -138,6 +141,7 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
         {
             this.localLevel = hero._level;
             this.generation++;
+            this.combatVisuals.Clear();
             this.Commands.DiscardPending();
             this.preparing.Clear();
             this.shields.Clear();
@@ -150,6 +154,7 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
         this.LocalHero = hero;
         this.localLevel = hero?._level;
         this.generation++;
+        this.combatVisuals.Clear();
         this.Commands.DiscardPending();
         this.preparing.Clear();
         this.shields.Clear();
@@ -549,7 +554,7 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
         }
         else
         {
-            this.TrackParticleEmitter(entity);
+            this.TrackWeaponEffectEmitter(entity);
         }
         orig(entity);
     }
@@ -574,6 +579,9 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
         this.generation++;
         this.hooks.Dispose();
         this.particleEmitters.Clear();
+        this.combatVisuals.Clear();
+        this.combatSpriteIds.Clear();
+        this.combatAtlases.Clear();
         this.Commands.Clear();
         this.shields.Clear();
         this.preparing.Clear();

@@ -35,13 +35,13 @@ internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFra
 
     public ServerHeroComponent(ServerHeroManager heroes, ClientFrameCollector frames,
         Func<long> getTime, ServerAggroManager aggro, ServerLootRuntime loot, ServerItemDropHandler itemDrops,
-        Func<ServerHero, MobAttackResultData, bool> reportMobAttack, ServerHeroCombatVisuals combatVisuals)
+        Func<ServerHero, MobAttackResultData, bool> reportMobAttack)
     {
         this.heroes = heroes;
         this.aggro = aggro;
         this.frames = frames;
         this.spawns = new SpawnSynchronizer(frames);
-        this.combat = new ServerHeroCombat(combatVisuals);
+        this.combat = new ServerHeroCombat();
         this.messages = new ServerHeroMessages(this.actorState, heroes, this.spawns,
             frames, this.combat, reportMobAttack, getTime, loot, itemDrops);
         this.combat.RegisterHooks(this.hooks);
@@ -49,19 +49,20 @@ internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFra
         new HeroReplicaHooks(hero => heroes.TryGet(hero, out _)).RegisterHooks(this.hooks);
 
         new ServerHeroHooks(this).RegisterHooks(this.hooks);
-        this.frames.HeroVisualEffectsDelivered += this.OnHeroVisualEffectsDelivered;
+        this.frames.HeroFrameDelivered += this.OnHeroFrameDelivered;
     }
 
     bool IServerHeroHookHost.IsClientHero(Entity entity) => this.heroes.TryGet(entity, out _);
     void IServerHeroHookHost.RunAsHero(Hero hero, Action original) => this.aggro.RunAsHero(hero, original);
 
-    private void OnHeroVisualEffectsDelivered(string guid, HeroUpload upload, long nowMs)
+    private void OnHeroFrameDelivered(string guid, HeroUpload upload, long nowMs)
     {
         var state = upload.Dynamic;
-        if (this.IsDisposed || this.actorState.Epoch != this.frames.Epoch
+        if (upload.VisualEffects is not { Count: > 0 and <= HeroVisualEffectData.MaxEffectsPerUpload } effects
+            || this.IsDisposed || this.actorState.Epoch != this.frames.Epoch
             || !this.heroes.TryGet(guid, out _)
             || string.IsNullOrEmpty(state.LevelId) || state.LevelId.Length > 128 || state.SubLevelIndex < 0
-            || state.HeroGeneration < 0 || upload.VisualEffects is not { Count: <= HeroVisualEffectData.MaxEffectsPerUpload } effects)
+            || state.HeroGeneration < 0)
         {
             return;
         }
@@ -130,7 +131,7 @@ internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFra
 
     protected override void MyDispose()
     {
-        this.frames.HeroVisualEffectsDelivered -= this.OnHeroVisualEffectsDelivered;
+        this.frames.HeroFrameDelivered -= this.OnHeroFrameDelivered;
         while (this.pending.TryDequeue(out var batch))
         {
             batch.Completion.TrySetResult(false);

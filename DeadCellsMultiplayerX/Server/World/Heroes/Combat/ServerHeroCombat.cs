@@ -10,11 +10,10 @@ using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
 using DeadCellsMultiplayerX.Engine.Adapters.Items;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
-using DeadCellsMultiplayerX.Server.World.Heroes.Replication;
 using HaxeProxy.Runtime;
 using ModCore.Utilities;
 
-internal sealed class ServerHeroCombat(ServerHeroCombatVisuals visuals)
+internal sealed class ServerHeroCombat
 {
     private const int MAX_BOW_HOLD_FRAMES = 600;
     private const long BOW_TIMEOUT_MS = 12_000;
@@ -54,7 +53,7 @@ internal sealed class ServerHeroCombat(ServerHeroCombatVisuals visuals)
             ? HeroRejection.None : HeroRejection.NotReady;
     }
 
-    public HeroRejection ReleaseSkill(ServerHero actor, SkillUseData data)
+    public static HeroRejection ReleaseSkill(ServerHero actor, SkillUseData data)
     {
         var hero = actor.Hero;
         var rejection = HeroSyncNative.ResolveSkill(hero, data.Slot, data.ItemPermanentId, out var skill);
@@ -70,7 +69,7 @@ internal sealed class ServerHeroCombat(ServerHeroCombatVisuals visuals)
             return HeroRejection.ExecutionFailed;
         }
         var changesEquipment = item.hasTag("SingleUse".AsHaxeString()) || item.hasTag("TransformOnUse".AsHaxeString());
-        if (!visuals.Capture(actor, () => hero.activeSkillsManager.canUseActiveSkill(data.Slot) && nativeSkill.prepare(null)))
+        if (!hero.activeSkillsManager.canUseActiveSkill(data.Slot) || !nativeSkill.prepare(null))
         {
             return HeroRejection.NotReady;
         }
@@ -139,16 +138,12 @@ internal sealed class ServerHeroCombat(ServerHeroCombatVisuals visuals)
             {
                 this.pendingBows.Remove(bow);
                 using var heroContext = HeroContextScope.Enter(release.Actor.Level?.game, release.Actor.Hero);
-                visuals.Capture(release.Actor, () =>
+                var skill = bow.get_curSkill();
+                if (!timedOut)
                 {
-                    var skill = bow.get_curSkill();
-                    if (!timedOut)
-                    {
-                        bow.dynamicChargeExecute();
-                    }
-                    skill?.interrupt();
-                    return true;
-                });
+                    bow.dynamicChargeExecute();
+                }
+                skill?.interrupt();
             }
         }
     }
@@ -166,7 +161,7 @@ internal sealed class ServerHeroCombat(ServerHeroCombatVisuals visuals)
         var prepared = false;
         try
         {
-            prepared = visuals.Capture(actor, () => this.PrepareNativeWeapon(actor.Hero, weapon, slot));
+            prepared = this.PrepareNativeWeapon(actor.Hero, weapon, slot);
             return prepared;
         }
         finally
