@@ -14,13 +14,14 @@ using ModCore.Storage;
 using ModCore.Utilities;
 using Serilog;
 
-/// <summary>Visible remote actor and owner of its movement, animation, appearance and action components.</summary>
+/// <summary>Visible remote actor and owner of its presentation resources and combat proxy.</summary>
 internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxData>
 {
     private static readonly ILogger Logger = Log.ForContext<RemoteHero>();
     private readonly WorldFrameHistory history;
     private readonly Func<long> syncedTimeMs;
     private readonly SpriteAnimationPlayer animation;
+    private RemoteHeroProxy? proxy;
     private LevelKey targetLevel;
     private bool componentsReleased;
     private bool loggedFirstTick;
@@ -37,7 +38,7 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
         this.Motion = new RemoteHeroMotion(this);
         this.animation = new();
         this.Appearance = new RemoteHeroAppearance(this);
-        this.Actions = new RemoteHeroActions(this);
+        this.Effects = new RemoteHeroEffects(this);
         _ = this.set_easeSpritePos(false);
         this.hasWineGlass = false;
     }
@@ -49,7 +50,8 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
     public long SyncedTimeMs => this.syncedTimeMs();
     public RemoteHeroMotion Motion { get; }
     public RemoteHeroAppearance Appearance { get; }
-    public RemoteHeroActions Actions { get; }
+    public RemoteHeroEffects Effects { get; }
+    public RemoteHeroProxy? Proxy => this.proxy is { IsAlive: true } ? this.proxy : null;
 
     public override void init()
     {
@@ -81,7 +83,42 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
         {
             this.animation.Reset();
         }
-        this.Actions.SyncLoadout(spawn.Loadout, spawn.Version);
+        this.EnsureProxy()?.SyncLoadout(spawn.Loadout, spawn.Version);
+    }
+
+    private RemoteHeroProxy? EnsureProxy()
+    {
+        if (!this.IsActive || this._level is not { } level)
+        {
+            return null;
+        }
+        if (this.proxy?.MatchesLevel(level) == true)
+        {
+            return this.proxy;
+        }
+
+        this.ResetProxy();
+        if (!this.IsActive || !ReferenceEquals(this._level, level) || this.proxy != null)
+        {
+            return null;
+        }
+
+        var created = RemoteHeroProxy.CreateClient(level.game, level);
+        if (!this.IsActive || !ReferenceEquals(this._level, level) || this.proxy != null)
+        {
+            created?.Dispose();
+            return null;
+        }
+
+        this.proxy = created;
+        return created;
+    }
+
+    private void ResetProxy()
+    {
+        var previous = this.proxy;
+        this.proxy = null;
+        previous?.Dispose();
     }
 
     public void SnapToState(HeroDynamic state)
@@ -129,6 +166,18 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
         && message.LevelId == this.CreatedLevel.LevelId
         && message.SubLevelIndex == this.CreatedLevel.SubLevelIndex;
 
+    internal void ResetPresentation()
+    {
+        try
+        {
+            this.Effects?.Clear();
+        }
+        finally
+        {
+            this.ResetProxy();
+        }
+    }
+
     public override void destroy()
     {
         try
@@ -162,7 +211,7 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
         this.componentsReleased = true;
         try
         {
-            this.Actions?.Dispose();
+            this.ResetPresentation();
         }
         catch (Exception ex)
         {

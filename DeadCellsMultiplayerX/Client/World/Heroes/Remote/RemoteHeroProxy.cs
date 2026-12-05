@@ -2,32 +2,49 @@ namespace DeadCellsMultiplayerX.Client.World.Heroes.Remote;
 
 using dc.en.hero;
 using dc.pr;
+using DeadCellsMultiplayerX.Contracts.Actions;
 using DeadCellsMultiplayerX.Contracts.Entities;
+using DeadCellsMultiplayerX.Contracts.Loadout;
 using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using HaxeProxy.Runtime;
 
 internal sealed class RemoteHeroProxy : IDisposable
 {
+    private readonly LevelKey levelKey;
+    private readonly HeroInventory inventory;
+    private uint? appliedLoadoutVersion;
     private bool disposed;
 
     public Beheaded Hero { get; }
 
-    public string OwnerGuid { get; }
-
-    public HeroInventory Inventory { get; }
-
     public bool IsAlive => !this.disposed && !this.Hero.destroyed;
 
-    public LevelKey LevelKey { get; }
-
-    private RemoteHeroProxy(Beheaded hero, string ownerGuid)
+    private RemoteHeroProxy(Beheaded hero)
     {
         this.Hero = hero;
-        this.OwnerGuid = ownerGuid;
-        this.LevelKey = LevelUtils.KeyOf(hero._level);
-        this.Inventory = new HeroInventory(hero);
+        this.levelKey = LevelUtils.KeyOf(hero._level);
+        this.inventory = new HeroInventory(hero);
     }
+
+    public void SyncLoadout(PlayerLoadout? loadout, uint version)
+    {
+        if (loadout == null || this.appliedLoadoutVersion == version || !this.IsAlive)
+        {
+            return;
+        }
+
+        _ = this.inventory.EquipLoadout(loadout);
+        if (this.IsAlive)
+        {
+            this.appliedLoadoutVersion = version;
+        }
+    }
+
+    public bool MatchesWeapon(int slot, ItemRef? item)
+        => item != null && this.IsAlive
+            && HeroSyncNative.ResolveWeapon(this.Hero, slot, item.PermanentId, out var weapon) == HeroRejection.None
+            && weapon != null && HeroSyncNative.MatchesIdentity(weapon.item, item);
 
     public void SetPlaceholderVitals(int life = 9999)
     {
@@ -52,30 +69,30 @@ internal sealed class RemoteHeroProxy : IDisposable
             return false;
         }
 
-        return LevelUtils.Matches(level, this.LevelKey);
+        return LevelUtils.Matches(level, this.levelKey);
     }
 
-    public void SetTransform(
-        int cx, int cy, double xr, double yr, int dir, double dx, double dy)
+    public void Follow(RemoteHero owner)
     {
-        if (!this.IsAlive)
+        if (!owner.IsActive || !this.IsAlive)
         {
             return;
         }
+        var (cx, cy, xr, yr, dir, dx, dy) = (owner.cx, owner.cy, owner.xr, owner.yr, owner.dir, owner.dx, owner.dy);
         this.Hero.setPosCase(cx, cy, xr, yr);
         this.Hero.dir = dir;
         this.Hero.dx = dx;
         this.Hero.dy = dy;
     }
 
-    public static RemoteHeroProxy? CreateClient(Game? game, Level? level, string ownerGuid)
+    public static RemoteHeroProxy? CreateClient(Game? game, Level level)
     {
-        if (game == null || level == null || game.hero?.spr == null)
+        if (game?.hero?.spr == null)
         {
             return null;
         }
 
-        return new RemoteHeroProxy(CreateBeheaded(game, level), ownerGuid);
+        return new RemoteHeroProxy(CreateBeheaded(game, level));
     }
 
     private static Beheaded CreateBeheaded(Game game, Level level)

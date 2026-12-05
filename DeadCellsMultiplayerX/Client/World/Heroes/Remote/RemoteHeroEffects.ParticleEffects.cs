@@ -4,7 +4,7 @@ using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Networking.Time;
 using HaxeProxy.Runtime;
 
-internal sealed partial class RemoteHeroActions
+internal sealed partial class RemoteHeroEffects
 {
     private bool PlayParticleEffect(long atMs, HeroParticleEffect effect)
     {

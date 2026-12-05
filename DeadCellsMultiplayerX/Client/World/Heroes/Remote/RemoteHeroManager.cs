@@ -32,7 +32,7 @@ internal sealed class RemoteHeroManager(
     public event Action<string>? HeroRemoved;
     public int Count => this.heroes.Count;
     public IEnumerable<RemoteHero> All => this.heroes.Values;
-    public int ActionProxyCount => this.heroes.Values.Count(hero => hero.Actions.Proxy != null);
+    public int ActionProxyCount => this.heroes.Values.Count(hero => hero.Proxy != null);
     private string LocalLevelId => localHero.CurrentLevelId;
     private int LocalSubLevel => localHero.SubLevelIndex;
     private LevelKey LocalLevel => LevelKey.Make(this.LocalLevelId, this.LocalSubLevel);
@@ -52,8 +52,7 @@ internal sealed class RemoteHeroManager(
 
             foreach (var hero in this.heroes.Values.ToArray())
             {
-                hero.Actions.ClearVisualEffects();
-                hero.Actions.ResetProxy();
+                hero.ResetPresentation();
             }
         }
 
@@ -148,26 +147,26 @@ internal sealed class RemoteHeroManager(
         {
             if (ReferenceEquals(hero._level, level))
             {
-                hero.Actions.FollowOwner();
-                hero.Actions.TickVisualEffects(nowMs);
+                hero.Proxy?.Follow(hero);
+                hero.Effects.Tick(nowMs);
             }
         }
     }
 
     public bool Present(HeroEventMessage message, WeaponExecutedData data)
-        => this.FindPresentationHero(message)?.Actions.Present(data) == true;
+        => this.FindPresentationHero(message)?.Proxy?.MatchesWeapon(data.Slot, data.Item) == true;
 
     public bool Present(HeroEventMessage message, BowReleasedData data)
-        => this.FindPresentationHero(message)?.Actions.Present(data) == true;
+        => this.FindPresentationHero(message)?.Proxy?.MatchesWeapon(data.Slot, data.Item) == true;
 
     public bool Present(HeroEventMessage message, ShieldControlledData data)
-        => this.FindPresentationHero(message)?.Actions.Present(data) == true;
+        => this.FindPresentationHero(message)?.Effects.Present(data) == true;
 
     public bool Present(HeroEventMessage message, MobAttackObservedData data)
-        => this.FindPresentationHero(message)?.Actions.Present(data) == true;
+        => this.FindPresentationHero(message)?.Effects.Present(data) == true;
 
     public bool Present(HeroEventMessage message, HeroVisualEffectData data)
-        => this.FindPresentationHero(message)?.Actions.Present(message, data) == true;
+        => this.FindPresentationHero(message)?.Effects.Present(message, data) == true;
 
     private RemoteHero? FindPresentationHero(HeroEventMessage message)
     {
@@ -188,7 +187,7 @@ internal sealed class RemoteHeroManager(
 
     public bool TryGetActionProxy(string guid, out RemoteHeroProxy proxy)
     {
-        if (this.TryGet(guid, out var hero) && hero.Actions.Proxy is { } current)
+        if (this.TryGet(guid, out var hero) && hero.Proxy is { } current)
         {
             proxy = current;
             return true;
@@ -201,7 +200,7 @@ internal sealed class RemoteHeroManager(
     {
         foreach (var remote in this.heroes.Values)
         {
-            if (ReferenceEquals(remote.Actions.Proxy?.Hero, hero))
+            if (ReferenceEquals(remote.Proxy?.Hero, hero))
             {
                 return true;
             }
@@ -243,7 +242,7 @@ internal sealed class RemoteHeroManager(
         hero.init();
         hero.SyncSpawnState(spawn);
         hero.SnapToState(state);
-        hero.Actions.FollowOwner();
+        hero.Proxy?.Follow(hero);
 
         if (this.IsDisposed || this.clearing || !hero.IsActive)
         {

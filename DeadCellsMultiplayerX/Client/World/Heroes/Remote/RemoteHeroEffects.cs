@@ -5,19 +5,48 @@ using dc.h2d;
 using dc.libs.heaps.slib;
 using dc.libs.heaps.slib._AnimManager;
 using dc.shader;
+using DeadCellsMultiplayerX.Contracts.Actions;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Networking.Time;
 using HaxeProxy.Runtime;
 using ModCore.Utilities;
 
-internal sealed partial class RemoteHeroActions
+internal sealed partial class RemoteHeroEffects(RemoteHero owner)
 {
     private const int MaxActiveVisualEffects = 32;
+    private readonly RemoteHero owner = owner;
     private readonly List<(HSprite Sprite, long ExpiresAtMs)> visualEffects = [];
+
+    public bool Present(ShieldControlledData data)
+    {
+        if (!this.owner.IsActive || data.Slot is < 0 or > 1)
+        {
+            return false;
+        }
+        if (data.Phase == ShieldIntentKind.ParryStart)
+        {
+            this.PlayParryEffects(withText: false);
+        }
+        return data.Phase is ShieldIntentKind.HoldStart or ShieldIntentKind.HoldEnd
+            or ShieldIntentKind.ParryStart or ShieldIntentKind.ParryEnd;
+    }
+
+    public bool Present(MobAttackObservedData data)
+    {
+        if (!this.owner.IsActive)
+        {
+            return false;
+        }
+        if (data.Result is MobAttackResultKind.Blocked or MobAttackResultKind.Parried)
+        {
+            this.PlayParryEffects(data.Result == MobAttackResultKind.Parried);
+        }
+        return true;
+    }
 
     public bool Present(HeroEventMessage message, HeroVisualEffectData data)
     {
-        if (this.disposed || !this.owner.IsActive || !data.IsValid())
+        if (!this.owner.IsActive || !data.IsValid())
         {
             return false;
         }
@@ -28,6 +57,21 @@ internal sealed partial class RemoteHeroActions
             HeroVisualEffectKind.Particle when data.Particle is { } particle => this.PlayParticleEffect(message.ServerTimeMs, particle),
             _ => false,
         };
+    }
+
+    private void PlayParryEffects(bool withText)
+    {
+        var level = this.owner._level;
+        if (level?.fx == null)
+        {
+            return;
+        }
+        if (withText)
+        {
+            _ = this.owner.popText("Parade !".AsHaxeString(), 65535);
+        }
+        level.fx.shieldParryStart(this.owner, 4480637, null);
+        level.fx.frontShieldHit(this.owner, 6921449);
     }
 
     private bool PlaySpriteEffect(long atMs, HeroSpriteEffect effect)
@@ -131,7 +175,7 @@ internal sealed partial class RemoteHeroActions
         }
     }
 
-    public void TickVisualEffects(long nowMs)
+    public void Tick(long nowMs)
     {
         for (var i = this.visualEffects.Count - 1; i >= 0; i--)
         {
@@ -143,7 +187,7 @@ internal sealed partial class RemoteHeroActions
         }
     }
 
-    public void ClearVisualEffects()
+    public void Clear()
     {
         while (this.visualEffects.Count > 0)
         {
