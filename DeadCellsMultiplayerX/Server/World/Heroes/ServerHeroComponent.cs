@@ -4,6 +4,7 @@ using dc;
 using dc.en;
 using dc.tool.atk;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
+using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Engine.Hooks.Heroes;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Networking.HeroMessages;
@@ -48,10 +49,32 @@ internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFra
         new HeroReplicaHooks(hero => heroes.TryGet(hero, out _)).RegisterHooks(this.hooks);
 
         new ServerHeroHooks(this).RegisterHooks(this.hooks);
+        this.frames.HeroVisualEffectsDelivered += this.OnHeroVisualEffectsDelivered;
     }
 
     bool IServerHeroHookHost.IsClientHero(Entity entity) => this.heroes.TryGet(entity, out _);
     void IServerHeroHookHost.RunAsHero(Hero hero, Action original) => this.aggro.RunAsHero(hero, original);
+
+    private void OnHeroVisualEffectsDelivered(string guid, HeroUpload upload, long nowMs)
+    {
+        var state = upload.Dynamic;
+        if (this.IsDisposed || this.actorState.Epoch != this.frames.Epoch
+            || !this.heroes.TryGet(guid, out _)
+            || string.IsNullOrEmpty(state.LevelId) || state.LevelId.Length > 128 || state.SubLevelIndex < 0
+            || state.HeroGeneration < 0 || upload.VisualEffects is not { Count: <= HeroVisualEffectData.MaxEffectsPerUpload } effects)
+        {
+            return;
+        }
+
+        foreach (var sample in effects)
+        {
+            if (sample != null && sample.TimeMs > 0 && sample.TimeMs >= nowMs - HeroVisualEffectData.MaxAgeMs
+                && sample.TimeMs <= nowMs + 200 && sample.Effect?.IsValid() == true)
+            {
+                this.actorState.RecordVisualEffect(guid, sample, state);
+            }
+        }
+    }
 
     private void RunNativeHit(Hook__AttackUtils.orig_hit orig, AttackData attack, Entity target)
     {
@@ -107,6 +130,7 @@ internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFra
 
     protected override void MyDispose()
     {
+        this.frames.HeroVisualEffectsDelivered -= this.OnHeroVisualEffectsDelivered;
         while (this.pending.TryDequeue(out var batch))
         {
             batch.Completion.TrySetResult(false);

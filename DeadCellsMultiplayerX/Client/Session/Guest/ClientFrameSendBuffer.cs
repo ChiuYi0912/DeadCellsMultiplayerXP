@@ -1,5 +1,7 @@
 namespace DeadCellsMultiplayerX.Client.Session.Guest;
 
+using DeadCellsMultiplayerX.Contracts.Entities;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 
 /// <summary>
@@ -8,69 +10,36 @@ using DeadCellsMultiplayerX.Contracts.Snapshots;
 /// </summary>
 internal sealed class ClientFrameSendBuffer
 {
-    /// <summary>
-    /// 缓冲最大存储值
-    /// </summary>
     private const int MAX_HISTORY = 256;
-
-    /// <summary>
-    ///定期重发静态数据,避免服务端跳缺口后永久缺失
-    /// </summary>
     private const int SPAWN_REFRESH_FRAMES = 60;
 
-    /// <summary>
-    /// 缓冲数组
-    /// </summary>
+
     private readonly List<ClientWorldFrame> history = [];
+    private readonly List<(LevelKey Level, int Generation, HeroVisualEffectSample Sample)> visualEffects = [];
 
-    /// <summary>
-    /// 发送历史中最早一帧的序号
-    /// 历史为空时无意义
-    /// </summary>
+
     private long firstSequence;
-
-    /// <summary>
-    /// 客户端本地帧号
-    /// 每构建一帧自增
-    /// </summary>
     private long frameId;
 
-    /// <summary>
-    /// 上一次随帧发送的静态数据
-    /// 用于判断静态数据是否变化
-    /// </summary>
     private HeroSpawn? lastSpawn;
-
-    /// <summary>
-    /// 距离上次携带静态数据的帧数
-    /// 达到阈值后强制重发
-    /// </summary>
-    private int framesSinceSpawn;
-
-    /// <summary>
-    /// 当前帧采集到的静态数据
-    /// </summary>
     private HeroSpawn? capturedSpawn;
-
-    /// <summary>
-    /// 当前帧采集到的动态数据
-    /// </summary>
     private HeroDynamic? capturedDynamic;
 
-    /// <summary>
-    /// 当前帧采集时的同步时间(毫秒)
-    /// </summary>
+    private int framesSinceSpawn;
     private long capturedTimeMs;
 
-    /// <summary>
-    /// 当前回显的服务端世界 epoch
-    /// </summary>
     public int Epoch { get; private set; }
 
-    /// <summary>
-    /// 最近一次发送的帧序号
-    /// </summary>
     private long lastSequence = -1;
+
+    public void RecordVisualEffect(LevelKey level, int generation, HeroVisualEffectSample sample)
+    {
+        if (this.visualEffects.Count == HeroVisualEffectData.MaxEffectsPerUpload)
+        {
+            this.visualEffects.RemoveAt(0);
+        }
+        this.visualEffects.Add((level, generation, sample));
+    }
 
     /// <summary>
     /// 保存上传器采集的最新状态；上传请求在途时允许覆盖尚未组帧的结果。
@@ -100,6 +69,7 @@ internal sealed class ClientFrameSendBuffer
             ClientTime = this.capturedTimeMs,
             FrameId = (uint)frame,
             Dynamic = this.capturedDynamic,
+            VisualEffects = this.CollectVisualEffects(this.capturedDynamic),
         };
 
         // 静态数据在首次、变化时附带,并定期重发作为关键帧
@@ -221,8 +191,24 @@ internal sealed class ClientFrameSendBuffer
         this.ClearCapture();
     }
 
+    private List<HeroVisualEffectSample>? CollectVisualEffects(HeroDynamic state)
+    {
+        List<HeroVisualEffectSample>? effects = null;
+        var level = LevelKey.Make(state.LevelId, state.SubLevelIndex);
+        foreach (var (key, generation, sample) in this.visualEffects)
+        {
+            if (key == level && generation == state.HeroGeneration
+                && sample.TimeMs >= this.capturedTimeMs - HeroVisualEffectData.MaxAgeMs)
+            {
+                (effects ??= []).Add(sample);
+            }
+        }
+        return effects;
+    }
+
     private void ClearCapture()
     {
+        this.visualEffects.Clear();
         this.capturedSpawn = null;
         this.capturedDynamic = null;
         this.capturedTimeMs = 0;

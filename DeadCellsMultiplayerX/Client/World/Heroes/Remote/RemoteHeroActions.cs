@@ -8,7 +8,7 @@ using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
 using ModCore.Utilities;
 
 /// <summary>Owns the hidden Mob target and the equipment used by native sound cues.</summary>
-internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
+internal sealed partial class RemoteHeroActions(RemoteHero owner) : IDisposable
 {
     private readonly RemoteHero owner = owner;
     private RemoteHeroProxy? proxy;
@@ -47,7 +47,7 @@ internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
         {
             return false;
         }
-        weapon.playHitSfx(null, null, default, null, null);
+        //weapon.playHitSfx(null, null, default, null, null);
         return true;
     }
 
@@ -58,7 +58,7 @@ internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
         {
             return false;
         }
-        weapon.playReleaseSfx(null, null, default, null, null);
+        //weapon.playReleaseSfx(null, null, default, null, null);
         return true;
     }
 
@@ -131,7 +131,14 @@ internal sealed class RemoteHeroActions(RemoteHero owner) : IDisposable
         }
         this.disposed = true;
         this.loadout = null;
-        this.ResetProxy();
+        try
+        {
+            this.ClearVisualEffects();
+        }
+        finally
+        {
+            this.ResetProxy();
+        }
     }
 
     private bool EnsureProxy()

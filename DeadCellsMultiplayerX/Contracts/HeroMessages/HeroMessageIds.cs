@@ -16,4 +16,5 @@ public static class HeroMessageIds
     public const uint WeaponExecuted = 0x2002;
     public const uint ShieldControlled = 0x2004;
     public const uint BowReleased = 0x2006;
+    public const uint VisualEffect = 0x2008;
 }

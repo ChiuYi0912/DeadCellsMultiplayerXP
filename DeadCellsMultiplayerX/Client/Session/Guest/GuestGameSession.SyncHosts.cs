@@ -35,6 +35,9 @@ internal sealed partial class GuestGameSession
     long IGuestFrameUploaderHost.AppliedLootAward => this.ClientWorld?.AppliedLootAward ?? 0;
     long IGuestFrameUploaderHost.AppliedItemDropAward => this.ClientWorld?.AppliedItemDropAward ?? 0;
 
+    internal void RecordHeroVisualEffect(Hero hero, HeroVisualEffectData effect)
+        => this.Uploader.RecordVisualEffect(hero, effect);
+
     private void SendPendingHeroCommands(long nowMs)
     {
         if (this.heroCommandTask != null)

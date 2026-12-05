@@ -63,6 +63,7 @@ internal sealed class ClientWorld : Disposable
         receiver.Bind<BowReleasedData>(this.remoteHeroes.Present);
         receiver.Bind<ShieldControlledData>(this.remoteHeroes.Present);
         receiver.Bind<MobAttackObservedData>(this.remoteHeroes.Present);
+        receiver.Bind<HeroVisualEffectData>(this.remoteHeroes.Present);
         receiver.Seal();
         this.actionReplay = new HeroActionReplay(localGuid, receiver);
         this.remoteHeroes.HeroRemoved += this.actionReplay.RemoveHero;

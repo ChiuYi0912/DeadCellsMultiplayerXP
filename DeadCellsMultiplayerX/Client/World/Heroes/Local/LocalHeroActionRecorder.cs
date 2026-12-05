@@ -23,7 +23,7 @@ using DeadCellsMultiplayerX.Networking.HeroMessages;
 using ModCore.Utilities;
 using Serilog;
 
-internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDisposable
+internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) : IDisposable
 {
     private static readonly ILogger Logger = Log.ForContext<LocalHeroActionRecorder>();
 
@@ -57,6 +57,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
             () => Hook_BaseShield.onShieldEndParry += this.Hook_BaseShield_onShieldEndParry,
             () => Hook_BaseShield.onShieldEndParry -= this.Hook_BaseShield_onShieldEndParry);
 
+        this.RegisterVisualEffectHooks(group);
         new HeroAttackHooks(this.OwnsTarget, this.ObserveHit, this.OwnsAttack).RegisterHooks(group);
         group.Subscribe(
             () => Hook_BaseShield.onShieldBlock += this.Hook_BaseShield_onShieldBlock,
@@ -239,7 +240,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
         var pose = HeroSyncNative.CaptureExecutionState(hero);
         var requiredLoadout = item.hasTag("SingleUse".AsHaxeString()) || item.hasTag("TransformOnUse".AsHaxeString())
             ? HeroUtils.CollectLoadout(hero) : null;
-        orig(self, id, ratio);
+        this.WithWeaponEffectOwner(hero, () => orig(self, id, ratio));
         if (generation == this.generation && ReferenceEquals(this.localLevel, hero._level))
         {
             _ = this.RecordCommand(hero, new SkillUseData { Slot = id, ItemPermanentId = permanentId },
@@ -309,7 +310,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
         this.releasingBow = self;
         try
         {
-            orig(self);
+            this.WithWeaponEffectOwner(hero, () => orig(self));
         }
         finally
         {
@@ -446,7 +447,19 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
         if (target is not Hero hero || world == null || action == null || !this.IsLocalHero(hero)
             || world.Epoch != action.Epoch)
         {
-            orig(attack, target);
+            var owner = attack.source as Hero;
+            if (owner == null || !this.IsLocalHero(owner))
+            {
+                owner = attack.sourceWeapon?.owner;
+            }
+            if (owner != null && this.CanRecord(owner))
+            {
+                this.WithWeaponEffectOwner(owner, () => orig(attack, target));
+            }
+            else
+            {
+                orig(attack, target);
+            }
             return;
         }
 

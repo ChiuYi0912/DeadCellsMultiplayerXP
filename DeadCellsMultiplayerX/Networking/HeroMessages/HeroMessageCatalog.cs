@@ -70,6 +70,8 @@ internal sealed class HeroMessageCatalog
             delivery: HeroMessageDelivery.PresentationTimeline);
         catalog.Register<BowReleasedData>(HeroMessageIds.BowReleased, HeroMessageDirection.ServerToClient,
             delivery: HeroMessageDelivery.PresentationTimeline);
+        catalog.Register<HeroVisualEffectData>(HeroMessageIds.VisualEffect, HeroMessageDirection.ServerToClient,
+            schemaVersion: 2, maxPayloadBytes: 1024, delivery: HeroMessageDelivery.PresentationTimeline);
         catalog.Seal();
         return catalog;
     }

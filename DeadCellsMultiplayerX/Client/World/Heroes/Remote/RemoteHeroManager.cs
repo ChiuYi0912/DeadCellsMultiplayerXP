@@ -49,17 +49,11 @@ internal sealed class RemoteHeroManager(
         if (frame.Epoch != this.lastEpoch)
         {
             this.lastEpoch = frame.Epoch;
-            // A proxy belongs to its actor, including invalidation at epoch changes.
+
             foreach (var hero in this.heroes.Values.ToArray())
             {
-                try
-                {
-                    hero.Actions.ResetProxy();
-                }
-                catch (Exception ex)
-                {
-                    this.Logger.Warning(ex, "Remote action proxy epoch cleanup failed");
-                }
+                hero.Actions.ClearVisualEffects();
+                hero.Actions.ResetProxy();
             }
         }
 
@@ -155,6 +149,7 @@ internal sealed class RemoteHeroManager(
             if (ReferenceEquals(hero._level, level))
             {
                 hero.Actions.FollowOwner();
+                hero.Actions.TickVisualEffects(nowMs);
             }
         }
     }
@@ -170,6 +165,9 @@ internal sealed class RemoteHeroManager(
 
     public bool Present(HeroEventMessage message, MobAttackObservedData data)
         => this.FindPresentationHero(message)?.Actions.Present(data) == true;
+
+    public bool Present(HeroEventMessage message, HeroVisualEffectData data)
+        => this.FindPresentationHero(message)?.Actions.Present(message, data) == true;
 
     private RemoteHero? FindPresentationHero(HeroEventMessage message)
     {

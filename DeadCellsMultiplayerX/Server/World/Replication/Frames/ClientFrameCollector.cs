@@ -103,6 +103,8 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
     /// </summary>
     public int Epoch { get; private set; }
 
+    public event Action<string, HeroUpload, long>? HeroVisualEffectsDelivered;
+
     /// <summary>
     /// 缺口次数
     /// </summary>
@@ -375,6 +377,10 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
             }
 
             upload.Dynamic.SpawnVersion = channel.SpawnVersion;
+            if (upload.VisualEffects is { Count: > 0 })
+            {
+                this.HeroVisualEffectsDelivered?.Invoke(channel.Guid, upload, channel.LastDeliveryMs);
+            }
         }
     }
 

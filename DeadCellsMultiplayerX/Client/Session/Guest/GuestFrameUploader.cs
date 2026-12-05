@@ -3,6 +3,7 @@ namespace DeadCellsMultiplayerX.Client.Session.Guest;
 using dc.en;
 using dc.pr;
 using DeadCellsMultiplayerX.Contracts.Entities;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Diagnostics;
 using DeadCellsMultiplayerX.Engine.Adapters.Animation;
@@ -29,6 +30,28 @@ internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger l
     public Task CompleteAsync() => this.uploadTask ?? Task.CompletedTask;
 
     public void RegisterHooks(HookGroup hooks) => this.animations.RegisterHooks(hooks);
+
+    public void RecordVisualEffect(Hero hero, HeroVisualEffectData effect)
+    {
+        if (this.disposed || this.UploadBroken || !this.host.CanUploadFrames || !effect.IsValid())
+        {
+            return;
+        }
+
+        var game = Game.Class.ME;
+        var epoch = this.sendBuffer.Epoch;
+        var level = hero._level;
+        var key = LevelUtils.KeyOfActiveLevel(game, level);
+        if (!key.IsValid || epoch != this.sendBuffer.Epoch || hero.destroyed
+            || !ReferenceEquals(hero, game?.hero) || !ReferenceEquals(level, hero._level)
+            || !this.host.CanUploadFrames)
+        {
+            return;
+        }
+
+        this.sendBuffer.RecordVisualEffect(key, this.host.GetHeroGeneration(hero),
+            new HeroVisualEffectSample(this.host.SyncedTimeMs, effect));
+    }
 
     /// <summary>Captures the local hero and sends at most one in-flight frame.</summary>
     public void CaptureAndUpload(Hero hero)
