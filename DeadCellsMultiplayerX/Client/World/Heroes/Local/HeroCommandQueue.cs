@@ -111,8 +111,7 @@ internal sealed class HeroCommandQueue
         }
 
         this.epoch = value;
-        this.pending.Clear();
-        this.nextCommandId = 0;
+        this.Clear();
         return true;
     }
 
@@ -126,15 +125,24 @@ internal sealed class HeroCommandQueue
 
     private void Prune(long nowMs)
     {
-        while (this.pending.Count > 0)
+        List<long>? expired = null;
+        foreach (var (id, entry) in this.pending)
         {
-            var first = this.pending.First();
-            if (first.Value.ExpiresAtMs > nowMs)
+            if (entry.ExpiresAtMs > nowMs)
             {
                 break;
             }
-
-            _ = this.pending.Remove(first.Key);
+            if (entry.Command.TypeId is not (HeroMessageIds.MobKillReport or HeroMessageIds.MobDamageReport))
+            {
+                (expired ??= []).Add(id);
+            }
+        }
+        if (expired != null)
+        {
+            foreach (var id in expired)
+            {
+                this.pending.Remove(id);
+            }
         }
     }
 

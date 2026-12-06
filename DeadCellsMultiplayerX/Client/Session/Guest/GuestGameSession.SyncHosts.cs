@@ -72,7 +72,9 @@ internal sealed partial class GuestGameSession
             return;
         }
 
-        this.heroCommandBatch = [.. this.localActions.Commands.GetPending(nowMs, maxCount: 32)];
+        const int batchSize = 32;
+        this.localActions.FlushMobReports(batchSize);
+        this.heroCommandBatch = [.. this.localActions.Commands.GetPending(nowMs, batchSize)];
         if (this.heroCommandBatch.Length > 0)
         {
             this.heroCommandTask = this.SendHeroCommandsAsync(this.heroCommandBatch);

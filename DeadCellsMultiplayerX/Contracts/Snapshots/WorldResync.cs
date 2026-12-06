@@ -39,4 +39,6 @@ public class WorldResync
 
     [Key(9)] public List<GoldNuggetPosition> BrokenGoldNuggets { get; set; } = [];
     [Key(10)] public List<PickupAward<ItemDropPickedUpData>> ItemDropAwards { get; set; } = [];
+
+    [Key(11)] public Dictionary<string, long> ProcessedMobDamageCommands { get; set; } = [];
 }

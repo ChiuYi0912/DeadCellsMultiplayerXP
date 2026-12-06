@@ -1,0 +1,262 @@
+namespace DeadCellsMultiplayerX.Server.World.Mobs;
+
+using System.Runtime.CompilerServices;
+using dc;
+using dc.en;
+using dc.pr;
+using dc.pr.infection;
+using DeadCellsMultiplayerX.Contracts.Entities;
+using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
+using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Server.World.Heroes;
+using DeadCellsMultiplayerX.Server.World.Replication.Entities;
+using HaxeProxy.Runtime;
+using Serilog;
+using LevelMob = dc.level.Mob;
+
+internal sealed class ServerMobInfectionRespawner(
+    ServerEntityRegistry entities, ServerHeroManager heroes, Func<long> clock,
+    Action<Mob, EntityDespawnReason> removeMob)
+{
+    private const int MaxQueuedReplacements = 256;
+    private const long RetryMs = 1_000;
+    private static readonly ILogger Logger = Log.ForContext<ServerMobInfectionRespawner>();
+    private readonly ConditionalWeakTable<Infection, ReplacementQueue> queues = [];
+    private SpawnAttempt? pending;
+
+    private sealed class ReplacementQueue
+    {
+        public readonly Queue<(uint NetId, Level Level)> Reports = [];
+        public readonly HashSet<uint> NetIds = [];
+        public string? LastRecipient { get; set; }
+        public long RetryAtMs { get; set; }
+
+        public void RemoveHead() => this.NetIds.Remove(this.Reports.Dequeue().NetId);
+    }
+
+    private sealed class SpawnAttempt(Level level, int cx, int cy)
+    {
+        public Level Level { get; } = level;
+        public int Cx { get; } = cx;
+        public int Cy { get; } = cy;
+        public bool Started { get; set; }
+        public Mob? Mob { get; set; }
+        public LevelMob? Descriptor { get; set; }
+    }
+
+    public void RegisterHooks(HookGroup hooks)
+    {
+        hooks.Subscribe(
+            () => Hook_Infection.update += this.Hook_Infection_update,
+            () => Hook_Infection.update -= this.Hook_Infection_update);
+        hooks.Subscribe(
+            () => Hook__Mob.create += this.Hook__Mob_create,
+            () => Hook__Mob.create -= this.Hook__Mob_create
+        );
+        hooks.Subscribe(
+            () => Hook_Mob.dropLoot += this.Hook_Mob_dropLoot,
+            () => Hook_Mob.dropLoot -= this.Hook_Mob_dropLoot
+        );
+    }
+
+    public bool Enqueue(uint netId, Level level)
+    {
+        if (level.game?.infection is not { destroyed: false } infection)
+        {
+            return false;
+        }
+
+        var queue = this.queues.GetOrCreateValue(infection);
+        if (queue.NetIds.Contains(netId))
+        {
+            return true;
+        }
+        if (queue.Reports.Count >= MaxQueuedReplacements)
+        {
+            return false;
+        }
+        queue.NetIds.Add(netId);
+        queue.Reports.Enqueue((netId, level));
+        return true;
+    }
+
+    public void Clear() => this.queues.Clear();
+
+    private void Hook_Infection_update(Hook_Infection.orig_update orig, Infection infection)
+    {
+        orig(infection);
+        if (this.pending != null || infection.destroyed || !this.queues.TryGetValue(infection, out var queue)
+            || queue.Reports.Count == 0 || infection.game is not { paused: false } game || game.hasCinematic())
+        {
+            return;
+        }
+
+        var now = clock();
+        if (now < queue.RetryAtMs)
+        {
+            return;
+        }
+        while (queue.Reports.TryPeek(out var report))
+        {
+            if (!entities.TryGetMob(report.NetId, out var mob) || mob.destroyed || mob.onDieDone || mob.life <= 0
+                || !ReferenceEquals(mob._level, report.Level) || !LevelUtils.ContainsSubLevel(game, report.Level))
+            {
+                queue.RemoveHead();
+                continue;
+            }
+
+            if (!this.TryDistribute(infection, game, queue, report.NetId, mob))
+            {
+                queue.RetryAtMs = now + RetryMs;
+            }
+            return;
+        }
+    }
+
+    private bool TryDistribute(Infection infection, Game game, ReplacementQueue queue, uint netId, Mob mob)
+    {
+        if (FindSpawnRule(infection) is not { } rule)
+        {
+            return false;
+        }
+
+        var last = queue.LastRecipient;
+        var recipients = heroes.Heroes
+            .Where(static actor => actor.IsAlive && !actor.IsDead && actor.Hero.life > 0)
+            .OrderBy(actor => string.CompareOrdinal(actor.OwnerGuid, last) <= 0)
+            .ThenBy(static actor => actor.OwnerGuid, StringComparer.Ordinal)
+            .ToArray();
+        foreach (var recipient in recipients)
+        {
+            if (recipient.IsAlive && this.TryReplace(rule, game, recipient, netId, mob))
+            {
+                queue.LastRecipient = recipient.OwnerGuid;
+                queue.RemoveHead();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private bool TryReplace(MoreMobs rule, Game game, ServerHero recipient, uint oldNetId, Mob original)
+    {
+        var target = recipient.Hero;
+        var level = target._level;
+        if (target.life <= 0 || level == null || !LevelUtils.ContainsSubLevel(game, level))
+        {
+            return false;
+        }
+
+        SpawnAttempt? attempt = null;
+        var committed = false;
+        try
+        {
+            using (HeroContextScope.Enter(game, target, centerViewportOnHero: true))
+            {
+                var previousLevel = game.curLevel;
+                try
+                {
+                    // The native rule reads Game.curLevel and the recipient's viewport while picking a spot.
+                    game.curLevel = level;
+                    var pos = rule.findMobSpawningSpot(target);
+                    if (pos == null)
+                    {
+                        return false;
+                    }
+                    attempt = new SpawnAttempt(level, pos.cx, pos.cy);
+                    this.pending = attempt;
+                    rule.spawnMobAtPos(pos);
+                }
+                finally
+                {
+                    this.pending = null;
+                    game.curLevel = previousLevel;
+                }
+            }
+
+            if (attempt.Mob is not { destroyed: false, life: > 0 } replacement || attempt.Descriptor == null
+                || !ReferenceEquals(replacement._level, level) || !entities.TryGetMob(oldNetId, out var current)
+                || !ReferenceEquals(current, original) || original.destroyed || original.onDieDone || original.life <= 0)
+            {
+                return false;
+            }
+
+            var newNetId = entities.Register(replacement, attempt.Descriptor, level);
+            original.destroy();
+            if (!original.destroyed)
+            {
+                return false;
+            }
+            committed = true;
+            removeMob(original, EntityDespawnReason.Replaced);
+            Logger.Information("Infection replaced mob {OldNetId} with {NewNetId} near client {OwnerGuid}",
+                oldNetId, newNetId, recipient.OwnerGuid);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Logger.Warning(ex, "Infection replacement failed for mob {MobNetId}", oldNetId);
+            return false;
+        }
+        finally
+        {
+            if (!committed && attempt?.Mob is { destroyed: false } incomplete)
+            {
+                incomplete.destroy();
+                removeMob(incomplete, EntityDespawnReason.Removed);
+            }
+        }
+    }
+
+    private static MoreMobs? FindSpawnRule(Infection infection)
+    {
+        if (infection.destroyed || infection.mobDeck?.a?.array is not { length: > 0 }
+            || infection.children is not { } rules)
+        {
+            return null;
+        }
+
+        for (var i = 0; i < rules.length; i++)
+        {
+            if (AffectCodec.ToObject<MoreMobs>((object?)rules.getDyn(i)) is { destroyed: false } rule)
+            {
+                return rule;
+            }
+        }
+        return null;
+    }
+
+    private Mob Hook__Mob_create(Hook__Mob.orig_create orig, String kind, Level level, int cx, int cy,
+        int dmgTier, Ref<int> lifeTier)
+    {
+        if (this.pending is not { Started: false } attempt || !ReferenceEquals(attempt.Level, level)
+            || attempt.Cx != cx || attempt.Cy != cy)
+        {
+            return orig(kind, level, cx, cy, dmgTier, lifeTier);
+        }
+
+        attempt.Started = true;
+        var mob = orig(kind, level, cx, cy, dmgTier, lifeTier);
+        if (mob == null)
+        {
+            return mob!;
+        }
+
+        attempt.Mob = mob;
+        entities.SuppressMobDrops(mob);
+        mob.loots?.resize(0);
+        mob.flawlessLoots?.resize(0);
+        attempt.Descriptor = new LevelMob(kind, cx, cy, dmgTier,
+            lifeTier.IsNull ? level.map.mobLifeTier : lifeTier.value, false);
+        return mob;
+    }
+
+    private void Hook_Mob_dropLoot(Hook_Mob.orig_dropLoot orig, Mob mob)
+    {
+        if (!entities.AreMobDropsSuppressed(mob))
+        {
+            orig(mob);
+        }
+    }
+}

@@ -9,5 +9,7 @@ internal interface IServerHeroFrameSource
 
     public List<HeroEventMessage> PeekHeroEvents();
 
+    public Dictionary<string, long> SnapshotMobDamageCommands();
+
     public void CommitHeroEvents(int count);
 }

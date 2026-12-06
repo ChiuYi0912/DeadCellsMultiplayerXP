@@ -210,6 +210,7 @@ internal sealed class WorldFrameBuilder
             LootAwards = this.collectLootAwards(),
             BrokenGoldNuggets = this.collectBrokenGoldNuggets(),
             ItemDropAwards = this.collectItemDropAwards(),
+            ProcessedMobDamageCommands = this.heroes.SnapshotMobDamageCommands(),
         };
     }
 
@@ -266,6 +267,7 @@ internal sealed class WorldFrameBuilder
             LootAwards = this.collectLootAwards(),
             BrokenGoldNuggets = this.collectBrokenGoldNuggets(),
             ItemDropAwards = this.collectItemDropAwards(),
+            ProcessedMobDamageCommands = this.heroes.SnapshotMobDamageCommands(),
         };
 
         // Native reads finish before any queue is consumed.

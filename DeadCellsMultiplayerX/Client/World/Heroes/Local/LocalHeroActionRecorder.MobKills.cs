@@ -6,12 +6,12 @@ using dc.en;
 using dc.tool.atk;
 using dc.tool.skill;
 using DeadCellsMultiplayerX.Client.World;
-using DeadCellsMultiplayerX.Contracts.HeroMessages;
 
 internal sealed partial class LocalHeroActionRecorder
 {
     private readonly ConditionalWeakTable<OldSkill, KillAction> killActions = [];
     private readonly ConditionalWeakTable<AttackData, KillAction> mobHitActions = [];
+    private readonly Queue<(uint NetId, long ActionId)> pendingMobKills = [];
     private KillAction? activeKillAction;
 
     private sealed record KillAction(long Id, int Generation);
@@ -51,29 +51,34 @@ internal sealed partial class LocalHeroActionRecorder
         {
             action = this.FindEmitterKillAction(attack.carrier) ?? this.FindEmitterKillAction(attack.source);
         }
-        if (owner != null && world != null && action?.Generation == this.generation
-            && world.TryGetMobForKillReport(mob, out var netId))
+        if (owner == null || world == null || !world.TryGetMobForKillReport(mob, out var netId))
+        {
+            orig(mob);
+            return;
+        }
+
+        if (action?.Generation == this.generation)
         {
             this.WithWeaponEffectOwner(owner, () => orig(mob), action);
-            this.ReportMobKill(world, owner, mob, netId, action);
-            return;
+        }
+        else
+        {
+            orig(mob);
         }
 
-        orig(mob);
+        this.ReportMobKill(world, owner, mob, netId, action);
     }
 
-    private void ReportMobKill(ClientWorld world, Hero hero, Mob mob, uint netId, KillAction action)
+    private void ReportMobKill(ClientWorld world, Hero hero, Mob mob, uint netId, KillAction? action)
     {
-        if ((!mob.destroyed && !mob.onDieDone && mob.life > 0)
-            || !ReferenceEquals(world, this.session.ClientWorld) || action.Generation != this.ObserveLevel(hero)
-            || !world.TryGetMobForKillReport(mob, out var currentNetId) || currentNetId != netId)
+        if (!mob.onDieDone
+            || !ReferenceEquals(world, this.session.ClientWorld) || !world.RecordLocalMobDeath(mob, netId))
         {
             return;
         }
 
-        if (this.RecordCommand(hero, new MobKillReportData(netId), action.Id))
-        {
-            world.PredictMobDeath(netId, action.Id, action.Generation, this.session.SyncedTimeMs);
-        }
+        var generation = this.ObserveLevel(hero);
+        var actionId = action?.Generation == generation ? action.Id : 0;
+        this.pendingMobKills.Enqueue((netId, actionId));
     }
 }

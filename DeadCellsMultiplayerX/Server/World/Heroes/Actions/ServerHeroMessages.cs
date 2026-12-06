@@ -62,6 +62,7 @@ internal sealed class ServerHeroMessages : IDisposable
         this.receiver.Bind<HeroActionCancelledData>(this.RecordActionCancellation);
         this.receiver.Bind<MobAttackResultData>(this.ObserveMobAttack);
         this.receiver.Bind<MobKillReportData>(this.ReportMobKill);
+        this.receiver.Bind<MobDamageReportData>(this.ReportMobDamage);
         this.receiver.Bind<ItemDropPickupData>(this.PickUpItemDrop);
         this.receiver.Bind<GoldNuggetRequestData>(this.BreakGoldNugget);
         this.receiver.Seal();
@@ -136,7 +137,11 @@ internal sealed class ServerHeroMessages : IDisposable
         }
         if (attack != null)
         {
-            attack.Rejected = result.Rejection != HeroRejection.None;
+            attack.ReplayResult = result.Rejection;
+        }
+        if (command.TypeId == HeroMessageIds.MobDamageReport)
+        {
+            actor.LastMobDamageCommand = command.CommandId;
         }
         var receipt = this.actors.CreateEvent(senderGuid, command.CommandId, now, command.LevelId,
             command.SubLevelIndex, command.HeroGeneration, new CommandResultData
@@ -171,7 +176,8 @@ internal sealed class ServerHeroMessages : IDisposable
             return HeroRejection.NoClientState;
         }
         if ((state.IsDead || state.Life <= 0)
-            && command.TypeId is not (HeroMessageIds.MobAttackResult or HeroMessageIds.HeroActionCancelled or HeroMessageIds.MobKillReport))
+            && command.TypeId is not (HeroMessageIds.MobAttackResult or HeroMessageIds.HeroActionCancelled
+                or HeroMessageIds.MobKillReport or HeroMessageIds.MobDamageReport))
         {
             return HeroRejection.HeroDead;
         }
@@ -233,6 +239,10 @@ internal sealed class ServerHeroMessages : IDisposable
 
     private ExecutionResult ReportMobKill(Context context, MobKillReportData data)
         => new(this.mobKills.Receive(context.Actor, context.Level, context.Command, data, context.ServerTimeMs)
+            ? HeroRejection.None : HeroRejection.InvalidRequest);
+
+    private ExecutionResult ReportMobDamage(Context context, MobDamageReportData data)
+        => new(this.mobKills.ReceiveDamage(context.Actor, context.Level, context.Command, data, context.ServerTimeMs)
             ? HeroRejection.None : HeroRejection.InvalidRequest);
 
     private static void SyncPickupPosition(Context context)

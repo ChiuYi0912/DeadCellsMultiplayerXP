@@ -15,6 +15,7 @@ using DeadCellsMultiplayerX.Server.World.Heroes.Hooks;
 using DeadCellsMultiplayerX.Server.World.Heroes.Replication;
 using DeadCellsMultiplayerX.Server.World.Items;
 using DeadCellsMultiplayerX.Server.World.Loot;
+using DeadCellsMultiplayerX.Server.World.Mobs;
 using DeadCellsMultiplayerX.Server.World.Mobs.Combat;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using DeadCellsMultiplayerX.Server.World.Replication.Frames;
@@ -36,7 +37,7 @@ internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFra
 
     public ServerHeroComponent(ServerHeroManager heroes, ClientFrameCollector frames, ServerEntityRegistry entities,
         Func<long> getTime, ServerAggroManager aggro, ServerLootRuntime loot, ServerItemDropHandler itemDrops,
-        Func<ServerHero, MobAttackResultData, bool> reportMobAttack)
+        Func<ServerHero, MobAttackResultData, bool> reportMobAttack, ServerMobInfectionRespawner infectionRespawner)
     {
         this.heroes = heroes;
         this.aggro = aggro;
@@ -44,7 +45,7 @@ internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFra
         this.spawns = new SpawnSynchronizer(frames);
         this.combat = new ServerHeroCombat(getTime);
         this.messages = new ServerHeroMessages(this.actorState, heroes, this.spawns,
-            frames, this.combat, new ServerMobKillReports(entities, heroes, this.actorState), reportMobAttack, getTime, loot, itemDrops);
+            frames, this.combat, new ServerMobKillReports(entities, infectionRespawner), reportMobAttack, getTime, loot, itemDrops);
         this.combat.RegisterHooks(this.hooks);
         new HeroAttackHooks(static target => target is not Hero, this.RunNativeHit).RegisterHooks(this.hooks);
         new HeroReplicaHooks(hero => heroes.TryGet(hero, out _)).RegisterHooks(this.hooks);
@@ -154,6 +155,10 @@ internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFra
     }
 
     List<HeroEventMessage> IServerHeroFrameSource.PeekHeroEvents() => this.actorState.PeekEvents();
+
+    Dictionary<string, long> IServerHeroFrameSource.SnapshotMobDamageCommands()
+        => this.heroes.Heroes.Where(static actor => actor.LastMobDamageCommand > 0)
+            .ToDictionary(static actor => actor.OwnerGuid, static actor => actor.LastMobDamageCommand, StringComparer.Ordinal);
 
     void IServerHeroFrameSource.CommitHeroEvents(int count) => this.actorState.CommitEvents(count);
 

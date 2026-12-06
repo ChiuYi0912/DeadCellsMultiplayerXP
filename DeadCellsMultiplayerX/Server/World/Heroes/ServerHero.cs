@@ -36,6 +36,7 @@ internal sealed class ServerHero : IDisposable
     public HeroInventory Inventory { get; private set; }
     public HeroLoadoutMirror Loadout { get; } = new();
     public CommandLedger Commands { get; } = new();
+    internal long LastMobDamageCommand { get; set; }
     public bool IsAlive => !this.disposed && !this.heroReleased && !this.Hero.destroyed;
     public Level? Level { get; private set; }
     public LevelKey LevelKey { get; private set; }

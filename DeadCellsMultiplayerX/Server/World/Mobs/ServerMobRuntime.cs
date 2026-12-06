@@ -4,6 +4,7 @@ using dc.en;
 using dc.pr;
 using dc.tool._Cooldown;
 using dc.tool.skill;
+using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.EntityEvents;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Behavior;
@@ -41,20 +42,27 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
         this.clock = clock;
         this.events = new ServerMobEventOutbox();
         this.attacks = new ServerMobAttackRouter(events: this.events);
+        this.InfectionRespawner = new ServerMobInfectionRespawner(entities, heroes, clock, this.RemoveMob);
         this.modifiers = new ServerMobModifierRegistry(entities, getEpoch, clock, heroes, this.attacks, this.events);
         new ServerMobHooks(this).RegisterHooks(this.hooks);
+        this.InfectionRespawner.RegisterHooks(this.hooks);
         this.hooks.Add(new DeathEventReceiver(this.modifiers, entities, aggro, clock));
     }
+
+    internal ServerMobInfectionRespawner InfectionRespawner { get; }
 
     void IServerMobHookHost.RegisterMob(Mob mob, dc.level.Mob? descriptor, Level level)
         => this.entities.Register(mob, descriptor, level);
     void IServerMobHookHost.UnregisterMob(Mob mob)
+        => this.RemoveMob(mob, EntityDespawnReason.Removed);
+
+    private void RemoveMob(Mob mob, EntityDespawnReason reason)
     {
         if (this.entities.TryGetNetId(mob, out var netId))
         {
             this.attacks.Remove(netId);
         }
-        this.entities.Unregister(mob);
+        this.entities.Remove(mob, reason);
     }
 
     internal bool RecordAttackResult(ServerHero actor, MobAttackResultData result)
@@ -116,6 +124,7 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
         }
         finally
         {
+            this.InfectionRespawner.Clear();
             this.events.Clear();
             this.attacks.Clear();
         }

@@ -32,7 +32,7 @@ internal sealed class ServerMobEntityHandler(Func<long> getTime) : IServerEntity
     }
 
     public bool IsAlive(ServerEntityEntry entry)
-        => entry.Native is EntityMob mob && !mob.destroyed;
+        => entry.Native is EntityMob { destroyed: false, onDieDone: false };
 
     public bool TryPrepareSpawn(ServerEntityEntry entry)
     {

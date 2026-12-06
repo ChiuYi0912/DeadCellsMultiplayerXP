@@ -6,6 +6,7 @@ using DeadCellsMultiplayerX.Client.World.Frames;
 using DeadCellsMultiplayerX.Client.World.Mobs.Behavior;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Engine.Adapters.Animation;
+using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Combat;
 using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
 
 /// <summary>Applies sampled motion, animation, affects and vitals; does not create, kill or repair mobs.</summary>
@@ -17,7 +18,44 @@ internal sealed class ClientMobStateApplier(
     private readonly WorldFrameHistory history = history;
     private readonly ClientMobAffectState affectState = new();
     private readonly Dictionary<uint, SpriteAnimationPlayer> animations = [];
-    private readonly Dictionary<uint, double> restoredAt = [];
+    private readonly Dictionary<uint, List<PendingMobDamage>> predictedDamage = [];
+
+    public void PredictDamage(PendingMobDamage damage)
+    {
+        var netId = damage.Report.MobNetId;
+        if (!this.predictedDamage.TryGetValue(netId, out var pending))
+        {
+            pending = [];
+            this.predictedDamage.Add(netId, pending);
+        }
+        pending.Add(damage);
+    }
+
+    public void ClearDamagePredictions() => this.predictedDamage.Clear();
+
+    public void ApplyVitals(EntityDynamic state, Mob mob, long processedDamage)
+    {
+        if (!NativeMobDamage.IsSupportedTarget(mob))
+        {
+            return;
+        }
+
+        long remainingDamage = 0;
+        if (this.predictedDamage.TryGetValue(state.NetId, out var pending))
+        {
+            pending.RemoveAll(hit => hit.CommandId > 0 && hit.CommandId <= processedDamage);
+            if (pending.Count == 0)
+            {
+                this.predictedDamage.Remove(state.NetId);
+            }
+            else
+            {
+                remainingDamage = pending.Sum(static hit => (long)hit.Report.Damage);
+            }
+        }
+        mob.maxLife = state.MaxLife;
+        mob.life = state.Life > 0 ? (int)Math.Max(1L, state.Life - remainingDamage) : 0;
+    }
 
     public void InterpolateState(uint netId, Mob mob, long nowMs)
     {
@@ -35,15 +73,6 @@ internal sealed class ClientMobStateApplier(
             this.affectState.ExpireIfDue(netId, mob, nowSec);
             return;
         }
-        if (this.restoredAt.TryGetValue(netId, out var restoredTime))
-        {
-            if (renderTimeSec < restoredTime)
-            {
-                return;
-            }
-            this.restoredAt.Remove(netId);
-        }
-
         var sample = PoseInterpolator.Interpolate(
             prev.Pos, next.Pos, alpha);
 
@@ -65,14 +94,15 @@ internal sealed class ClientMobStateApplier(
         this.affectState.SyncAffectsFromSnapshot(
             netId, mob, next.Affects ?? prev.Affects, nowSec);
 
-        var serverLife = (int)Math.Round(
-            prev.Life + ((next.Life - prev.Life) * alpha));
-
-        mob.life = serverLife;
-        mob.maxLife = next.MaxLife;
+        if (!NativeMobDamage.IsSupportedTarget(mob))
+        {
+            var serverLife = (int)Math.Round(prev.Life + ((next.Life - prev.Life) * alpha));
+            mob.life = serverLife;
+            mob.maxLife = next.MaxLife;
+        }
     }
 
-    public void RestoreSnapshot(EntityDynamic dynamic, Mob mob, double? restoredTime = null)
+    public void RestoreSnapshot(EntityDynamic dynamic, Mob mob)
     {
         if (mob.destroyed)
         {
@@ -90,11 +120,6 @@ internal sealed class ClientMobStateApplier(
 
         mob.life = dynamic.Life;
         mob.maxLife = dynamic.MaxLife;
-        if (restoredTime.HasValue)
-        {
-            this.restoredAt[dynamic.NetId] = restoredTime.Value;
-        }
-
         var nowSec = this.session.SyncedTimeMs / 1000.0;
         var handled = this.mobModifiers.DispatchClientUpdate(mob, this.session.SyncedTimeMs);
         if (mob.destroyed)
@@ -107,9 +132,12 @@ internal sealed class ClientMobStateApplier(
             dynamic.NetId, mob, dynamic.Affects, nowSec);
     }
 
-    public void Remove(uint netId)
+    public void Remove(uint netId, bool keepDamage)
     {
-        this.restoredAt.Remove(netId);
+        if (!keepDamage)
+        {
+            this.predictedDamage.Remove(netId);
+        }
         this.ReleaseAnimation(netId);
         this.affectState.Remove(netId);
     }
@@ -121,7 +149,7 @@ internal sealed class ClientMobStateApplier(
             animation.Reset();
         }
         this.animations.Clear();
-        this.restoredAt.Clear();
+        this.ClearDamagePredictions();
         this.affectState.Reset();
     }
 

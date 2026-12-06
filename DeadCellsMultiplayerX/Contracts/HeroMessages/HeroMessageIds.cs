@@ -11,6 +11,7 @@ public static class HeroMessageIds
     public const uint HeroActionCancelled = 0x1009;
     public const uint MobAttackResult = 0x100A;
     public const uint MobKillReport = 0x100B;
+    public const uint MobDamageReport = 0x100C;
     public const uint ObservedMobAttack = 0x2007;
 
     public const uint CommandResult = 0x2001;
@@ -18,5 +19,4 @@ public static class HeroMessageIds
     public const uint ShieldControlled = 0x2004;
     public const uint BowReleased = 0x2006;
     public const uint VisualEffect = 0x2008;
-    public const uint MobKillResult = 0x2009;
 }

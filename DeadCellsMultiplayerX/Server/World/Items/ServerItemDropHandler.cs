@@ -247,6 +247,11 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : Sco
     {
         if (!this.IsDisposed)
         {
+            if (this.entities.AreMobDropsSuppressed(death.Mob))
+            {
+                death.CaptureEquipmentDrops(this.capture, static drop => drop.destroy());
+                return;
+            }
             death.CaptureEquipmentDrops(this.capture, drop =>
             {
                 if (!this.IsDisposed && NativeItemDrop.IsSharedEquipment(drop))

@@ -184,10 +184,17 @@ internal sealed partial class ServerLootRuntime : ScopedEventReceiver, IOnMobDyi
 
     private void CaptureMobDrops(MobDeathContext death)
     {
-        if (!this.IsDisposed)
+        if (this.IsDisposed)
         {
-            death.CaptureLootDrops(this.capture, this.TrackNativeDrop);
+            return;
         }
+        if (this.entities.AreMobDropsSuppressed(death.Mob))
+        {
+            death.DiscardQueuedDrops();
+            death.CaptureLootDrops(this.capture, static drop => drop.destroy());
+            return;
+        }
+        death.CaptureLootDrops(this.capture, this.TrackNativeDrop);
     }
 
     private uint Register(Entity entity, LootSpawnData data, bool maySplit = true)

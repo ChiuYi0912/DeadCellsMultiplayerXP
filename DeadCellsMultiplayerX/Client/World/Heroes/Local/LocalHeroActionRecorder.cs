@@ -62,6 +62,8 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
         this.RegisterCombatVisualHooks(group);
         group.Subscribe(() => Hook_Mob.onDie += this.Hook_Mob_onDie,
             () => Hook_Mob.onDie -= this.Hook_Mob_onDie);
+        group.Subscribe(() => Hook_Entity.applyAttackResult += this.Hook_Entity_applyAttackResult,
+            () => Hook_Entity.applyAttackResult -= this.Hook_Entity_applyAttackResult);
         new HeroAttackHooks(this.OwnsTarget, this.ObserveHit, this.OwnsAttack).RegisterHooks(group);
         group.Subscribe(
             () => Hook_BaseShield.onShieldBlock += this.Hook_BaseShield_onShieldBlock,
@@ -114,11 +116,8 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
     {
         if (!this.disposed && this.Commands.ObserveEpoch(epoch))
         {
-            this.generation++;
-            this.combatVisuals.Clear();
+            this.AdvanceHeroGeneration();
             this.combatAtlases.Clear();
-            this.shields.Clear();
-            this.preparing.Clear();
         }
     }
 
@@ -126,13 +125,7 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
     {
         if (!this.disposed && ReferenceEquals(hero, GuestGameSession.Game?.hero))
         {
-            this.LocalHero = hero;
-            this.localLevel = hero._level;
-            this.generation++;
-            this.combatVisuals.Clear();
-            this.Commands.DiscardPending();
-            this.shields.Clear();
-            this.preparing.Clear();
+            this.OnLevelEntered(hero);
         }
     }
 
@@ -142,12 +135,7 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
     {
         if (this.IsLocalHero(hero) && !ReferenceEquals(this.localLevel, hero._level))
         {
-            this.localLevel = hero._level;
-            this.generation++;
-            this.combatVisuals.Clear();
-            this.Commands.DiscardPending();
-            this.preparing.Clear();
-            this.shields.Clear();
+            this.OnLevelEntered(hero);
         }
         return this.generation;
     }
@@ -156,9 +144,15 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
     {
         this.LocalHero = hero;
         this.localLevel = hero?._level;
+        this.Commands.DiscardPending();
+        this.AdvanceHeroGeneration();
+    }
+
+    private void AdvanceHeroGeneration()
+    {
         this.generation++;
         this.combatVisuals.Clear();
-        this.Commands.DiscardPending();
+        this.ClearMobReports();
         this.preparing.Clear();
         this.shields.Clear();
     }
@@ -411,7 +405,12 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
 
     internal bool RecordCommand<TData>(Hero hero, TData data, long actionId = 0, HeroExecutionState? pose = null,
         PlayerLoadout? requiredLoadout = null) where TData : class
+        => this.RecordCommand(hero, data, out _, actionId, pose, requiredLoadout);
+
+    private bool RecordCommand<TData>(Hero hero, TData data, out long commandId, long actionId = 0,
+        HeroExecutionState? pose = null, PlayerLoadout? requiredLoadout = null) where TData : class
     {
+        commandId = 0;
         var world = this.session.ClientWorld;
         if (!this.CanRecord(hero) || world == null || world.Epoch < 0)
         {
@@ -428,7 +427,7 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
             return false;
         }
         var (typeId, payload) = HeroMessageProtocol.Codec.Encode(data, HeroMessageDirection.ClientToServer);
-        var queued = this.Commands.TryEnqueue(new HeroCommandMessage
+        var command = new HeroCommandMessage
         {
             Epoch = epoch,
             CommandId = this.Commands.NextCommandId(),
@@ -440,13 +439,15 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
             ActionId = actionId,
             HeroGeneration = current,
             ReleasePose = pose,
-        }, requiredLoadout);
-        if (!queued)
+        };
+        if (this.Commands.TryEnqueue(command, requiredLoadout))
         {
-            Logger.Warning("Hero command queue unavailable: epoch={Epoch} type={TypeId} pending={Pending}",
-                epoch, typeId, this.Commands.PendingCount);
+            commandId = command.CommandId;
+            return true;
         }
-        return queued;
+        Logger.Warning("Hero command queue unavailable: epoch={Epoch} type={TypeId} pending={Pending}",
+            epoch, typeId, this.Commands.PendingCount);
+        return false;
     }
 
     private bool CanRecord(Hero hero) => !this.disposed && this.session.CanRecordActions
@@ -478,7 +479,7 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
             var owner = this.FindParticleAttackOwner(attack);
             var killAction = owner == null ? null : this.FindHitKillAction(attack);
             var targetMob = target as Mob;
-            var mobNetId = killAction != null && world != null && targetMob is { destroyed: false, life: > 0 }
+            var mobNetId = owner != null && world != null && targetMob is { destroyed: false, life: > 0 }
                 && world.TryGetMobForKillReport(targetMob, out var id) ? id : 0;
             if (mobNetId != 0 && killAction != null)
             {
@@ -492,7 +493,7 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
             {
                 orig(attack, target);
             }
-            if (mobNetId != 0 && killAction != null && world != null && owner != null && targetMob != null)
+            if (mobNetId != 0 && world != null && owner != null && targetMob != null)
             {
                 this.ReportMobKill(world, owner, targetMob, mobNetId, killAction);
             }
@@ -619,6 +620,7 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
         this.combatSpriteIds.Clear();
         this.combatAtlases.Clear();
         this.Commands.Clear();
+        this.ClearMobReports();
         this.shields.Clear();
         this.preparing.Clear();
     }

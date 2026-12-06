@@ -25,7 +25,7 @@ internal sealed class HeroContextScope : IDisposable
     /// <summary>
     /// 在指定 Hero 上下文中执行；game 为空或已在嵌套作用域内时直接返回空句柄。
     /// </summary>
-    public static IDisposable Enter(Game? game, Hero? hero)
+    public static IDisposable Enter(Game? game, Hero? hero, bool centerViewportOnHero = false)
     {
         if (game == null || depth > 0)
         {
@@ -41,7 +41,14 @@ internal sealed class HeroContextScope : IDisposable
         }
 
         viewportSnapshot = ViewportSnapshot.Capture(hero);
-        viewportSnapshot.FitViewportToLevel(hero);
+        if (centerViewportOnHero)
+        {
+            viewportSnapshot.CenterOnHero(hero);
+        }
+        else
+        {
+            viewportSnapshot.FitViewportToLevel(hero);
+        }
 
         depth = 1;
         return new HeroContextScope(true);
@@ -79,7 +86,6 @@ internal sealed class HeroContextScope : IDisposable
         private double y;
         private int wid;
         private int hei;
-        private bool captured;
 
         public static ViewportSnapshot Capture(Hero? hero)
         {
@@ -96,19 +102,12 @@ internal sealed class HeroContextScope : IDisposable
                 y = viewport.y,
                 wid = viewport.wid,
                 hei = viewport.hei,
-                captured = true,
             };
         }
 
         public readonly void FitViewportToLevel(Hero? hero)
         {
-            if (!this.captured || this.viewport == null)
-            {
-                return;
-            }
-
-            var map = hero?._level?.map;
-            if (map == null)
+            if (this.viewport == null || hero?._level?.map is not { } map)
             {
                 return;
             }
@@ -119,9 +118,18 @@ internal sealed class HeroContextScope : IDisposable
             this.viewport.hei = map.hei * 24;
         }
 
+        public readonly void CenterOnHero(Hero? hero)
+        {
+            if (this.viewport != null && hero != null)
+            {
+                this.viewport.x = (hero.cx + hero.xr) * 24.0;
+                this.viewport.y = (hero.cy + hero.yr) * 24.0 - hero.hei * 0.5;
+            }
+        }
+
         public readonly void Restore()
         {
-            if (!this.captured || this.viewport == null)
+            if (this.viewport == null)
             {
                 return;
             }

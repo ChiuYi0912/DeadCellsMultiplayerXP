@@ -67,7 +67,6 @@ internal sealed class ClientWorld : Disposable
         receiver.Bind<ShieldControlledData>(this.remoteHeroes.Present);
         receiver.Bind<MobAttackObservedData>(this.remoteHeroes.Present);
         receiver.Bind<HeroVisualEffectData>(this.remoteHeroes.Present);
-        receiver.Bind<MobKillResultData>(this.remoteMobs.ResolveKill);
         receiver.Seal();
         this.actionReplay = new HeroActionReplay(localGuid, receiver);
         this.remoteHeroes.HeroRemoved += this.actionReplay.RemoveHero;
@@ -222,8 +221,9 @@ internal sealed class ClientWorld : Disposable
 
     internal bool IsDeathSuppressed(Mob mob) => this.remoteMobs.IsDeathSuppressed(mob);
     internal bool TryGetMobForKillReport(Mob mob, out uint netId) => this.remoteMobs.TryGetMobForKillReport(mob, out netId);
-    internal void PredictMobDeath(uint netId, long actionId, int generation, long nowMs)
-        => this.remoteMobs.PredictDeath(netId, actionId, generation, nowMs);
+    internal bool RecordLocalMobDeath(Mob mob, uint netId) => this.remoteMobs.RecordLocalDeath(mob, netId);
+    internal void PredictMobDamage(PendingMobDamage damage) => this.remoteMobs.PredictDamage(damage);
+    internal void ClearMobDamagePredictions() => this.remoteMobs.ClearDamagePredictions();
     internal bool IsReplicatedMob(Mob mob) => !this.IsDisposed && this.entityStore.IsReplicated(mob);
     internal bool IsRemoteCombatHero(Hero hero) => this.remoteHeroes.IsCombatProxy(hero);
 

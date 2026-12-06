@@ -1,5 +1,6 @@
 namespace DeadCellsMultiplayerX.Server.World.Replication.Entities;
 
+using System.Runtime.CompilerServices;
 using dc.pr;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
@@ -12,11 +13,13 @@ using EntityMob = dc.en.Mob;
 /// </summary>
 internal sealed class ServerEntityRegistry
 {
+    private static readonly object NoDrops = new();
     private readonly Dictionary<uint, ServerEntityEntry> byId = [];
     private readonly Dictionary<object, uint> byNative =
         [with(ReferenceEqualityComparer.Instance)];
     private readonly Dictionary<uint, EntityDespawn> removed = [];
     private readonly NetIdAllocator allocator = new();
+    private readonly ConditionalWeakTable<EntityMob, object> mobsWithoutDrops = [];
 
     public int Count => this.byId.Count;
 
@@ -105,9 +108,6 @@ internal sealed class ServerEntityRegistry
     public void MarkDead(EntityMob mob)
         => this.Remove(mob, EntityDespawnReason.Killed);
 
-    public void Unregister(EntityMob mob)
-        => this.Remove(mob, EntityDespawnReason.Removed);
-
     public bool TryGetNetId(object native, out uint netId)
     {
         if (native != null && this.byNative.TryGetValue(native, out netId))
@@ -137,6 +137,10 @@ internal sealed class ServerEntityRegistry
         mob = null!;
         return false;
     }
+
+    public void SuppressMobDrops(EntityMob mob) => this.mobsWithoutDrops.TryAdd(mob, NoDrops);
+
+    public bool AreMobDropsSuppressed(EntityMob mob) => this.mobsWithoutDrops.TryGetValue(mob, out _);
 
     public List<EntityDespawn> GetRemoved() => [.. this.removed.Values];
 

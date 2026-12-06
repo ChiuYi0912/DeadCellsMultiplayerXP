@@ -76,4 +76,6 @@ public class WorldFrame
 
     [Key(13)] public List<GoldNuggetPosition> BrokenGoldNuggets { get; set; } = [];
     [Key(14)] public List<PickupAward<ItemDropPickedUpData>> ItemDropAwards { get; set; } = [];
+
+    [Key(15)] public Dictionary<string, long> ProcessedMobDamageCommands { get; set; } = [];
 }

@@ -433,6 +433,7 @@ internal sealed class WorldFrameReceiver : IDisposable
             LootAwards = resync.LootAwards ?? [],
             ItemDropAwards = resync.ItemDropAwards ?? [],
             BrokenGoldNuggets = resync.BrokenGoldNuggets ?? [],
+            ProcessedMobDamageCommands = resync.ProcessedMobDamageCommands ?? [],
         };
 
         this.sequencer.DeliverDirectly(baseline);

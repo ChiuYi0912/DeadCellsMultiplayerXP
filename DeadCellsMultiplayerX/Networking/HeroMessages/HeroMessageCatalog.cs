@@ -59,7 +59,7 @@ internal sealed class HeroMessageCatalog
         catalog.Register<HeroActionCancelledData>(HeroMessageIds.HeroActionCancelled, HeroMessageDirection.ClientToServer, maxPayloadBytes: 32);
         catalog.Register<MobAttackResultData>(HeroMessageIds.MobAttackResult, HeroMessageDirection.ClientToServer, maxPayloadBytes: 64);
         catalog.Register<MobKillReportData>(HeroMessageIds.MobKillReport, HeroMessageDirection.ClientToServer, maxPayloadBytes: 32);
-        catalog.Register<MobKillResultData>(HeroMessageIds.MobKillResult, HeroMessageDirection.ServerToClient, maxPayloadBytes: 64);
+        catalog.Register<MobDamageReportData>(HeroMessageIds.MobDamageReport, HeroMessageDirection.ClientToServer, maxPayloadBytes: 32);
         catalog.Register<MobAttackObservedData>(HeroMessageIds.ObservedMobAttack, HeroMessageDirection.ServerToClient,
             maxPayloadBytes: 64, delivery: HeroMessageDelivery.PresentationTimeline);
         catalog.Register<ItemDropPickupData>(HeroMessageIds.ItemDropPickup, HeroMessageDirection.ClientToServer,
