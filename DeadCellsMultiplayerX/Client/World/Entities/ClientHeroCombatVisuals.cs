@@ -17,7 +17,7 @@ using HaxeProxy.Runtime;
 using MessagePack;
 using ModCore.Utilities;
 
-internal sealed class ClientHeroCombatVisuals(string localGuid, WorldFrameHistory history) : IClientEntityKindHandler
+internal sealed class ClientHeroCombatVisuals(string localGuid, WorldFrameHistory history, ClientEntityStore store) : IClientEntityKindHandler
 {
     internal const string GameElementsAtlas = "atlas/gameElements.atlas";
     internal const string CommonFxAtlas = "atlas/fxCommon.atlas";
@@ -55,6 +55,17 @@ internal sealed class ClientHeroCombatVisuals(string localGuid, WorldFrameHistor
         {
             return false;
         }
+        HSprite? parent = null;
+        if (appearance.ParentNetId != 0)
+        {
+            var record = store.GetRecord(appearance.ParentNetId);
+            if (record?.Kind != this.Kind || record.LevelKey != new LevelKey(spawn.LevelId, spawn.SubLevelIndex)
+                || store.Get(appearance.ParentNetId) is not HSprite { destroyed: false } parentSprite)
+            {
+                return false;
+            }
+            parent = parentSprite;
+        }
         var assets = Assets.Class;
         var library = appearance.Atlas switch
         {
@@ -74,7 +85,14 @@ internal sealed class ClientHeroCombatVisuals(string localGuid, WorldFrameHistor
 
         var sprite = new HSprite(library, group, Ref<int>.In(appearance.Frame), null);
         sprite.set_visible(false);
-        scroller.addChildAt(sprite, appearance.Layer);
+        if (parent != null)
+        {
+            parent.addChild(sprite);
+        }
+        else
+        {
+            scroller.addChildAt(sprite, appearance.Layer);
+        }
         native = sprite;
         return true;
     }
@@ -258,7 +276,7 @@ internal sealed class ClientHeroCombatVisuals(string localGuid, WorldFrameHistor
         {
             return false;
         }
-        return appearance?.OwnerGuid is { Length: > 0 } && HeroCombatVisualSample.IsValidSprite(
+        return appearance?.OwnerGuid is { Length: > 0 } && appearance.ParentNetId != spawn.NetId && HeroCombatVisualSample.IsValidSprite(
             appearance.Atlas, appearance.Group, appearance.Frame, appearance.Layer);
     }
 }

@@ -75,7 +75,7 @@ internal sealed class ClientWorld : Disposable
         this.entityReplication.RegisterHandler(this.remoteMobs);
         this.entityReplication.RegisterHandler(this.loot);
         this.entityReplication.RegisterHandler(this.itemDrops);
-        this.entityReplication.RegisterHandler(new ClientHeroCombatVisuals(localGuid, this.frameReceiver.History));
+        this.entityReplication.RegisterHandler(new ClientHeroCombatVisuals(localGuid, this.frameReceiver.History, this.entityStore));
         this.entityReplication.DebugLabels.Register(new MobDebugTextProvider(session));
 
         this.areaAffects = new ClientAreaAffectState(session);

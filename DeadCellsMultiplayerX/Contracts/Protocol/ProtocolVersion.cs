@@ -4,7 +4,7 @@ public static class ProtocolVersion
 {
     public const int Major = 6;
 
-    public const int Minor = 3;
+    public const int Minor = 4;
 
     public const uint RequiredCapabilities = (uint)(
         ProtocolCapabilities.MechanismHeroMessages

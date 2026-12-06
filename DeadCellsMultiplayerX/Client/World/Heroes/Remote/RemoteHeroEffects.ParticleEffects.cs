@@ -9,7 +9,7 @@ internal sealed partial class RemoteHeroEffects
     private bool PlayParticleEffect(long atMs, HeroParticleEffect effect)
     {
         var ageMs = this.owner.SyncedTimeMs - atMs - SnapshotTiming.INTERPOLATION_DELAY_MS;
-        var maxAge = effect.Kind == HeroParticleEffectKind.TailLine
+        var maxAge = effect.IsContinuous
             ? HeroParticleEffect.MaxTrailAgeMs : HeroParticleEffect.MaxBurstAgeMs;
         var fx = this.owner._level?.fx;
         if (fx == null || ageMs >= maxAge)
@@ -19,7 +19,7 @@ internal sealed partial class RemoteHeroEffects
 
         var x = effect.X;
         var y = effect.Y;
-        var color = effect.Color;
+        var color = effect.Color.GetValueOrDefault();
         switch (effect.Kind)
         {
             case HeroParticleEffectKind.HitLines:
@@ -67,6 +67,30 @@ internal sealed partial class RemoteHeroEffects
                 break;
             case HeroParticleEffectKind.TailLine when effect.Trail is { } trail:
                 fx.tailLineFree(x, y, trail.EndX, trail.EndY, color, trail.Alpha, trail.Thickness, effect.Duration);
+                break;
+            case HeroParticleEffectKind.BulletVanish:
+                fx.bulletVanish(x, y, effect.Angle, color);
+                break;
+            case HeroParticleEffectKind.GroundStones:
+                fx.groundStones(x, y, effect.Color, effect.Scale);
+                break;
+            case HeroParticleEffectKind.SolidExplosion:
+                fx.solidExplosion(x, y, color, effect.SecondaryColor.GetValueOrDefault(),
+                    effect.Scale is double scale ? Ref<double>.In(scale) : Ref<double>.Null,
+                    effect.Alpha is double alpha ? Ref<double>.In(alpha) : Ref<double>.Null);
+                break;
+            case HeroParticleEffectKind.DirtExplosion:
+                fx.dirtExplosion(x, y, effect.Radius, color, effect.SecondaryColor.GetValueOrDefault(),
+                    effect.OnTop is bool top ? Ref<bool>.In(top) : Ref<bool>.Null);
+                break;
+            case HeroParticleEffectKind.Deflagration:
+                fx.deflagration(x, y, effect.Radius, color, effect.SecondaryColor.GetValueOrDefault(),
+                    effect.SkipDots is bool skipDots ? Ref<bool>.In(skipDots) : Ref<bool>.Null,
+                    effect.Scale is double intensity ? Ref<double>.In(intensity) : Ref<double>.Null);
+                break;
+            case HeroParticleEffectKind.LightningBoltWhip when effect.Arc is { } arc:
+                fx.lightningBoltWhip(x, y, arc.EndX, arc.EndY, arc.CurveDistance,
+                    color, effect.SecondaryColor.GetValueOrDefault(), arc.HitSomething);
                 break;
             default:
                 return false;

@@ -11,7 +11,8 @@ public sealed record HeroCombatVisualSample(
     [property: Key(3)] int Frame,
     [property: Key(4)] int Layer,
     [property: Key(5)] HeroCombatVisualState State,
-    [property: Key(6)] AnimationSnapshot? Animation)
+    [property: Key(6)] AnimationSnapshot? Animation,
+    [property: Key(7)] uint ParentLocalId = 0)
 {
     internal const int MaxPerHero = 64;
 
@@ -19,7 +20,8 @@ public sealed record HeroCombatVisualSample(
         => atlas is { Length: > 0 and <= 256 } && group is { Length: > 0 and <= 128 }
             && frame is >= 0 and <= 4096 && layer is >= 0 and <= 256;
 
-    internal bool IsValid() => this.LocalId != 0 && IsValidSprite(this.Atlas, this.Group, this.Frame, this.Layer)
+    internal bool IsValid() => this.LocalId != 0 && this.ParentLocalId != this.LocalId
+        && IsValidSprite(this.Atlas, this.Group, this.Frame, this.Layer)
         && this.State?.IsValid() == true;
 
     internal AnimationSnapshot? ValidAnimation(long capturedTime)

@@ -84,7 +84,15 @@ internal sealed partial class RemoteHeroEffects(RemoteHero owner)
         }
 
         var parent = effect.AttachedToHero ? (Object?)this.owner.spr : this.owner._level?.scroller;
-        var library = effect.Atlas == HeroEffectAtlas.Weapon ? Assets.Class.fxWeapon : Assets.Class.fx;
+        var assets = Assets.Class;
+        var library = effect.Atlas switch
+        {
+            HeroEffectAtlas.Weapon => assets.fxWeapon,
+            HeroEffectAtlas.Common => assets.fx,
+            HeroEffectAtlas.Enemy => assets.fxEnemy,
+            HeroEffectAtlas.GameElements => assets.gameElements,
+            _ => null,
+        };
         var group = effect.Group.AsHaxeString();
         if (parent == null || library?.groups?.get(group) is not LibGroup clip || clip.anim == null)
         {

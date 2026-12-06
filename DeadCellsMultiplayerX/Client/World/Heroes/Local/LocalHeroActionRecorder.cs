@@ -59,6 +59,7 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
 
         this.RegisterVisualEffectHooks(group);
         this.RegisterParticleEffectHooks(group);
+        this.RegisterCombatVisualHooks(group);
         group.Subscribe(() => Hook_Mob.onDie += this.Hook_Mob_onDie,
             () => Hook_Mob.onDie -= this.Hook_Mob_onDie);
         new HeroAttackHooks(this.OwnsTarget, this.ObserveHit, this.OwnsAttack).RegisterHooks(group);
@@ -461,8 +462,11 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
     private bool OwnsAttack(AttackData attack)
         => (attack.source is Hero hero && this.IsLocalHero(hero))
             || (attack.sourceWeapon?.owner is Hero weaponOwner && this.IsLocalHero(weaponOwner))
-            || (attack.source is not (Mob or Hero) && (this.FindParticleEmitterOwner(attack.source) != null
-                || this.FindParticleEmitterOwner(attack.carrier) != null));
+            || (attack.source is not (Mob or Hero) && (this.OwnsEmitterAttack(attack.source)
+                || this.OwnsEmitterAttack(attack.carrier)));
+
+    private bool OwnsEmitterAttack(Entity? entity)
+        => entity is Bullet or Grenade or AnathemaProjectile or Active && this.FindParticleEmitterOwner(entity) != null;
 
     private void ObserveHit(Hook__AttackUtils.orig_hit orig, AttackData attack, Entity target)
     {

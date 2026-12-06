@@ -12,6 +12,7 @@ internal sealed partial class LocalHeroActionRecorder
 {
     private readonly ConditionalWeakTable<Entity, ParticleEmitter> particleEmitters = [];
     private bool capturingBloodParticles;
+    private bool capturingCompositeParticle;
 
     private sealed record ParticleEmitter(Hero Owner, int Generation, KillAction? Action);
 
@@ -35,6 +36,18 @@ internal sealed partial class LocalHeroActionRecorder
             () => Hook_Fx.bulletHit -= this.Hook_Fx_bulletHit);
         group.Subscribe(() => Hook_Fx.bulletHitWall += this.Hook_Fx_bulletHitWall,
             () => Hook_Fx.bulletHitWall -= this.Hook_Fx_bulletHitWall);
+        group.Subscribe(() => Hook_Fx.bulletVanish += this.Hook_Fx_bulletVanish,
+            () => Hook_Fx.bulletVanish -= this.Hook_Fx_bulletVanish);
+        group.Subscribe(() => Hook_Fx.groundStones += this.Hook_Fx_groundStones,
+            () => Hook_Fx.groundStones -= this.Hook_Fx_groundStones);
+        group.Subscribe(() => Hook_Fx.solidExplosion += this.Hook_Fx_solidExplosion,
+            () => Hook_Fx.solidExplosion -= this.Hook_Fx_solidExplosion);
+        group.Subscribe(() => Hook_Fx.dirtExplosion += this.Hook_Fx_dirtExplosion,
+            () => Hook_Fx.dirtExplosion -= this.Hook_Fx_dirtExplosion);
+        group.Subscribe(() => Hook_Fx.deflagration += this.Hook_Fx_deflagration,
+            () => Hook_Fx.deflagration -= this.Hook_Fx_deflagration);
+        group.Subscribe(() => Hook_Fx.lightningBoltWhip += this.Hook_Fx_lightningBoltWhip,
+            () => Hook_Fx.lightningBoltWhip -= this.Hook_Fx_lightningBoltWhip);
         group.Subscribe(() => Hook_Fx.bloodHit += this.Hook_Fx_bloodHit,
             () => Hook_Fx.bloodHit -= this.Hook_Fx_bloodHit);
         group.Subscribe(() => Hook_Fx.bloodHitFree += this.Hook_Fx_bloodHitFree,
@@ -63,11 +76,16 @@ internal sealed partial class LocalHeroActionRecorder
 
     private void TrackWeaponEffectEmitter(Entity entity)
     {
-        if (this.weaponEffectOwner is { } hero && entity is Bullet or Grenade or AnathemaProjectile or Active)
+        if (this.weaponEffectOwner is { } hero && IsWeaponVisualEntity(entity))
         {
-            this.particleEmitters.AddOrUpdate(entity, new ParticleEmitter(hero, this.generation, this.activeKillAction));
-            this.TrackCombatVisual(entity);
+            this.TrackWeaponEffectEmitter(entity, hero);
         }
+    }
+
+    private void TrackWeaponEffectEmitter(Entity entity, Hero owner)
+    {
+        this.particleEmitters.AddOrUpdate(entity, new ParticleEmitter(owner, this.generation, this.activeKillAction));
+        this.TrackCombatVisual(entity);
     }
 
     private Hero? FindParticleEmitterOwner(Entity? entity)
@@ -318,6 +336,103 @@ internal sealed partial class LocalHeroActionRecorder
         {
             this.RecordParticleEffect(hero, self, new HeroParticleEffect(HeroParticleEffectKind.FrostExplosion, x, y,
                 Color: color, Direction: dir, Radius: range));
+        }
+    }
+
+    private void Hook_Fx_bulletVanish(Hook_Fx.orig_bulletVanish orig, Fx self, double x, double y, double angle, int color)
+        => this.CaptureCompositeParticle(self, new(HeroParticleEffectKind.BulletVanish, x, y, Color: color, Angle: angle),
+            () => orig(self, x, y, angle, color));
+
+    private void Hook_Fx_groundStones(Hook_Fx.orig_groundStones orig, Fx self, double x, double y, int? color, double? power)
+        => this.CaptureCompositeParticle(self, new(HeroParticleEffectKind.GroundStones, x, y, Color: color, Scale: power),
+            () => orig(self, x, y, color, power));
+
+    private void Hook_Fx_solidExplosion(Hook_Fx.orig_solidExplosion orig, Fx self, double x, double y, int color, int outer,
+        Ref<double> radiusScale, Ref<double> alpha)
+    {
+        var effect = new HeroParticleEffect(HeroParticleEffectKind.SolidExplosion, x, y, Color: color,
+            SecondaryColor: outer, Scale: radiusScale.IsNull ? null : radiusScale.Value, Alpha: alpha.IsNull ? null : alpha.Value);
+        var capture = this.BeginCompositeParticle(self, effect);
+        using (capture)
+        {
+            orig(self, x, y, color, outer, radiusScale, alpha);
+        }
+        this.RecordCompositeParticle(capture.Owner, self, effect);
+    }
+
+    private void Hook_Fx_dirtExplosion(Hook_Fx.orig_dirtExplosion orig, Fx self, double x, double y, double radius,
+        int firstColor, int secondColor, Ref<bool> top)
+    {
+        var effect = new HeroParticleEffect(HeroParticleEffectKind.DirtExplosion, x, y, Color: firstColor,
+            Radius: radius, SecondaryColor: secondColor, OnTop: top.IsNull ? null : top.Value);
+        var capture = this.BeginCompositeParticle(self, effect);
+        using (capture)
+        {
+            orig(self, x, y, radius, firstColor, secondColor, top);
+        }
+        this.RecordCompositeParticle(capture.Owner, self, effect);
+    }
+
+    private void Hook_Fx_deflagration(Hook_Fx.orig_deflagration orig, Fx self, double x, double y, double radius,
+        int core, int outer, Ref<bool> skipDots, Ref<double> intensity)
+    {
+        var effect = new HeroParticleEffect(HeroParticleEffectKind.Deflagration, x, y, Color: core,
+            Radius: radius, SecondaryColor: outer, SkipDots: skipDots.IsNull ? null : skipDots.Value,
+            Scale: intensity.IsNull ? null : intensity.Value);
+        var capture = this.BeginCompositeParticle(self, effect);
+        using (capture)
+        {
+            orig(self, x, y, radius, core, outer, skipDots, intensity);
+        }
+        this.RecordCompositeParticle(capture.Owner, self, effect);
+    }
+
+    private void Hook_Fx_lightningBoltWhip(Hook_Fx.orig_lightningBoltWhip orig, Fx self, double fromX, double fromY,
+        double toX, double toY, double curveDistance, int color, int coreColor, bool hit)
+        => this.CaptureCompositeParticle(self, new(HeroParticleEffectKind.LightningBoltWhip, fromX, fromY,
+            Color: color, SecondaryColor: coreColor, Arc: new(toX, toY, curveDistance, hit)),
+            () => orig(self, fromX, fromY, toX, toY, curveDistance, color, coreColor, hit));
+
+    private void CaptureCompositeParticle(Fx fx, HeroParticleEffect effect, Action execute)
+    {
+        var capture = this.BeginCompositeParticle(fx, effect);
+        using (capture)
+        {
+            execute();
+        }
+        this.RecordCompositeParticle(capture.Owner, fx, effect);
+    }
+
+    private CompositeParticleScope BeginCompositeParticle(Fx fx, HeroParticleEffect effect)
+    {
+        // The matching native playback emits the constituent particles and clips itself.
+        var owner = this.weaponEffectOwner;
+        if (!this.CanRecordVisualEffect(owner, fx) || !effect.IsValid())
+        {
+            return default;
+        }
+        this.capturingCompositeParticle = true;
+        return new(this, owner);
+    }
+
+    private void RecordCompositeParticle(Hero? hero, Fx fx, HeroParticleEffect effect)
+    {
+        if (hero != null)
+        {
+            this.RecordParticleEffect(hero, fx, effect);
+        }
+    }
+
+    private readonly struct CompositeParticleScope(LocalHeroActionRecorder? recorder, Hero? owner) : IDisposable
+    {
+        public Hero? Owner => owner;
+
+        public void Dispose()
+        {
+            if (recorder != null)
+            {
+                recorder.capturingCompositeParticle = false;
+            }
         }
     }
 

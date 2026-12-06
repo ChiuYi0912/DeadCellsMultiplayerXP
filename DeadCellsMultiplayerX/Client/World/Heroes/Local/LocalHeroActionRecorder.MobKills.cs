@@ -54,7 +54,7 @@ internal sealed partial class LocalHeroActionRecorder
         if (owner != null && world != null && action?.Generation == this.generation
             && world.TryGetMobForKillReport(mob, out var netId))
         {
-            orig(mob);
+            this.WithWeaponEffectOwner(owner, () => orig(mob), action);
             this.ReportMobKill(world, owner, mob, netId, action);
             return;
         }

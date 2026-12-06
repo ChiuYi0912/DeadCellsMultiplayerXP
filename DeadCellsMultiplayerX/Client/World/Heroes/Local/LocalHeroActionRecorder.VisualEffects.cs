@@ -46,6 +46,18 @@ internal sealed partial class LocalHeroActionRecorder
             () => Hook_Fx.playAnimOld += this.Hook_Fx_playAnimOld,
             () => Hook_Fx.playAnimOld -= this.Hook_Fx_playAnimOld
         );
+        group.Subscribe(
+            () => Hook_Fx.playParticleAnim += this.Hook_Fx_playParticleAnim,
+            () => Hook_Fx.playParticleAnim -= this.Hook_Fx_playParticleAnim
+        );
+        group.Subscribe(
+            () => Hook_Fx.playEnmAnim += this.Hook_Fx_playEnmAnim,
+            () => Hook_Fx.playEnmAnim -= this.Hook_Fx_playEnmAnim
+        );
+        group.Subscribe(
+            () => Hook_Fx.playEnmAnimTop += this.Hook_Fx_playEnmAnimTop,
+            () => Hook_Fx.playEnmAnimTop -= this.Hook_Fx_playEnmAnimTop
+        );
     }
 
     private void Hook_OldSkill_execute(Hook_OldSkill.orig_execute orig, OldSkill skill, double? ratio)
@@ -137,9 +149,25 @@ internal sealed partial class LocalHeroActionRecorder
         return particle;
     }
 
+    private HParticle Hook_Fx_playEnmAnim(Hook_Fx.orig_playEnmAnim orig, Fx self, String id,
+        double x, double y, int dir, double? scale, double? speed, bool? add, Ref<double> alpha)
+    {
+        var particle = orig(self, id, x, y, dir, scale, speed, add, alpha);
+        this.QueueTextureAnimation(self, particle);
+        return particle;
+    }
+
+    private HParticle Hook_Fx_playEnmAnimTop(Hook_Fx.orig_playEnmAnimTop orig, Fx self, String id,
+        double x, double y, int dir, double? scale, double? speed, bool? stop, Ref<bool> loop)
+    {
+        var particle = orig(self, id, x, y, dir, scale, speed, stop, loop);
+        this.QueueTextureAnimation(self, particle);
+        return particle;
+    }
+
     private void QueueTextureAnimation(Fx fx, HParticle? particle)
     {
-        if (this.weaponEffectOwner != null && particle != null
+        if (!this.capturingCompositeParticle && !this.capturingBloodParticles && this.weaponEffectOwner != null && particle != null
             && this.pendingTextureAnimations.Count < HeroVisualEffectData.MaxEffectsPerUpload
             && !this.pendingTextureAnimations.Any(entry => ReferenceEquals(entry.Particle, particle)))
         {
@@ -148,7 +176,7 @@ internal sealed partial class LocalHeroActionRecorder
     }
 
     private bool CanRecordVisualEffect(Hero? hero, Fx fx)
-        => hero != null && this.CanRecord(hero) && this.session.CanUploadFrames
+        => !this.capturingCompositeParticle && hero != null && this.CanRecord(hero) && this.session.CanUploadFrames
             && hero._level?.fx?.HashlinkPointer == fx.HashlinkPointer;
 
     private void RecordWeaponSprite(Hero? hero, Fx fx, HSprite? sprite)
@@ -192,15 +220,37 @@ internal sealed partial class LocalHeroActionRecorder
     private void RecordTextureAnimation(Hero? hero, Fx fx, HParticle? particle)
     {
         if (!this.CanRecordVisualEffect(hero, fx) || hero == null || particle is not { animLoop: false, animStop: false }
-            || particle.animId == null || particle.animLib?.HashlinkPointer != Assets.Class.fx?.HashlinkPointer)
+            || particle.animId == null || particle.animLib == null)
         {
             return;
         }
 
-        this.RecordSpriteEffect(hero, new HeroSpriteEffect(HeroEffectAtlas.Common, particle.animId.ToString(),
+        var assets = Assets.Class;
+        HeroEffectAtlas? atlas = particle.animLib switch
+        {
+            var library when library == assets.fx => HeroEffectAtlas.Common,
+            var library when library == assets.fxWeapon => HeroEffectAtlas.Weapon,
+            var library when library == assets.fxEnemy => HeroEffectAtlas.Enemy,
+            var library when library == assets.gameElements => HeroEffectAtlas.GameElements,
+            _ => null,
+        };
+        if (atlas is not { } effectAtlas)
+        {
+            return;
+        }
+        this.RecordSpriteEffect(hero, new HeroSpriteEffect(effectAtlas, particle.animId.ToString(),
             particle.animCursor, particle.animSpd, particle.x, particle.y, particle.rotation,
             particle.scaleX, particle.scaleY, particle.a, false, CaptureBlend(particle.batch?.blendMode),
             null, particle.animXr, particle.animYr, PackColor(particle.r, particle.g, particle.b), HeroEffectPivotMode.Ratio));
+    }
+
+    private HParticle Hook_Fx_playParticleAnim(Hook_Fx.orig_playParticleAnim orig, Fx self, HParticle particle,
+        SpriteLib library, String id, int dir, Ref<double> scaleX, Ref<double> scaleY, Ref<double> speed,
+        Ref<double> alpha, Ref<bool> loop, Ref<double> loopDuration)
+    {
+        var animation = orig(self, particle, library, id, dir, scaleX, scaleY, speed, alpha, loop, loopDuration);
+        this.QueueTextureAnimation(self, animation);
+        return animation;
     }
 
     private void RecordSpriteEffect(Hero hero, HeroSpriteEffect sprite)

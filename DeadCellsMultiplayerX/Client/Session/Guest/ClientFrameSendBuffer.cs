@@ -33,22 +33,22 @@ internal sealed class ClientFrameSendBuffer
 
     public void RecordVisualEffect(LevelKey level, int generation, HeroVisualEffectSample sample)
     {
-        var isTrail = sample.Effect.Particle?.Kind == HeroParticleEffectKind.TailLine;
-        if (isTrail && this.visualEffects.Count(entry => entry.Sample.Effect.Particle?.Kind == HeroParticleEffectKind.TailLine)
-            >= HeroParticleEffect.MaxTrailsPerUpload)
+        var isContinuous = sample.Effect.Particle?.IsContinuous == true;
+        if (isContinuous && this.visualEffects.Count(entry => entry.Sample.Effect.Particle?.IsContinuous == true)
+            >= HeroParticleEffect.MaxContinuousPerUpload)
         {
             return;
         }
 
         if (this.visualEffects.Count == HeroVisualEffectData.MaxEffectsPerUpload)
         {
-            if (isTrail)
+            if (isContinuous)
             {
                 return;
             }
 
-            var trailIndex = this.visualEffects.FindIndex(entry => entry.Sample.Effect.Particle?.Kind == HeroParticleEffectKind.TailLine);
-            this.visualEffects.RemoveAt(trailIndex >= 0 ? trailIndex : 0);
+            var continuousIndex = this.visualEffects.FindIndex(entry => entry.Sample.Effect.Particle?.IsContinuous == true);
+            this.visualEffects.RemoveAt(continuousIndex >= 0 ? continuousIndex : 0);
         }
         this.visualEffects.Add((level, generation, sample));
     }

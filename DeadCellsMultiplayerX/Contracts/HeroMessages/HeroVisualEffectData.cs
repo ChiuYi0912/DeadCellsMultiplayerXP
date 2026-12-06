@@ -12,6 +12,8 @@ public enum HeroEffectAtlas : byte
 {
     Weapon = 1,
     Common = 2,
+    Enemy = 3,
+    GameElements = 4,
 }
 
 public enum HeroEffectBlend : byte
@@ -70,7 +72,7 @@ public sealed record HeroSpriteEffect(
         ?? (this.Atlas == HeroEffectAtlas.Common ? HeroEffectPivotMode.Ratio : HeroEffectPivotMode.AtlasDefault);
 
     internal bool IsValid()
-        => this.Atlas is HeroEffectAtlas.Weapon or HeroEffectAtlas.Common
+        => this.Atlas is >= HeroEffectAtlas.Weapon and <= HeroEffectAtlas.GameElements
             && this.Blend is >= HeroEffectBlend.Alpha and <= HeroEffectBlend.SoftAdd
             && this.Group is { Length: > 0 and <= 96 }
             && this.Cursor is >= 0 and <= 512 && this.Speed is > 0 and <= 32
