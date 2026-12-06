@@ -56,6 +56,9 @@ internal sealed class ClientWorld : Disposable
         this.remoteHeroes = new RemoteHeroManager(
             session, this.localHeroTracker.State, localGuid,
             this.frameReceiver.History, this.frameReceiver.HeroSpawns);
+        this.MobModifiers = new ClientMobModifierRegistry(session, this.entityStore, this.remoteHeroes);
+        this.remoteMobs = new ClientMobReplicator(
+            session, this.MobModifiers, this.frameReceiver.History, this.entityStore, this.frameReceiver.RequestResync);
         var receiver = new HeroMessageReceiver<HeroEventMessage, bool>(HeroMessageProtocol.Catalog,
             HeroMessageDirection.ServerToClient);
         receiver.Bind<CommandResultData>(session.AcknowledgeCommand);
@@ -64,13 +67,10 @@ internal sealed class ClientWorld : Disposable
         receiver.Bind<ShieldControlledData>(this.remoteHeroes.Present);
         receiver.Bind<MobAttackObservedData>(this.remoteHeroes.Present);
         receiver.Bind<HeroVisualEffectData>(this.remoteHeroes.Present);
+        receiver.Bind<MobKillResultData>(this.remoteMobs.ResolveKill);
         receiver.Seal();
         this.actionReplay = new HeroActionReplay(localGuid, receiver);
         this.remoteHeroes.HeroRemoved += this.actionReplay.RemoveHero;
-        this.MobModifiers = new ClientMobModifierRegistry(
-            session, this.entityStore, this.remoteHeroes);
-        this.remoteMobs = new ClientMobReplicator(
-            session, this.MobModifiers, this.frameReceiver.History, this.entityStore, this.frameReceiver.RequestResync);
         this.entityReplication = new ClientEntityReplication(this.entityStore);
         this.entityReplication.RegisterHandler(this.remoteMobs);
         this.entityReplication.RegisterHandler(this.loot);
@@ -221,6 +221,9 @@ internal sealed class ClientWorld : Disposable
     internal bool IsApplyingServerAreaAffect => this.areaAffects.IsApplyingServer;
 
     internal bool IsDeathSuppressed(Mob mob) => this.remoteMobs.IsDeathSuppressed(mob);
+    internal bool TryGetMobForKillReport(Mob mob, out uint netId) => this.remoteMobs.TryGetMobForKillReport(mob, out netId);
+    internal void PredictMobDeath(uint netId, long actionId, int generation, long nowMs)
+        => this.remoteMobs.PredictDeath(netId, actionId, generation, nowMs);
     internal bool IsReplicatedMob(Mob mob) => !this.IsDisposed && this.entityStore.IsReplicated(mob);
     internal bool IsRemoteCombatHero(Hero hero) => this.remoteHeroes.IsCombatProxy(hero);
 

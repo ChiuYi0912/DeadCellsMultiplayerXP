@@ -13,7 +13,7 @@ internal sealed partial class LocalHeroActionRecorder
     private readonly ConditionalWeakTable<Entity, ParticleEmitter> particleEmitters = [];
     private bool capturingBloodParticles;
 
-    private sealed record ParticleEmitter(Hero Owner, int Generation);
+    private sealed record ParticleEmitter(Hero Owner, int Generation, KillAction? Action);
 
     private void RegisterParticleEffectHooks(HookGroup group)
     {
@@ -65,7 +65,7 @@ internal sealed partial class LocalHeroActionRecorder
     {
         if (this.weaponEffectOwner is { } hero && entity is Bullet or Grenade or AnathemaProjectile or Active)
         {
-            this.particleEmitters.AddOrUpdate(entity, new ParticleEmitter(hero, this.generation));
+            this.particleEmitters.AddOrUpdate(entity, new ParticleEmitter(hero, this.generation, this.activeKillAction));
             this.TrackCombatVisual(entity);
         }
     }
@@ -106,7 +106,7 @@ internal sealed partial class LocalHeroActionRecorder
         var owner = this.FindBulletParticleOwner(self);
         if (owner != null)
         {
-            this.WithWeaponEffectOwner(owner, () => orig(self));
+            this.WithWeaponEffectOwner(owner, () => orig(self), this.FindEmitterKillAction(self));
             return;
         }
         orig(self);
@@ -121,7 +121,7 @@ internal sealed partial class LocalHeroActionRecorder
             {
                 this.TrackCombatVisual(self);
             }
-            this.WithWeaponEffectOwner(owner, () => orig(self));
+            this.WithWeaponEffectOwner(owner, () => orig(self), this.FindEmitterKillAction(self));
             return;
         }
         orig(self);
@@ -132,7 +132,7 @@ internal sealed partial class LocalHeroActionRecorder
         var owner = this.FindParticleEmitterOwner(self);
         if (owner != null)
         {
-            this.WithWeaponEffectOwner(owner, () => orig(self));
+            this.WithWeaponEffectOwner(owner, () => orig(self), this.FindEmitterKillAction(self));
             return;
         }
         orig(self);
@@ -143,7 +143,7 @@ internal sealed partial class LocalHeroActionRecorder
         var owner = this.FindParticleEmitterOwner(self);
         if (owner != null)
         {
-            this.WithWeaponEffectOwner(owner, () => orig(self));
+            this.WithWeaponEffectOwner(owner, () => orig(self), this.FindEmitterKillAction(self));
             return;
         }
         orig(self);
@@ -154,7 +154,7 @@ internal sealed partial class LocalHeroActionRecorder
         var owner = this.FindParticleEmitterOwner(self);
         if (owner != null)
         {
-            this.WithWeaponEffectOwner(owner, () => orig(self));
+            this.WithWeaponEffectOwner(owner, () => orig(self), this.FindEmitterKillAction(self));
             return;
         }
         orig(self);

@@ -27,7 +27,7 @@ internal sealed class ServerActorRuntime : Disposable
         var aggro = new ServerAggroManager(heroes, entities, () => Game.Class.ME);
         this.components.Add(aggro);
         this.mobs = new ServerMobRuntime(entities, getEpoch, getTime, heroes, aggro);
-        this.heroes = new ServerHeroComponent(heroes, frames, getTime, aggro, loot, itemDrops, this.mobs.RecordAttackResult);
+        this.heroes = new ServerHeroComponent(heroes, frames, entities, getTime, aggro, loot, itemDrops, this.mobs.RecordAttackResult);
         this.components.Add(this.heroes);
         this.components.Add(this.mobs);
         this.tickOrder = [this.heroes, aggro, this.mobs];

@@ -10,6 +10,7 @@ using DeadCellsMultiplayerX.Client.World.Frames;
 using DeadCellsMultiplayerX.Client.World.Mobs.Behavior;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.EntityEvents;
+using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.MobBehavior;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Death;
@@ -30,6 +31,7 @@ internal sealed class ClientMobReplicator(
     Action<string> requestResync) : IClientEntityKindHandler
 {
     private static readonly ILogger Logger = Log.ForContext("SourceContext", "ClientMobReplicator");
+    private const long KILL_RESULT_TIMEOUT_MS = 20_000;
 
     private readonly GuestGameSession session = session;
     private readonly ClientMobModifierRegistry mobModifiers = mobModifiers;
@@ -41,6 +43,12 @@ internal sealed class ClientMobReplicator(
     private readonly HashSet<LevelKey> authoritativeLevels = [];
     // A pending spawn must not create an actor after an authoritative zero-life state.
     private readonly HashSet<uint> confirmedDead = [];
+    private readonly Dictionary<uint, PredictedDeath> predictedDeaths = [];
+
+    private sealed record PredictedDeath(long ActionId, int Generation, long ExpiresAtMs)
+    {
+        public double? RestoreAtMs { get; set; }
+    }
 
     private bool loggedFirstMob;
 
@@ -52,6 +60,41 @@ internal sealed class ClientMobReplicator(
     public EntityKind Kind => EntityKind.Mob;
 
     public bool IsDeathSuppressed(Mob mob) => mob != null && this.suppressedDeaths.Contains(mob);
+
+    public bool TryGetMobForKillReport(Mob mob, out uint netId)
+    {
+        if (mob is not dc.en.mob.Boss && this.store.TryGetNetId(mob, out netId) && !this.predictedDeaths.ContainsKey(netId)
+            && !this.confirmedDead.Contains(netId) && !this.IsDeathSuppressed(mob))
+        {
+            return true;
+        }
+        netId = 0;
+        return false;
+    }
+
+    public void PredictDeath(uint netId, long actionId, int generation, long nowMs)
+    {
+        if (this.store.GetRecord(netId) != null)
+        {
+            this.predictedDeaths.TryAdd(netId, new(actionId, generation, nowMs + KILL_RESULT_TIMEOUT_MS));
+        }
+    }
+
+    public bool ResolveKill(HeroEventMessage message, MobKillResultData result)
+    {
+        if (message.CasterGuid != this.session.LocalGuid
+            || !this.predictedDeaths.TryGetValue(result.MobNetId, out var prediction)
+            || prediction.ActionId != result.ActionId || prediction.Generation != message.HeroGeneration)
+        {
+            return false;
+        }
+
+        if (result.Restore)
+        {
+            prediction.RestoreAtMs ??= message.ServerTimeMs;
+        }
+        return true;
+    }
 
     /// <inheritdoc />
     public bool TryCreate(EntitySpawn spawn, [NotNullWhen(true)] out HaxeProxyBase? native)
@@ -169,6 +212,7 @@ internal sealed class ClientMobReplicator(
             if (this.store.GetRecord(netId) == null)
             {
                 this.confirmedDead.Remove(netId);
+                this.predictedDeaths.Remove(netId);
             }
         }
     }
@@ -243,7 +287,8 @@ internal sealed class ClientMobReplicator(
         // Carry NetId with the record instead of querying it back through a receiver.
         foreach (var record in this.store.Records.Where(record => record.Kind == EntityKind.Mob).ToArray())
         {
-            if (this.store.GetByPointer(record.NativePointer) is Mob { destroyed: false } mob)
+            if (!this.predictedDeaths.ContainsKey(record.NetId)
+                && this.store.GetByPointer(record.NativePointer) is Mob { destroyed: false } mob)
             {
                 this.states.InterpolateState(record.NetId, mob, nowMs);
             }
@@ -258,6 +303,7 @@ internal sealed class ClientMobReplicator(
         this.mobModifiers.ClearAttacks();
         this.authoritativeLevels.Clear();
         this.confirmedDead.Clear();
+        this.predictedDeaths.Clear();
         this.suppressedDeaths.Clear();
         this.loggedFirstMob = false;
     }
@@ -288,6 +334,34 @@ internal sealed class ClientMobReplicator(
                 continue;
             }
             var record = this.store.GetRecord(dynamic.NetId);
+            if (this.predictedDeaths.TryGetValue(dynamic.NetId, out var prediction))
+            {
+                var restoreAt = prediction.RestoreAtMs ?? prediction.ExpiresAtMs;
+                if (frame.ServerTimeMs < restoreAt)
+                {
+                    continue;
+                }
+
+                // Some native deaths leave a corpse attached until its animation finishes.
+                if (this.store.Get(dynamic.NetId) is Mob { destroyed: false } corpse)
+                {
+                    this.suppressedDeaths.Add(corpse);
+                    try
+                    {
+                        corpse.destroy();
+                    }
+                    finally
+                    {
+                        this.suppressedDeaths.Remove(corpse);
+                    }
+                }
+                if (tryRecreate(dynamic.NetId) && this.store.Get(dynamic.NetId) is Mob restored)
+                {
+                    this.states.RestoreSnapshot(dynamic, restored, frame.ServerTimeMs / 1000.0);
+                    this.predictedDeaths.Remove(dynamic.NetId);
+                }
+                continue;
+            }
             if (record == null || this.store.GetByPointer(record.NativePointer) is Entity { destroyed: false })
             {
                 continue;
@@ -308,7 +382,7 @@ internal sealed class ClientMobReplicator(
             return;
         }
 
-        if (this.store.Get(mobEvt.NetId) is not Mob mob || mob.destroyed)
+        if (this.predictedDeaths.ContainsKey(mobEvt.NetId) || this.store.Get(mobEvt.NetId) is not Mob mob || mob.destroyed)
         {
             return;
         }

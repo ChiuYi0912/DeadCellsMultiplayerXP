@@ -59,6 +59,8 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
 
         this.RegisterVisualEffectHooks(group);
         this.RegisterParticleEffectHooks(group);
+        group.Subscribe(() => Hook_Mob.onDie += this.Hook_Mob_onDie,
+            () => Hook_Mob.onDie -= this.Hook_Mob_onDie);
         new HeroAttackHooks(this.OwnsTarget, this.ObserveHit, this.OwnsAttack).RegisterHooks(group);
         group.Subscribe(
             () => Hook_BaseShield.onShieldBlock += this.Hook_BaseShield_onShieldBlock,
@@ -172,8 +174,12 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
         {
             return orig(skill, data);
         }
-        var id = ++this.nextActionId;
+        var active = this.activeKillAction;
+        var action = active != null && ReferenceEquals(this.FindKillAction(skill), active)
+            ? active : new KillAction(++this.nextActionId, this.generation);
+        var id = action.Id;
         this.preparing.Add(skill, id);
+        this.killActions.AddOrUpdate(skill, action);
         var accepted = false;
         try
         {
@@ -185,6 +191,7 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
             if (!accepted && this.preparing.GetValueOrDefault(skill) == id)
             {
                 this.preparing.Remove(skill);
+                this.killActions.Remove(skill);
             }
         }
     }
@@ -223,11 +230,20 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
     private void Hook_OldSkill_onDispose(Hook_OldSkill.orig_onDispose orig, OldSkill self)
     {
         this.preparing.Remove(self);
+        this.killActions.Remove(self);
         orig(self);
     }
 
-    private long MarkReleased(OldSkill? skill)
-        => skill != null && this.preparing.Remove(skill, out var id) ? id : ++this.nextActionId;
+    private KillAction MarkReleased(OldSkill? skill)
+    {
+        var id = skill != null && this.preparing.Remove(skill, out var prepared) ? prepared : ++this.nextActionId;
+        var action = new KillAction(id, this.generation);
+        if (skill != null)
+        {
+            this.killActions.AddOrUpdate(skill, action);
+        }
+        return action;
+    }
 
     private void Hook_HeroActiveSkillsManager_onActiveSkill(Hook_HeroActiveSkillsManager.orig_onActiveSkill orig,
         HeroActiveSkillsManager self, int id, double ratio)
@@ -242,15 +258,15 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
 
         var generation = this.ObserveLevel(hero);
         var permanentId = item.permanentId;
-        var actionId = this.MarkReleased(self.getOldSkill(item));
+        var action = this.MarkReleased(self.getOldSkill(item));
         var pose = HeroSyncNative.CaptureExecutionState(hero);
         var requiredLoadout = item.hasTag("SingleUse".AsHaxeString()) || item.hasTag("TransformOnUse".AsHaxeString())
             ? HeroUtils.CollectLoadout(hero) : null;
-        this.WithWeaponEffectOwner(hero, () => orig(self, id, ratio));
+        this.WithWeaponEffectOwner(hero, () => orig(self, id, ratio), action);
         if (generation == this.generation && ReferenceEquals(this.localLevel, hero._level))
         {
             _ = this.RecordCommand(hero, new SkillUseData { Slot = id, ItemPermanentId = permanentId },
-                actionId, pose, requiredLoadout);
+                action.Id, pose, requiredLoadout);
         }
     }
 
@@ -274,13 +290,13 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
         var generation = this.ObserveLevel(hero);
         var cycle = weapon.get_cycle();
         var permanentId = item.permanentId;
-        var actionId = this.MarkReleased(weapon.get_curSkill());
+        var action = this.MarkReleased(weapon.get_curSkill());
         var pose = HeroSyncNative.CaptureExecutionState(hero);
-        orig(self, weapon);
+        this.WithWeaponEffectOwner(hero, () => orig(self, weapon), action);
         if (generation == this.generation && ReferenceEquals(this.localLevel, hero._level))
         {
             _ = this.RecordCommand(hero, new WeaponExecuteData { Slot = slot, ItemPermanentId = permanentId, Cycle = cycle },
-                actionId, pose);
+                action.Id, pose);
         }
     }
 
@@ -308,7 +324,7 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
             ChargeFrames = self.bowChargeF,
         };
         var generation = this.ObserveLevel(hero);
-        var actionId = this.MarkReleased(self.get_curSkill());
+        var action = this.MarkReleased(self.get_curSkill());
         var pose = HeroSyncNative.CaptureExecutionState(hero);
         var world = this.session.ClientWorld;
         var level = hero._level;
@@ -316,7 +332,7 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
         this.releasingBow = self;
         try
         {
-            this.WithWeaponEffectOwner(hero, () => orig(self));
+            this.WithWeaponEffectOwner(hero, () => orig(self), action);
         }
         finally
         {
@@ -325,7 +341,7 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
         if (generation == this.generation && ReferenceEquals(world, this.session.ClientWorld)
             && ReferenceEquals(level, hero._level))
         {
-            _ = this.RecordCommand(hero, data, actionId, pose);
+            _ = this.RecordCommand(hero, data, action.Id, pose);
         }
     }
 
@@ -444,7 +460,9 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
 
     private bool OwnsAttack(AttackData attack)
         => (attack.source is Hero hero && this.IsLocalHero(hero))
-            || (attack.sourceWeapon?.owner is Hero weaponOwner && this.IsLocalHero(weaponOwner));
+            || (attack.sourceWeapon?.owner is Hero weaponOwner && this.IsLocalHero(weaponOwner))
+            || (attack.source is not (Mob or Hero) && (this.FindParticleEmitterOwner(attack.source) != null
+                || this.FindParticleEmitterOwner(attack.carrier) != null));
 
     private void ObserveHit(Hook__AttackUtils.orig_hit orig, AttackData attack, Entity target)
     {
@@ -454,13 +472,25 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
             || world.Epoch != action.Epoch)
         {
             var owner = this.FindParticleAttackOwner(attack);
+            var killAction = owner == null ? null : this.FindHitKillAction(attack);
+            var targetMob = target as Mob;
+            var mobNetId = killAction != null && world != null && targetMob is { destroyed: false, life: > 0 }
+                && world.TryGetMobForKillReport(targetMob, out var id) ? id : 0;
+            if (mobNetId != 0 && killAction != null)
+            {
+                this.mobHitActions.AddOrUpdate(attack, killAction);
+            }
             if (owner != null || this.weaponEffectOwner != null)
             {
-                this.WithWeaponEffectOwner(owner, () => orig(attack, target));
+                this.WithWeaponEffectOwner(owner, () => orig(attack, target), killAction);
             }
             else
             {
                 orig(attack, target);
+            }
+            if (mobNetId != 0 && killAction != null && world != null && owner != null && targetMob != null)
+            {
+                this.ReportMobKill(world, owner, targetMob, mobNetId, killAction);
             }
             return;
         }
@@ -579,6 +609,8 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
         this.generation++;
         this.hooks.Dispose();
         this.particleEmitters.Clear();
+        this.killActions.Clear();
+        this.mobHitActions.Clear();
         this.combatVisuals.Clear();
         this.combatSpriteIds.Clear();
         this.combatAtlases.Clear();

@@ -17,6 +17,7 @@ internal sealed class ClientMobStateApplier(
     private readonly WorldFrameHistory history = history;
     private readonly ClientMobAffectState affectState = new();
     private readonly Dictionary<uint, SpriteAnimationPlayer> animations = [];
+    private readonly Dictionary<uint, double> restoredAt = [];
 
     public void InterpolateState(uint netId, Mob mob, long nowMs)
     {
@@ -33,6 +34,14 @@ internal sealed class ClientMobStateApplier(
         {
             this.affectState.ExpireIfDue(netId, mob, nowSec);
             return;
+        }
+        if (this.restoredAt.TryGetValue(netId, out var restoredTime))
+        {
+            if (renderTimeSec < restoredTime)
+            {
+                return;
+            }
+            this.restoredAt.Remove(netId);
         }
 
         var sample = PoseInterpolator.Interpolate(
@@ -63,7 +72,7 @@ internal sealed class ClientMobStateApplier(
         mob.maxLife = next.MaxLife;
     }
 
-    public void RestoreSnapshot(EntityDynamic dynamic, Mob mob)
+    public void RestoreSnapshot(EntityDynamic dynamic, Mob mob, double? restoredTime = null)
     {
         if (mob.destroyed)
         {
@@ -81,6 +90,10 @@ internal sealed class ClientMobStateApplier(
 
         mob.life = dynamic.Life;
         mob.maxLife = dynamic.MaxLife;
+        if (restoredTime.HasValue)
+        {
+            this.restoredAt[dynamic.NetId] = restoredTime.Value;
+        }
 
         var nowSec = this.session.SyncedTimeMs / 1000.0;
         var handled = this.mobModifiers.DispatchClientUpdate(mob, this.session.SyncedTimeMs);
@@ -96,6 +109,7 @@ internal sealed class ClientMobStateApplier(
 
     public void Remove(uint netId)
     {
+        this.restoredAt.Remove(netId);
         this.ReleaseAnimation(netId);
         this.affectState.Remove(netId);
     }
@@ -107,6 +121,7 @@ internal sealed class ClientMobStateApplier(
             animation.Reset();
         }
         this.animations.Clear();
+        this.restoredAt.Clear();
         this.affectState.Reset();
     }
 

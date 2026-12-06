@@ -1,5 +1,7 @@
 namespace DeadCellsMultiplayerX.Server.World.Heroes.Combat;
 
+using System.Runtime.CompilerServices;
+using dc;
 using dc.en;
 using dc.tool;
 using dc.tool.hero.weap;
@@ -13,19 +15,34 @@ using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using HaxeProxy.Runtime;
 using ModCore.Utilities;
 
-internal sealed class ServerHeroCombat
+internal sealed class ServerHeroCombat(Func<long> clock)
 {
     private const int MAX_BOW_HOLD_FRAMES = 600;
     private const long BOW_TIMEOUT_MS = 12_000;
-    private readonly Dictionary<BaseBow, (ServerHero Actor, double HoldFrames, long Deadline)> pendingBows = [];
-    private readonly Dictionary<Weapon, (Action Publish, long Deadline)> releaseCues = [];
+    private readonly Dictionary<BaseBow, (ServerHero Actor, double HoldFrames, long Deadline, ServerMobKillReports.Attack? Attack)> pendingBows = [];
+    private readonly Dictionary<Weapon, ReleaseCue> releaseCues = [];
+    private readonly ConditionalWeakTable<OldSkill, ServerMobKillReports.Attack> activeSkills = [];
+    private readonly ConditionalWeakTable<Entity, ServerMobKillReports.Attack> emitters = [];
+    private ServerMobKillReports.Attack? executingAttack;
     private Weapon? preparingWeapon;
     private bool weaponPrepared;
+
+    private sealed record ReleaseCue(Action Publish, long Deadline, ServerMobKillReports.Attack? Attack, bool ChargedBow);
 
     public void RegisterHooks(HookGroup hooks)
     {
         hooks.Subscribe(() => Hook_OldSkill.prepare += this.Hook_OldSkill_prepare,
             () => Hook_OldSkill.prepare -= this.Hook_OldSkill_prepare);
+        hooks.Subscribe(() => Hook_OldSkill.execute += this.Hook_OldSkill_execute,
+            () => Hook_OldSkill.execute -= this.Hook_OldSkill_execute);
+        hooks.Subscribe(() => Hook_Entity.init += this.Hook_Entity_init,
+            () => Hook_Entity.init -= this.Hook_Entity_init);
+        hooks.Subscribe(() => Hook_Active.fixedUpdate += this.Hook_Active_fixedUpdate,
+            () => Hook_Active.fixedUpdate -= this.Hook_Active_fixedUpdate);
+        hooks.Subscribe(() => Hook_Grenade.fixedUpdate += this.Hook_Grenade_fixedUpdate,
+            () => Hook_Grenade.fixedUpdate -= this.Hook_Grenade_fixedUpdate);
+        hooks.Subscribe(() => Hook_Bullet.fixedUpdate += this.Hook_Bullet_fixedUpdate,
+            () => Hook_Bullet.fixedUpdate -= this.Hook_Bullet_fixedUpdate);
         hooks.Subscribe(
             () => Hook_BeheadedWeaponsManager.onWeaponExecute += this.Hook_BeheadedWeaponsManager_onWeaponExecute,
             () => Hook_BeheadedWeaponsManager.onWeaponExecute -= this.Hook_BeheadedWeaponsManager_onWeaponExecute);
@@ -35,7 +52,8 @@ internal sealed class ServerHeroCombat
             () => Hook_OldSkill.interrupt -= this.Hook_OldSkill_interrupt);
     }
 
-    public HeroRejection ReleaseWeapon(ServerHero actor, WeaponExecuteData data, long nowMs, Action publishRelease)
+    public HeroRejection ReleaseWeapon(ServerHero actor, WeaponExecuteData data, long nowMs,
+        ServerMobKillReports.Attack? attack, Action publishRelease)
     {
         var hero = actor.Hero;
         var rejection = HeroSyncNative.ResolveWeapon(hero, data.Slot, data.ItemPermanentId, out var weapon);
@@ -49,11 +67,11 @@ internal sealed class ServerHeroCombat
             return HeroRejection.ResourceAuthorityUnavailable;
         }
 
-        return this.PrepareWeapon(actor, weapon, data.Slot, nowMs, publishRelease)
+        return this.PrepareWeapon(actor, weapon, data.Slot, new(publishRelease, nowMs + BOW_TIMEOUT_MS, attack, false))
             ? HeroRejection.None : HeroRejection.NotReady;
     }
 
-    public static HeroRejection ReleaseSkill(ServerHero actor, SkillUseData data)
+    public HeroRejection ReleaseSkill(ServerHero actor, SkillUseData data, ServerMobKillReports.Attack? attack)
     {
         var hero = actor.Hero;
         var rejection = HeroSyncNative.ResolveSkill(hero, data.Slot, data.ItemPermanentId, out var skill);
@@ -69,7 +87,32 @@ internal sealed class ServerHeroCombat
             return HeroRejection.ExecutionFailed;
         }
         var changesEquipment = item.hasTag("SingleUse".AsHaxeString()) || item.hasTag("TransformOnUse".AsHaxeString());
-        if (!hero.activeSkillsManager.canUseActiveSkill(data.Slot) || !nativeSkill.prepare(null))
+        if (!hero.activeSkillsManager.canUseActiveSkill(data.Slot))
+        {
+            return HeroRejection.NotReady;
+        }
+        this.activeSkills.Remove(nativeSkill, out var previous);
+        if (attack != null)
+        {
+            this.activeSkills.Add(nativeSkill, attack);
+        }
+        var prepared = false;
+        try
+        {
+            prepared = nativeSkill.prepare(null);
+        }
+        finally
+        {
+            if (!prepared && (!this.activeSkills.TryGetValue(nativeSkill, out var current) || ReferenceEquals(current, attack)))
+            {
+                this.activeSkills.Remove(nativeSkill);
+                if (previous != null)
+                {
+                    this.activeSkills.Add(nativeSkill, previous);
+                }
+            }
+        }
+        if (!prepared)
         {
             return HeroRejection.NotReady;
         }
@@ -80,7 +123,8 @@ internal sealed class ServerHeroCombat
         return HeroRejection.None;
     }
 
-    public HeroRejection ReleaseBow(ServerHero actor, BowReleaseData data, long nowMs, Action publishRelease)
+    public HeroRejection ReleaseBow(ServerHero actor, BowReleaseData data, long nowMs,
+        ServerMobKillReports.Attack? attack, Action publishRelease)
     {
         var rejection = HeroSyncNative.ResolveWeapon(actor.Hero, data.Slot, data.ItemPermanentId, out var weapon);
         if (rejection != HeroRejection.None)
@@ -98,14 +142,14 @@ internal sealed class ServerHeroCombat
             return HeroRejection.InvalidRequest;
         }
 
-        if (!this.PrepareWeapon(actor, bow, data.Slot, nowMs, publishRelease))
+        if (!this.PrepareWeapon(actor, bow, data.Slot, new(publishRelease, nowMs + BOW_TIMEOUT_MS, attack, true)))
         {
             return HeroRejection.NotReady;
         }
 
         if (bow.isCharging())
         {
-            this.pendingBows.Add(bow, (actor, Math.Min(data.ChargeFrames, MAX_BOW_HOLD_FRAMES), nowMs + BOW_TIMEOUT_MS));
+            this.pendingBows.Add(bow, (actor, System.Math.Min(data.ChargeFrames, MAX_BOW_HOLD_FRAMES), nowMs + BOW_TIMEOUT_MS, attack));
         }
         return HeroRejection.None;
     }
@@ -117,6 +161,7 @@ internal sealed class ServerHeroCombat
             if (weapon.destroyed || nowMs >= cue.Deadline)
             {
                 this.releaseCues.Remove(weapon);
+                cue.Attack?.Interrupt();
             }
         }
         if (this.pendingBows.Count == 0)
@@ -130,6 +175,7 @@ internal sealed class ServerHeroCombat
                 || !bow.isCharging())
             {
                 this.pendingBows.Remove(bow);
+                release.Attack?.Interrupt();
                 continue;
             }
 
@@ -141,7 +187,11 @@ internal sealed class ServerHeroCombat
                 var skill = bow.get_curSkill();
                 if (!timedOut)
                 {
-                    bow.dynamicChargeExecute();
+                    this.RunWithAttack(release.Attack, () => bow.dynamicChargeExecute());
+                }
+                else
+                {
+                    release.Attack?.Interrupt();
                 }
                 skill?.interrupt();
             }
@@ -152,12 +202,14 @@ internal sealed class ServerHeroCombat
     {
         this.pendingBows.Clear();
         this.releaseCues.Clear();
+        this.activeSkills.Clear();
+        this.emitters.Clear();
     }
 
-    private bool PrepareWeapon(ServerHero actor, Weapon weapon, int slot, long nowMs, Action publishRelease)
+    private bool PrepareWeapon(ServerHero actor, Weapon weapon, int slot, ReleaseCue cue)
     {
-        var hadPrevious = this.releaseCues.TryGetValue(weapon, out var previous);
-        this.releaseCues[weapon] = (publishRelease, nowMs + BOW_TIMEOUT_MS);
+        this.releaseCues.TryGetValue(weapon, out var previous);
+        this.releaseCues[weapon] = cue;
         var prepared = false;
         try
         {
@@ -167,9 +219,9 @@ internal sealed class ServerHeroCombat
         finally
         {
             if (!prepared && this.releaseCues.TryGetValue(weapon, out var current)
-                && ReferenceEquals(current.Publish, publishRelease))
+                && ReferenceEquals(current, cue))
             {
-                if (hadPrevious)
+                if (previous != null)
                 {
                     this.releaseCues[weapon] = previous;
                 }
@@ -184,8 +236,13 @@ internal sealed class ServerHeroCombat
     private void Hook_BeheadedWeaponsManager_onWeaponExecute(Hook_BeheadedWeaponsManager.orig_onWeaponExecute orig,
         BeheadedWeaponsManager self, Weapon weapon)
     {
-        orig(self, weapon);
+        var cue = this.releaseCues.GetValueOrDefault(weapon);
+        this.RunWithAttack(cue?.Attack, () => orig(self, weapon));
         this.PublishRelease(weapon);
+        if (cue is { ChargedBow: false } && !ReferenceEquals(cue.Attack, this.executingAttack))
+        {
+            cue.Attack?.Executed(clock());
+        }
     }
 
     private bool PrepareNativeWeapon(Hero hero, Weapon weapon, int slot)
@@ -229,19 +286,40 @@ internal sealed class ServerHeroCombat
         return prepared;
     }
 
+    private void Hook_OldSkill_execute(Hook_OldSkill.orig_execute orig, OldSkill skill, double? ratio)
+    {
+        this.activeSkills.Remove(skill, out var attack);
+        if (attack == null && skill is WeaponSkill { weapon: { } weapon }
+            && this.releaseCues.GetValueOrDefault(weapon) is { ChargedBow: false } cue)
+        {
+            attack = cue.Attack;
+        }
+        this.RunWithAttack(attack, () => orig(skill, ratio));
+        attack?.Executed(clock());
+    }
+
     private void Hook_BaseBow_dynamicChargeExecute(Hook_BaseBow.orig_dynamicChargeExecute orig, BaseBow self)
     {
-        orig(self);
+        var attack = this.releaseCues.GetValueOrDefault(self)?.Attack ?? this.executingAttack;
+        this.RunWithAttack(attack, () => orig(self));
         this.PublishRelease(self);
+        attack?.Executed(clock());
     }
 
     private void Hook_OldSkill_interrupt(Hook_OldSkill.orig_interrupt orig, OldSkill self)
     {
         var charging = self.chargeF > 0;
         orig(self);
-        if (charging && self is WeaponSkill skill && skill.weapon != null && self.chargeF <= 0)
+        if (charging && self.chargeF <= 0)
         {
-            this.releaseCues.Remove(skill.weapon);
+            if (this.activeSkills.Remove(self, out var attack))
+            {
+                attack.Interrupt();
+            }
+            if (self is WeaponSkill skill && skill.weapon != null && this.releaseCues.Remove(skill.weapon, out var cue))
+            {
+                cue.Attack?.Interrupt();
+            }
         }
     }
 
@@ -250,6 +328,51 @@ internal sealed class ServerHeroCombat
         if (this.releaseCues.Remove(weapon, out var cue))
         {
             cue.Publish();
+        }
+    }
+
+    private void Hook_Entity_init(Hook_Entity.orig_init orig, Entity entity)
+    {
+        if (this.executingAttack is { } attack && entity is Bullet or Grenade or AnathemaProjectile or Active)
+        {
+            this.emitters.AddOrUpdate(entity, attack);
+            if (entity is not Active)
+            {
+                attack.TrackProjectile(entity);
+            }
+        }
+        orig(entity);
+    }
+
+    private void Hook_Active_fixedUpdate(Hook_Active.orig_fixedUpdate orig, Active self)
+        => this.RunWithAttack(this.FindEmitterAttack(self), () => orig(self));
+
+    private void Hook_Grenade_fixedUpdate(Hook_Grenade.orig_fixedUpdate orig, Grenade self)
+        => this.RunWithAttack(this.FindEmitterAttack(self), () => orig(self));
+
+    private void Hook_Bullet_fixedUpdate(Hook_Bullet.orig_fixedUpdate orig, Bullet self)
+        => this.RunWithAttack(this.FindEmitterAttack(self), () => orig(self));
+
+    private ServerMobKillReports.Attack? FindEmitterAttack(Entity entity)
+        => this.emitters.TryGetValue(entity, out var attack) ? attack : null;
+
+    private void RunWithAttack(ServerMobKillReports.Attack? attack, Action execute)
+    {
+        if (attack == null)
+        {
+            execute();
+            return;
+        }
+
+        var previous = this.executingAttack;
+        this.executingAttack = attack;
+        try
+        {
+            execute();
+        }
+        finally
+        {
+            this.executingAttack = previous;
         }
     }
 }

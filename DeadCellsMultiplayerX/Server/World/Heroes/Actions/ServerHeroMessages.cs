@@ -29,6 +29,7 @@ internal sealed class ServerHeroMessages : IDisposable
     private readonly SpawnSynchronizer spawns;
     private readonly ClientFrameCollector frames;
     private readonly ServerHeroCombat combat;
+    private readonly ServerMobKillReports mobKills;
     private readonly Func<ServerHero, MobAttackResultData, bool> reportMobAttack;
     private readonly Func<long> clock;
     private readonly Game game;
@@ -38,7 +39,7 @@ internal sealed class ServerHeroMessages : IDisposable
     private bool disposed;
 
     public ServerHeroMessages(ServerActorState actors, ServerHeroManager heroes, SpawnSynchronizer spawns,
-        ClientFrameCollector frames, ServerHeroCombat combat, Func<ServerHero, MobAttackResultData, bool> reportMobAttack,
+        ClientFrameCollector frames, ServerHeroCombat combat, ServerMobKillReports mobKills, Func<ServerHero, MobAttackResultData, bool> reportMobAttack,
         Func<long> clock, ServerLootRuntime loot, ServerItemDropHandler itemDrops)
     {
         this.actors = actors;
@@ -50,6 +51,7 @@ internal sealed class ServerHeroMessages : IDisposable
         this.itemDrops = itemDrops;
         this.game = Game.Class.ME;
         this.combat = combat;
+        this.mobKills = mobKills;
         this.reportMobAttack = reportMobAttack;
         this.receiver = new HeroMessageReceiver<Context, ExecutionResult>(HeroMessageProtocol.Catalog,
             HeroMessageDirection.ClientToServer);
@@ -59,6 +61,7 @@ internal sealed class ServerHeroMessages : IDisposable
         this.receiver.Bind<ShieldControlData>(this.ExecuteShield);
         this.receiver.Bind<HeroActionCancelledData>(this.RecordActionCancellation);
         this.receiver.Bind<MobAttackResultData>(this.ObserveMobAttack);
+        this.receiver.Bind<MobKillReportData>(this.ReportMobKill);
         this.receiver.Bind<ItemDropPickupData>(this.PickUpItemDrop);
         this.receiver.Bind<GoldNuggetRequestData>(this.BreakGoldNugget);
         this.receiver.Seal();
@@ -66,7 +69,19 @@ internal sealed class ServerHeroMessages : IDisposable
 
     public HeroCommandJournal Journal { get; } = new();
 
-    public void BeginEpoch() => this.Journal.Clear();
+    public void BeginEpoch()
+    {
+        this.Journal.Clear();
+        this.mobKills.Clear();
+    }
+
+    public void SettleMobKills(int epoch, long nowMs)
+    {
+        if (!this.disposed && this.actors.Epoch == epoch)
+        {
+            this.mobKills.Tick(nowMs);
+        }
+    }
 
     public void Handle(string senderGuid, HeroCommandMessage? command)
     {
@@ -93,12 +108,13 @@ internal sealed class ServerHeroMessages : IDisposable
         }
         var started = Stopwatch.GetTimestamp();
         var now = this.clock();
+        var attack = this.mobKills.TrackAction(actor, command, now);
         ExecutionResult result;
         try
         {
             var rejection = this.Prepare(senderGuid, command, actor, now, out var context);
             result = rejection == HeroRejection.None
-                ? this.receiver.Receive(command.TypeId, command.Payload, context!)
+                ? this.receiver.Receive(command.TypeId, command.Payload, context! with { Attack = attack })
                 : new ExecutionResult(rejection);
         }
         catch (Exception exception) when (exception is InvalidDataException or MessagePackSerializationException)
@@ -117,6 +133,10 @@ internal sealed class ServerHeroMessages : IDisposable
         if (this.disposed || command.Epoch != this.actors.Epoch || !this.heroes.TryGet(senderGuid, out var current) || !ReferenceEquals(actor, current))
         {
             return;
+        }
+        if (attack != null)
+        {
+            attack.Rejected = result.Rejection != HeroRejection.None;
         }
         var receipt = this.actors.CreateEvent(senderGuid, command.CommandId, now, command.LevelId,
             command.SubLevelIndex, command.HeroGeneration, new CommandResultData
@@ -151,7 +171,7 @@ internal sealed class ServerHeroMessages : IDisposable
             return HeroRejection.NoClientState;
         }
         if ((state.IsDead || state.Life <= 0)
-            && command.TypeId is not (HeroMessageIds.MobAttackResult or HeroMessageIds.HeroActionCancelled))
+            && command.TypeId is not (HeroMessageIds.MobAttackResult or HeroMessageIds.HeroActionCancelled or HeroMessageIds.MobKillReport))
         {
             return HeroRejection.HeroDead;
         }
@@ -211,6 +231,10 @@ internal sealed class ServerHeroMessages : IDisposable
             })
             : new ExecutionResult(HeroRejection.InvalidRequest);
 
+    private ExecutionResult ReportMobKill(Context context, MobKillReportData data)
+        => new(this.mobKills.Receive(context.Actor, context.Level, context.Command, data, context.ServerTimeMs)
+            ? HeroRejection.None : HeroRejection.InvalidRequest);
+
     private static void SyncPickupPosition(Context context)
     {
         var pos = context.Position;
@@ -247,7 +271,7 @@ internal sealed class ServerHeroMessages : IDisposable
             return new ExecutionResult(HeroRejection.InvalidRequest);
         }
         using var heroContext = HeroContextScope.Enter(context.Level.game, context.Actor.Hero);
-        return new ExecutionResult(this.combat.ReleaseWeapon(context.Actor, data, context.ServerTimeMs,
+        return new ExecutionResult(this.combat.ReleaseWeapon(context.Actor, data, context.ServerTimeMs, context.Attack,
             () => this.PublishWeaponRelease(context, new WeaponExecutedData
             {
                 Slot = data.Slot,
@@ -269,7 +293,7 @@ internal sealed class ServerHeroMessages : IDisposable
             return new ExecutionResult(HeroRejection.InvalidRequest);
         }
         using var heroContext = HeroContextScope.Enter(context.Level.game, context.Actor.Hero);
-        return new ExecutionResult(ServerHeroCombat.ReleaseSkill(context.Actor, data));
+        return new ExecutionResult(this.combat.ReleaseSkill(context.Actor, data, context.Attack));
     }
 
     private ExecutionResult ReleaseBow(Context context, BowReleaseData data)
@@ -284,7 +308,7 @@ internal sealed class ServerHeroMessages : IDisposable
             return new ExecutionResult(HeroRejection.InvalidRequest);
         }
         using var heroContext = HeroContextScope.Enter(context.Level.game, context.Actor.Hero);
-        return new ExecutionResult(this.combat.ReleaseBow(context.Actor, data, context.ServerTimeMs,
+        return new ExecutionResult(this.combat.ReleaseBow(context.Actor, data, context.ServerTimeMs, context.Attack,
             () => this.PublishWeaponRelease(context, new BowReleasedData
             {
                 Slot = data.Slot,
@@ -341,9 +365,11 @@ internal sealed class ServerHeroMessages : IDisposable
     {
         this.disposed = true;
         this.receiver.Dispose();
+        this.mobKills.Clear();
         this.Journal.Clear();
     }
 
-    private sealed record Context(ServerHero Actor, HeroCommandMessage Command, Level Level, long ServerTimeMs, PosVector Position);
+    private sealed record Context(ServerHero Actor, HeroCommandMessage Command, Level Level, long ServerTimeMs,
+        PosVector Position, ServerMobKillReports.Attack? Attack = null);
     private readonly record struct ExecutionResult(HeroRejection Rejection, HeroEventMessage? Presentation = null);
 }

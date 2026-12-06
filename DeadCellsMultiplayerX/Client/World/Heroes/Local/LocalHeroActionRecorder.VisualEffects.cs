@@ -52,7 +52,7 @@ internal sealed partial class LocalHeroActionRecorder
     {
         if (skill.owner is Hero hero && (skill is WeaponSkill || this.preparing.ContainsKey(skill)) && this.CanRecord(hero))
         {
-            this.WithWeaponEffectOwner(hero, () => orig(skill, ratio));
+            this.WithWeaponEffectOwner(hero, () => orig(skill, ratio), this.FindKillAction(skill));
             return;
         }
         orig(skill, ratio);
@@ -63,16 +63,18 @@ internal sealed partial class LocalHeroActionRecorder
     {
         if (weapon.owner is { } hero && this.CanRecord(hero))
         {
-            this.WithWeaponEffectOwner(hero, () => orig(weapon, skill, info));
+            this.WithWeaponEffectOwner(hero, () => orig(weapon, skill, info), this.FindKillAction(skill));
             return;
         }
         orig(weapon, skill, info);
     }
 
-    private void WithWeaponEffectOwner(Hero? owner, Action execute)
+    private void WithWeaponEffectOwner(Hero? owner, Action execute, KillAction? action = null)
     {
         var previous = this.weaponEffectOwner;
+        var previousAction = this.activeKillAction;
         this.weaponEffectOwner = owner != null && this.CanRecord(owner) ? owner : null;
+        this.activeKillAction = this.weaponEffectOwner != null ? action ?? previousAction : null;
         try
         {
             execute();
@@ -80,6 +82,7 @@ internal sealed partial class LocalHeroActionRecorder
         finally
         {
             this.weaponEffectOwner = previous;
+            this.activeKillAction = previousAction;
             if (previous == null && this.pendingTextureAnimations.Count > 0)
             {
                 // Callers can change the returned particle's transform and tint after playAnim.
