@@ -2,6 +2,7 @@ namespace DeadCellsMultiplayerX.Server.World.Mobs.Hooks;
 
 using dc;
 using dc.en;
+using dc.en.mob.boss;
 using dc.pr;
 using dc.tool.skill;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
@@ -10,7 +11,7 @@ using HaxeProxy.Runtime;
 using ModCore.Events;
 
 /// <summary>Mob 组件内部的 Hook 签名适配器，不经过 runtime 或查找全局世界。</summary>
-internal sealed class ServerMobHooks(IServerMobHookHost host)
+internal sealed partial class ServerMobHooks(IServerMobHookHost host)
 {
     private readonly IServerMobHookHost host = host;
 
@@ -41,6 +42,9 @@ internal sealed class ServerMobHooks(IServerMobHookHost host)
             () => Hook_OldSkill.prepare += this.Hook_OldSkill_prepare,
             () => Hook_OldSkill.prepare -= this.Hook_OldSkill_prepare);
         group.Subscribe(
+            () => Hook_OldMobSkill.update += this.Hook_OldMobSkill_update,
+            () => Hook_OldMobSkill.update -= this.Hook_OldMobSkill_update);
+        group.Subscribe(
             () => Hook_OldMobSkill.execute += this.Hook_OldMobSkill_execute,
             () => Hook_OldMobSkill.execute -= this.Hook_OldMobSkill_execute);
         group.Subscribe(
@@ -49,6 +53,7 @@ internal sealed class ServerMobHooks(IServerMobHookHost host)
         group.Subscribe(
             () => Hook_Entity.dispose += this.Hook_Entity_dispose,
             () => Hook_Entity.dispose -= this.Hook_Entity_dispose);
+        this.RegisterBossHooks(group);
     }
     private Mob Hook__Mob_create(Hook__Mob.orig_create orig, String k, Level level, int cx, int cy,
         int dmgTier, Ref<int> lifeTier)
@@ -105,12 +110,35 @@ internal sealed class ServerMobHooks(IServerMobHookHost host)
 
     private bool Hook_OldSkill_prepare(Hook_OldSkill.orig_prepare orig, OldSkill self, int? data)
     {
-        var prepared = orig(self, data);
-        if (prepared)
+        if (self is not OldMobSkill skill || skill.owner is not Mob owner)
         {
-            this.host.OnSkillPrepare(self, data);
+            return orig(self, data);
         }
-        return prepared;
+
+        return owner is MamaTick mamaTick && IsMamaTickImpale(mamaTick, skill)
+            ? this.host.PrepareImpale(owner, skill, Prepare)
+            : Prepare(null);
+
+        bool Prepare(Entity? bossTarget)
+        {
+            var target = bossTarget ?? owner.aTarget;
+            var prepared = orig(self, data);
+            if (prepared && self.owner?.HashlinkPointer == owner.HashlinkPointer)
+            {
+                this.host.OnSkillPrepare(self, target, data);
+            }
+            return prepared;
+        }
+    }
+
+    private void Hook_OldMobSkill_update(Hook_OldMobSkill.orig_update orig, OldMobSkill self)
+    {
+        if (self.owner is MamaTick mamaTick && IsMamaTickImpale(mamaTick, self))
+        {
+            this.host.UpdateImpale(self, () => orig(self));
+            return;
+        }
+        orig(self);
     }
 
     private void Hook_OldMobSkill_execute(Hook_OldMobSkill.orig_execute orig, OldMobSkill self, double? ratio)

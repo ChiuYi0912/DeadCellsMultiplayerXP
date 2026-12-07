@@ -1,6 +1,7 @@
 namespace DeadCellsMultiplayerX.Server.World.Heroes;
 
 using dc;
+using dc.en;
 using dc.pr;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Engine.Utilities;
@@ -30,6 +31,9 @@ internal sealed class ServerHeroManager : IDisposable
         }
     }
 
+    internal Hero? NativeHero { get; private set; }
+    internal event Action<Hero>? CombatTargetInvalidated;
+
     public int ClientCount => this.clientIds.Count;
     public IReadOnlyCollection<ServerHero> Heroes => this.heroes.Values;
 
@@ -39,6 +43,8 @@ internal sealed class ServerHeroManager : IDisposable
 
         this.game = game;
         this.entryLevel = entryLevel;
+        this.NativeHero = game.hero;
+        this.NeutralizeServerHero();
 
         foreach (var id in this.clientIds.ToArray())
         {
@@ -94,15 +100,18 @@ internal sealed class ServerHeroManager : IDisposable
         return this.heroes.TryGetValue(clientId, out hero!);
     }
 
-    public bool TryGet(Entity entity, out ServerHero hero)
+    public bool TryGet(Entity? entity, out ServerHero hero)
     {
         this.VerifyGameThread();
-        foreach (var candidate in this.heroes.Values)
+        if (entity?.HashlinkPointer is { } pointer && pointer != 0)
         {
-            if (ReferenceEquals(candidate.Entity, entity))
+            foreach (var candidate in this.heroes.Values)
             {
-                hero = candidate;
-                return true;
+                if (candidate.Entity.HashlinkPointer == pointer)
+                {
+                    hero = candidate;
+                    return true;
+                }
             }
         }
         hero = null!;
@@ -119,6 +128,12 @@ internal sealed class ServerHeroManager : IDisposable
         if (!hero.MatchesLevel(level) || (hero.HeroGeneration >= 0 && generation != hero.HeroGeneration))
         {
             var game = this.game ?? throw new InvalidOperationException("Client heroes are not initialized.");
+            this.DisableCombat(hero);
+            if (this.disposed || !this.heroes.TryGetValue(hero.OwnerGuid, out var current)
+                || !ReferenceEquals(current, hero))
+            {
+                return false;
+            }
             hero.ChangeLevel(game, level, position.CX, position.CY);
         }
         hero.SetHeroGeneration(generation);
@@ -129,7 +144,7 @@ internal sealed class ServerHeroManager : IDisposable
     {
         this.VerifyActive();
         var game = this.game ?? throw new InvalidOperationException("Client heroes are not initialized.");
-        this.NeutralizeServerHero(game);
+        this.NeutralizeServerHero();
         foreach (var hero in this.heroes.Values.ToArray())
         {
             if (this.disposed)
@@ -140,22 +155,15 @@ internal sealed class ServerHeroManager : IDisposable
             {
                 continue;
             }
-            if (!frames.TryGetHeroState(hero.OwnerGuid, out var state))
+            if (!frames.TryGetFreshHeroState(hero.OwnerGuid, nowMs, StaleStateMs, out var state) || state.Pos == null)
             {
-                if (hero.LastStateMs > 0 && nowMs - hero.LastStateMs > StaleStateMs)
-                {
-                    hero.DisableCombat();
-                }
-                continue;
-            }
-            if (state.Pos == null)
-            {
+                this.DisableCombat(hero);
                 continue;
             }
             var level = LevelUtils.ResolveLevel(game, state.LevelId, state.SubLevelIndex);
             if (level == null)
             {
-                hero.DisableCombat();
+                this.DisableCombat(hero);
                 continue;
             }
             if (!this.SyncHeroScope(hero, level, state.Pos, state.HeroGeneration))
@@ -170,19 +178,37 @@ internal sealed class ServerHeroManager : IDisposable
             {
                 continue;
             }
-            var combat = ServerHeroStateMirror.SyncFromSnapshot(hero, state);
+            if (state.IsDead || state.Life <= 0)
+            {
+                this.DisableCombat(hero);
+            }
+
             if (!hero.IsAlive)
             {
                 continue;
             }
-            hero.UpdateCombat(level, state.Life, state.MaxLife, state.IsDead, combat, nowMs);
+            ServerHeroStateMirror.SyncFromSnapshot(hero, state);
+            if (hero.IsAlive)
+            {
+                hero.UpdateCombat(level, state.Life, state.MaxLife, state.IsDead);
+            }
         }
     }
 
-    private void NeutralizeServerHero(Game game)
+    private void DisableCombat(ServerHero hero)
     {
-        var hero = game.hero;
-        if (hero == null || hero.destroyed || this.TryGet(hero, out _))
+        if (hero.CombatEnabled)
+        {
+            var target = hero.Hero;
+            hero.DisableCombat();
+            this.CombatTargetInvalidated?.Invoke(target);
+        }
+    }
+
+    private void NeutralizeServerHero()
+    {
+        var hero = this.NativeHero;
+        if (hero == null || hero.destroyed)
         {
             return;
         }
@@ -206,7 +232,17 @@ internal sealed class ServerHeroManager : IDisposable
         {
             try
             {
-                hero.Dispose();
+                try
+                {
+                    if (!this.disposed)
+                    {
+                        this.DisableCombat(hero);
+                    }
+                }
+                finally
+                {
+                    hero.Dispose();
+                }
             }
             finally
             {
@@ -253,6 +289,7 @@ internal sealed class ServerHeroManager : IDisposable
             this.clientIds.Clear();
             this.game = null;
             this.entryLevel = null;
+            this.NativeHero = null;
         }
     }
 

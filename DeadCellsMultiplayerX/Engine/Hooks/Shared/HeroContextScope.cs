@@ -6,55 +6,88 @@ using dc.pr;
 internal sealed class HeroContextScope : IDisposable
 {
     [ThreadStatic]
-    private static int depth;
+    private static HeroContextScope? current;
 
-    [ThreadStatic]
-    private static Game? activeGame;
-
-    [ThreadStatic]
-    private static Hero? previousHero;
-
-    [ThreadStatic]
-    private static ViewportSnapshot viewportSnapshot;
-
-    private readonly bool owner;
+    private readonly Game? game;
+    private readonly Hero? previousHero;
+    private readonly Hero? fallbackHero;
+    private readonly HeroContextScope? previousScope;
+    private readonly bool centerViewportOnHero;
+    private readonly bool adjustViewport;
+    private Hero? scopedHero;
+    private ViewportSnapshot viewportSnapshot;
     private bool disposed;
 
-    private HeroContextScope(bool owner) => this.owner = owner;
+    private HeroContextScope() { }
 
-    /// <summary>
-    /// 在指定 Hero 上下文中执行；game 为空或已在嵌套作用域内时直接返回空句柄。
-    /// </summary>
-    public static IDisposable Enter(Game? game, Hero? hero, bool centerViewportOnHero = false)
+    private HeroContextScope(Game game, Hero? hero, Hero? fallbackHero, bool centerViewportOnHero, bool adjustViewport = true)
     {
-        if (game == null || depth > 0)
+        this.game = game;
+        this.previousHero = game.hero;
+        this.fallbackHero = fallbackHero ?? this.previousHero;
+        this.previousScope = current;
+        this.centerViewportOnHero = centerViewportOnHero;
+        this.adjustViewport = adjustViewport;
+        current = this;
+        try
         {
-            return new HeroContextScope(false);
+            this.SetHero(hero);
+        }
+        catch
+        {
+            this.Dispose();
+            throw;
+        }
+    }
+
+    public static IDisposable Enter(Game? game, Hero? hero, bool centerViewportOnHero = false)
+        => game == null || current != null
+            ? new HeroContextScope()
+            : new HeroContextScope(game, hero, null, centerViewportOnHero);
+
+    internal static HeroContextScope EnterMobUpdate(Game game, Hero? hero, Hero? nativeHero, bool adjustViewport)
+        => new(game, hero, nativeHero, centerViewportOnHero: false, adjustViewport: adjustViewport);
+
+    internal void SetHero(Hero? hero)
+    {
+        if (this.game == null || this.disposed || !ReferenceEquals(current, this))
+        {
+            return;
         }
 
-        activeGame = game;
-        previousHero = game.hero;
-
-        if (hero != null && !ReferenceEquals(previousHero, hero))
+        var target = hero ?? this.fallbackHero;
+        if (this.game.hero?.HashlinkPointer != target?.HashlinkPointer)
         {
-            game.hero = hero;
+            this.game.hero = target;
         }
 
-        viewportSnapshot = ViewportSnapshot.Capture(hero);
-        if (centerViewportOnHero)
+        var previousScopedHero = this.scopedHero;
+        this.scopedHero = hero;
+        if (!this.adjustViewport || previousScopedHero?.HashlinkPointer == hero?.HashlinkPointer)
         {
-            viewportSnapshot.CenterOnHero(hero);
+            return;
+        }
+
+        this.viewportSnapshot.Restore();
+        this.viewportSnapshot = ViewportSnapshot.Capture(hero);
+        if (this.centerViewportOnHero)
+        {
+            this.viewportSnapshot.CenterOnHero(hero);
         }
         else
         {
-            viewportSnapshot.FitViewportToLevel(hero);
+            this.viewportSnapshot.FitViewportToLevel(hero);
         }
-
-        depth = 1;
-        return new HeroContextScope(true);
     }
 
-    /// <inheritdoc />
+    internal IDisposable FitViewportForMob()
+    {
+        var hero = this.scopedHero;
+        var snapshot = ViewportSnapshot.Capture(hero);
+        snapshot.FitViewportToLevel(hero);
+        return snapshot;
+    }
+
     public void Dispose()
     {
         if (this.disposed)
@@ -63,23 +96,21 @@ internal sealed class HeroContextScope : IDisposable
         }
 
         this.disposed = true;
-        if (!this.owner || depth == 0)
+        if (this.game != null)
         {
-            return;
+            current = this.previousScope;
+            try
+            {
+                this.viewportSnapshot.Restore();
+            }
+            finally
+            {
+                this.game.hero = this.previousHero;
+            }
         }
-
-        depth = 0;
-
-        viewportSnapshot.Restore();
-        viewportSnapshot = default;
-
-        activeGame?.hero = previousHero;
-
-        activeGame = null;
-        previousHero = null;
     }
 
-    private struct ViewportSnapshot
+    private struct ViewportSnapshot : IDisposable
     {
         private dc.Viewport? viewport;
         private double x;
@@ -139,5 +170,7 @@ internal sealed class HeroContextScope : IDisposable
             this.viewport.wid = this.wid;
             this.viewport.hei = this.hei;
         }
+
+        public readonly void Dispose() => this.Restore();
     }
 }

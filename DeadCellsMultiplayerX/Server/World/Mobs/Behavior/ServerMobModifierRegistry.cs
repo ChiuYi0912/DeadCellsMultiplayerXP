@@ -22,6 +22,7 @@ internal sealed class ServerMobModifierRegistry
     private readonly Func<int> getEpoch;
     private readonly Func<long> getTime;
     private readonly ServerHeroManager heroes;
+    private readonly ServerAggroManager aggro;
     private readonly IServerMobAttackRouter attacks;
     private readonly IServerMobEventOutbox events;
     private readonly MobModifierRegistry<ServerMobModifierContext> inner = new();
@@ -30,6 +31,7 @@ internal sealed class ServerMobModifierRegistry
         ServerEntityRegistry entities,
         Func<int> getEpoch, Func<long> getTime,
         ServerHeroManager heroes,
+        ServerAggroManager aggro,
         IServerMobAttackRouter attacks,
         IServerMobEventOutbox events)
     {
@@ -37,6 +39,7 @@ internal sealed class ServerMobModifierRegistry
         this.getEpoch = getEpoch;
         this.getTime = getTime;
         this.heroes = heroes;
+        this.aggro = aggro;
         this.attacks = attacks;
         this.events = events;
     }
@@ -97,7 +100,7 @@ internal sealed class ServerMobModifierRegistry
     /// 技能准备：注册过修改器的 mob 交给修改器处理；
     /// 其余 mob 统一收集并转发给客户端播放
     /// </summary>
-    public void DispatchSkillPrepare(Mob mob, OldSkill skill, Entity target, int? data, long tick)
+    public void DispatchSkillPrepare(Mob mob, OldSkill skill, Entity? target, int? data, long tick)
     {
         if (mob == null || mob.destroyed || skill is not OldMobSkill || skill.destroyed)
         {
@@ -106,7 +109,7 @@ internal sealed class ServerMobModifierRegistry
 
         if (this.inner.TryGet(mob, out _))
         {
-            this.inner.DispatchSkillPrepare(mob, skill, target, data, tick);
+            this.inner.DispatchSkillPrepare(mob, skill, target!, data, tick);
             return;
         }
 
@@ -117,20 +120,28 @@ internal sealed class ServerMobModifierRegistry
     /// 未注册修改器的 mob 统一收集技能准备事件
     /// </summary>
     private void CollectSkillPrepare(
-        Mob mob, OldSkill skill, Entity target, int? data, long tick)
+        Mob mob, OldSkill skill, Entity? target, int? data, long tick)
     {
-        if (!this.entities.TryGetNetId(mob, out var netId))
+        if (mob.destroyed || mob.life <= 0 || skill.destroyed || !this.entities.TryGetNetId(mob, out var netId))
+        {
+            return;
+        }
+
+        var level = LevelUtils.KeyOf(mob._level);
+        if (!level.IsValid)
         {
             return;
         }
 
         var targetGuid = string.Empty;
-        if (this.heroes.TryGet(target, out var combatant))
+        if (target != null)
         {
+            if (!this.aggro.TryGetTargetHero(mob, target, out var combatant))
+            {
+                return;
+            }
             targetGuid = combatant.OwnerGuid;
         }
-
-        var level = mob._level;
 
         this.attacks.SubmitSkill(new MobModifierEvent
         {
@@ -142,8 +153,8 @@ internal sealed class ServerMobModifierRegistry
             TargetGuid = targetGuid,
             SkillRatio = data,
             ServerTimeMs = tick,
-            LevelId = level?.map?.id?.ToString() ?? string.Empty,
-            SubLevelIndex = level?.GetSubLevelIndex() ?? -1,
+            LevelId = level.LevelId,
+            SubLevelIndex = level.SubLevelIndex,
         });
     }
 

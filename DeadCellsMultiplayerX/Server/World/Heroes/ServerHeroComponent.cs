@@ -55,6 +55,17 @@ internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFra
     }
 
     bool IServerHeroHookHost.IsClientHero(Entity entity) => this.heroes.TryGet(entity, out _);
+
+    bool? IServerHeroHookHost.GetMobTargetability(Entity entity, Mob? mob)
+    {
+        if (!this.heroes.TryGet(entity, out var hero))
+        {
+            return null;
+        }
+
+        return mob == null ? hero.CanBeMobTarget : ServerAggroManager.IsValidTarget(mob, hero);
+    }
+
     void IServerHeroHookHost.RunAsHero(Hero hero, Action original) => this.aggro.RunAsHero(hero, original);
 
     private void OnHeroFrameDelivered(string guid, HeroUpload upload, long nowMs)

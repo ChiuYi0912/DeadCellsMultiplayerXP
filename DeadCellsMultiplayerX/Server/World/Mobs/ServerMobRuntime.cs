@@ -1,6 +1,9 @@
 namespace DeadCellsMultiplayerX.Server.World.Mobs;
 
+using dc;
 using dc.en;
+using dc.en.mob.boss;
+using dc.libs;
 using dc.pr;
 using dc.tool._Cooldown;
 using dc.tool.skill;
@@ -16,6 +19,7 @@ using DeadCellsMultiplayerX.Server.World.Mobs.Combat;
 using DeadCellsMultiplayerX.Server.World.Mobs.Hooks;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using DeadCellsMultiplayerX.Server.World.Replication.Frames;
+using HaxeProxy.Runtime;
 
 /// <summary>
 /// 服务端 mob 运行时：把 Hook 的 Mob 生命周期、AI、伤害与技能事件
@@ -43,7 +47,7 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
         this.events = new ServerMobEventOutbox();
         this.attacks = new ServerMobAttackRouter(events: this.events);
         this.InfectionRespawner = new ServerMobInfectionRespawner(entities, heroes, clock, this.RemoveMob);
-        this.modifiers = new ServerMobModifierRegistry(entities, getEpoch, clock, heroes, this.attacks, this.events);
+        this.modifiers = new ServerMobModifierRegistry(entities, getEpoch, clock, heroes, aggro, this.attacks, this.events);
         new ServerMobHooks(this).RegisterHooks(this.hooks);
         this.InfectionRespawner.RegisterHooks(this.hooks);
         this.hooks.Add(new DeathEventReceiver(this.modifiers, entities, aggro, clock));
@@ -58,6 +62,7 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
 
     private void RemoveMob(Mob mob, EntityDespawnReason reason)
     {
+        this.aggro.ForgetImpales(mob);
         if (this.entities.TryGetNetId(mob, out var netId))
         {
             this.attacks.Remove(netId);
@@ -146,7 +151,7 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
     {
         if (this.IsDisposed)
         {
-            this.aggro.RunAsMobHero(mob, original);
+            original();
             return false;
         }
 
@@ -157,7 +162,7 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
         }
 
         this.modifiers.DispatchFixedUpdate(mob, tick);
-        this.aggro.RunAsMobHero(mob, original);
+        this.aggro.RunMobWithViewport(mob, original);
         return false;
     }
 
@@ -169,6 +174,21 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
             this.modifiers.DispatchPostUpdate(mob, this.clock());
         }
     }
+
+    void IServerMobHookHost.RunBossUpdate(Mob mob, Action original)
+        => this.aggro.RunBossUpdate(mob, original);
+
+    void IServerMobHookHost.RunBossAttack(Mob mob, Action original)
+        => this.aggro.RunBossAttack(mob, original);
+
+    bool IServerMobHookHost.PrepareImpale(Mob mob, OldMobSkill skill, Func<Entity?, bool> original)
+        => this.aggro.PrepareImpale(mob, skill, original);
+
+    void IServerMobHookHost.UpdateImpale(OldMobSkill skill, Action original)
+        => this.aggro.UpdateImpale(skill, original);
+
+    HlAction IServerMobHookHost.BindImpaleDelay(Delayer delayer, HlAction callback)
+        => this.aggro.BindImpaleDelay(delayer, callback);
 
     /// <summary>
     /// 返回 true 表示修改器已接管 AI 行为。
@@ -212,7 +232,7 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
     /// <summary>
     /// 技能准备成功后通知修改器。
     /// </summary>
-    public void OnSkillPrepare(OldSkill skill, int? data)
+    public void OnSkillPrepare(OldSkill skill, Entity? target, int? data)
     {
         if (this.IsDisposed || skill?.owner is not Mob mob)
         {
@@ -220,7 +240,7 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
         }
 
         this.modifiers.DispatchSkillPrepare(
-            mob, skill, mob.aTarget, data, this.clock());
+            mob, skill, target, data, this.clock());
     }
 
     /// <summary>
@@ -238,6 +258,10 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
 
     public void OnSkillInterrupted(Mob mob, OldMobSkill skill)
     {
+        if (mob is MamaTick)
+        {
+            this.aggro.ForgetImpale(skill);
+        }
         if (!this.IsDisposed && this.entities.TryGetNetId(mob, out var id))
         {
             this.attacks.End(id, skill.id.ToString(), this.clock());

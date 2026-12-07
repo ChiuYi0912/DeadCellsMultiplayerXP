@@ -7,5 +7,6 @@ using dc.en;
 internal interface IServerHeroHookHost
 {
     bool IsClientHero(Entity entity);
+    bool? GetMobTargetability(Entity entity, Mob? mob = null);
     void RunAsHero(Hero hero, Action original);
 }

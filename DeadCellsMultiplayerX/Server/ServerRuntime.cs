@@ -100,6 +100,9 @@ internal sealed partial class ServerRuntime : Module<ServerRuntime>,
     {
         this.GameThread = Thread.CurrentThread;
 
+#if DEBUG
+        //ModEntry.UseCSharpHeroPostUpdate(Log);
+#endif
         // Hook 必须在读取配置前就位，保持与原 ServerRuntime.Init 的顺序一致。
         ServerHookBootstrap.Install(this, this.hooks);
 

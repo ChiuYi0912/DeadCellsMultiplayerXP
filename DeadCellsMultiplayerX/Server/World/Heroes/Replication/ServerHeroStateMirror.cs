@@ -8,9 +8,9 @@ using DeadCellsMultiplayerX.Contracts.Snapshots;
 internal static class ServerHeroStateMirror
 {
     /// <summary>
-    /// 应用位置、等级与生命状态；返回该 Ghost 是否可参与战斗。
+    /// 应用位置、关卡和原生占位生命。
     /// </summary>
-    public static bool SyncFromSnapshot(ServerHero hero, HeroDynamic state)
+    public static void SyncFromSnapshot(ServerHero hero, HeroDynamic state)
     {
         hero.SetTransform(
             state.Pos.CX,
@@ -20,15 +20,10 @@ internal static class ServerHeroStateMirror
             state.Pos.DIR,
             state.Pos.DX,
             state.Pos.DY);
-        if (!hero.IsAlive)
+        if (hero.IsAlive)
         {
-            return false;
+            hero.SyncLevel();
+            hero.RestorePlaceholderLife();
         }
-        hero.SyncLevel();
-        hero.RestorePlaceholderLife();
-
-        var combat = !state.IsDead && state.Life > 0;
-        hero.SetCombatEnabled(combat);
-        return combat;
     }
 }

@@ -10,6 +10,11 @@ using ModCore.Events.Interfaces;
 using ModCore.Mods;
 using ModCore.Modules;
 using ModCore.Utilities;
+#if DEBUG
+using dc.en;
+using HaxeProxy.Runtime;
+using Serilog;
+#endif
 
 internal sealed class ModEntry(ModInfo info) : ModBase(info), IOnAfterLoadingAssets, IOnGameExit, IDisposable
 {
@@ -37,6 +42,9 @@ internal sealed class ModEntry(ModInfo info) : ModBase(info), IOnAfterLoadingAss
 
         Environment.SetEnvironmentVariable("DCCM_MULTIPLAYER_NO_CLIENT", "1");
 
+#if DEBUG
+        //UseCSharpHeroPostUpdate(this.Logger);
+#endif
         ClientCompositionRoot.Start();
 
         GetText.Instance.RegisterMod("DeadCellsMultiplayerX");
@@ -48,6 +56,14 @@ internal sealed class ModEntry(ModInfo info) : ModBase(info), IOnAfterLoadingAss
             () => Hook_Boot.mainLoop -= this.Hook_Boot_mainLoop);
 #endif
     }
+
+#if DEBUG
+    internal static void UseCSharpHeroPostUpdate()
+    {
+        var method = typeof(Hero).GetMethod(nameof(Hero.postUpdate), System.Type.EmptyTypes);
+        HaxeProxyUtils.UseCSharpVersionCode(method!, throwOnCompiled: false);
+    }
+#endif
 
     void IOnGameExit.OnGameExit() => this.Dispose();
 

@@ -39,8 +39,8 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
         public long ExpiresAtMs { get; } = expiresAtMs;
         public HeroRejection? ReplayResult { get; set; }
         public InventItem? SourceItem { get; set; }
-        public bool CanApplyReportedDamage => SourceItem != null
-            && ReplayResult is HeroRejection.None or HeroRejection.NotReady;
+        public bool CanApplyReportedDamage => this.SourceItem != null
+            && this.ReplayResult is HeroRejection.None or HeroRejection.NotReady;
 
         public void Executed(long nowMs) => this.executedAtMs ??= nowMs;
 

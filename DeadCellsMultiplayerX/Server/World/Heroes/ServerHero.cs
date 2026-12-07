@@ -45,7 +45,9 @@ internal sealed class ServerHero : IDisposable
     public int MaxLife { get; private set; }
     public bool IsDead { get; private set; }
     public bool CombatEnabled { get; private set; }
-    public long LastStateMs { get; private set; }
+    internal bool CanBeMobTarget
+        => this.IsAlive && this.CombatEnabled && !this.IsDead && this.Life > 0
+            && this.Hero.life > 0 && this.Hero._targetable;
 
     internal bool HoldsEquipment => this.equipmentInUse != null && !this.equipmentInUse.destroyed
         && this.equipmentInUse.chargeF > 0;
@@ -118,7 +120,7 @@ internal sealed class ServerHero : IDisposable
         this.LevelKey = LevelUtils.KeyOf(this.Level);
     }
 
-    public void SetCombatEnabled(bool enabled)
+    private void SetCombatEnabled(bool enabled)
     {
         if (!this.IsAlive)
         {
@@ -157,14 +159,14 @@ internal sealed class ServerHero : IDisposable
         team.addMember(this.Hero);
     }
 
-    public void UpdateCombat(Level level, int life, int maxLife, bool isDead, bool combatEnabled, long nowMs)
+    public void UpdateCombat(Level level, int life, int maxLife, bool isDead)
     {
         this.Level = level;
         this.Life = life;
         this.MaxLife = maxLife;
         this.IsDead = isDead;
-        this.CombatEnabled = combatEnabled;
-        this.LastStateMs = nowMs;
+        this.CombatEnabled = !isDead && life > 0;
+        this.SetCombatEnabled(this.CombatEnabled);
     }
 
     public void DisableCombat()
