@@ -51,7 +51,8 @@ internal sealed partial class ServerLootRuntime : ScopedEventReceiver, IOnMobDyi
     // Custom drops share the same native creation and entity replication as vanilla drops.
     public uint Spawn(Level level, LootSpawnData data)
     {
-        if (NativeLoot.Create(level, data) is not { } entity)
+        var entity = NativeLoot.Create(level, data);
+        if (entity == null)
         {
             return 0;
         }
@@ -131,9 +132,12 @@ internal sealed partial class ServerLootRuntime : ScopedEventReceiver, IOnMobDyi
             return HeroRejection.None;
         }
         var hero = actor.Hero;
-        if (System.Math.Abs((long)hero.cx - request.Cx) > 2 || System.Math.Abs((long)hero.cy - request.Cy) > 2
-            || NativeLoot.FindGoldNugget(level, request.Cx, request.Cy) is not { } nugget
-            || !NativeLoot.IsInPickupRange(nugget, hero))
+        if (System.Math.Abs((long)hero.cx - request.Cx) > 2 || System.Math.Abs((long)hero.cy - request.Cy) > 2)
+        {
+            return HeroRejection.InvalidRequest;
+        }
+        var nugget = NativeLoot.FindGoldNugget(level, request.Cx, request.Cy);
+        if (nugget == null || !NativeLoot.IsInPickupRange(nugget, hero))
         {
             return HeroRejection.InvalidRequest;
         }

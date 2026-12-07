@@ -187,7 +187,8 @@ internal sealed partial class ClientRuntime : Module<ClientRuntime>
         CancellationToken cancellationToken)
     {
         await ModCore.Modules.Game.SynchronizationContext;
-        if (this.CurrentGuestClient is { } previous)
+        var previous = this.CurrentGuestClient;
+        if (previous != null)
         {
             if (!previous.IsDisposed)
             {

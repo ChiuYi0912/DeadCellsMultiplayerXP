@@ -103,7 +103,8 @@ internal sealed class HostSession(IServerProcessLauncher serverProcessLauncher) 
     {
         try
         {
-            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            string? line;
+            while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
             {
                 this.serverLog!.WriteLine($"[{(isError ? "stderr" : "stdout")}] {line}");
                 if (isError)

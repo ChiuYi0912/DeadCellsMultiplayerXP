@@ -198,7 +198,8 @@ internal static class NativeLoot
 
         if (loot is GenericCell cell)
         {
-            if (cell.stuckToHead && cell.cell is { } sprite)
+            var sprite = cell.stuckToHead ? cell.cell : null;
+            if (sprite != null)
             {
                 sprite.setBlendMode(new BlendMode.Alpha());
                 sprite.alpha = System.Math.Min(1, sprite.alpha * 2);

@@ -105,5 +105,8 @@ internal sealed partial class ServerMobHooks
     }
 
     private static bool IsMamaTickImpale(MamaTick owner, OldMobSkill skill)
-        => owner.impaleInf?.id is { } id && id.ToString() == skill.id?.ToString();
+    {
+        var id = owner.impaleInf?.id;
+        return id != null && id.ToString() == skill.id?.ToString();
+    }
 }

@@ -51,12 +51,17 @@ internal sealed partial class RemoteHeroEffects(RemoteHero owner)
             return false;
         }
 
-        return data.Kind switch
+        switch (data.Kind)
         {
-            HeroVisualEffectKind.Sprite when data.Sprite is { } sprite => this.PlaySpriteEffect(message.ServerTimeMs, sprite),
-            HeroVisualEffectKind.Particle when data.Particle is { } particle => this.PlayParticleEffect(message.ServerTimeMs, particle),
-            _ => false,
-        };
+            case HeroVisualEffectKind.Sprite:
+                var sprite = data.Sprite;
+                return sprite != null && this.PlaySpriteEffect(message.ServerTimeMs, sprite);
+            case HeroVisualEffectKind.Particle:
+                var particle = data.Particle;
+                return particle != null && this.PlayParticleEffect(message.ServerTimeMs, particle);
+            default:
+                return false;
+        }
     }
 
     private void PlayParryEffects(bool withText)
@@ -123,11 +128,13 @@ internal sealed partial class RemoteHeroEffects(RemoteHero owner)
                 HeroEffectBlend.SoftAdd => new BlendMode.SoftAdd(),
                 _ => new BlendMode.Alpha(),
             };
-            if (effect.Gradient is { } gradient)
+            var gradient = effect.Gradient;
+            if (gradient != null)
             {
                 sprite.addShader(new GradientHiLo(gradient.LowColor, gradient.HighColor, gradient.Scale));
             }
-            if (effect.Tint != 0xFFFFFF && sprite.color is { } tint)
+            var tint = effect.Tint != 0xFFFFFF ? sprite.color : null;
+            if (tint != null)
             {
                 tint.x = ((effect.Tint >> 16) & 0xFF) / 255.0;
                 tint.y = ((effect.Tint >> 8) & 0xFF) / 255.0;

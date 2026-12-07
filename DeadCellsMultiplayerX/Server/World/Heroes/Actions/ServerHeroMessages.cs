@@ -149,7 +149,8 @@ internal sealed class ServerHeroMessages : IDisposable
                 Accepted = result.Rejection == HeroRejection.None,
                 Rejection = result.Rejection,
             });
-        HeroEventMessage[] events = result.Presentation is { } presentation ? [receipt, presentation] : [receipt];
+        var presentation = result.Presentation;
+        HeroEventMessage[] events = presentation != null ? [receipt, presentation] : [receipt];
         actor.Commands.Record(command.CommandId, [receipt]);
         foreach (var message in events)
         {

@@ -33,7 +33,8 @@ internal sealed class HeroLoadoutMirror
         foreach (var key in this.pendingPickups.Keys.ToArray())
         {
             var (expected, awardId) = this.pendingPickups[key];
-            var matchesGrant = value.Get(key)?.Def is { } current && current.PermanentId == expected.PermanentId
+            var current = value.Get(key)?.Def;
+            var matchesGrant = current != null && current.PermanentId == expected.PermanentId
                 && current.ItemId == expected.ItemId && current.Kind == expected.Kind;
             if (acknowledgedAward >= awardId || matchesGrant)
             {

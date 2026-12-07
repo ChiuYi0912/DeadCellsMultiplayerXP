@@ -327,7 +327,8 @@ internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggr
     private void Hook_OldSkill_execute(Hook_OldSkill.orig_execute orig, OldSkill skill, double? ratio)
     {
         this.activeSkills.Remove(skill, out var attack);
-        if (attack == null && skill is WeaponSkill { weapon: { } weapon }
+        var weapon = attack == null ? (skill as WeaponSkill)?.weapon : null;
+        if (weapon != null
             && this.releaseCues.GetValueOrDefault(weapon) is { ChargedBow: false } cue)
         {
             attack = cue.Attack;
@@ -354,7 +355,8 @@ internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggr
         }
 
         var action = this.executingAttack;
-        if (action == null && hit.sourceWeapon?.get_curSkill() is { } skill)
+        var skill = action == null ? hit.sourceWeapon?.get_curSkill() : null;
+        if (skill != null)
         {
             this.releasedSkills.TryGetValue(skill, out action);
         }
@@ -412,7 +414,8 @@ internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggr
 
     private void Hook_Entity_init(Hook_Entity.orig_init orig, Entity entity)
     {
-        if (this.executingAttack is { } attack && entity is Bullet or Grenade or AnathemaProjectile or Active)
+        var attack = this.executingAttack;
+        if (attack != null && entity is Bullet or Grenade or AnathemaProjectile or Active)
         {
             this.emitters.AddOrUpdate(entity, attack);
             if (entity is not Active)

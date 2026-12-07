@@ -99,8 +99,14 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
     }
 
     public bool IsValidTarget(Mob mob, ServerHero hero)
-        => !mob.destroyed && hero.CanBeMobTarget && mob._level is { } level
-            && hero.Hero._level?.HashlinkPointer == level.HashlinkPointer;
+    {
+        if (mob.destroyed || !hero.CanBeMobTarget)
+        {
+            return false;
+        }
+        var level = mob._level;
+        return level != null && hero.Hero._level?.HashlinkPointer == level.HashlinkPointer;
+    }
 
     public bool TryGetTargetHero(Mob mob, Entity? entity, out ServerHero hero)
         => this.heroes.TryGet(entity, out hero) && this.IsValidTarget(mob, hero);
@@ -112,7 +118,8 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
         {
             return target;
         }
-        if (mob.destroyed || mob._level?.map is not { } map)
+        var map = mob.destroyed ? null : mob._level?.map;
+        if (map == null)
         {
             return null;
         }
@@ -466,8 +473,8 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
         var threats = mob.threatList;
         for (var i = 0; i < threats.length; i++)
         {
-            if (AffectCodec.ToObject<MobThreat>((object?)threats.getDyn(i)) is not { } entry
-                || !this.TryGetTargetHero(mob, entry.e, out var candidate) || !CanFight(mob, candidate.Hero))
+            var entry = AffectCodec.ToObject<MobThreat>((object?)threats.getDyn(i));
+            if (entry == null || !this.TryGetTargetHero(mob, entry.e, out var candidate) || !CanFight(mob, candidate.Hero))
             {
                 continue;
             }
@@ -589,8 +596,8 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
         var threats = mob.threatList;
         for (var i = 0; i < threats.length; i++)
         {
-            if (AffectCodec.ToObject<MobThreat>((object?)threats.getDyn(i)) is { } entry
-                && entry.e?.HashlinkPointer == target.HashlinkPointer)
+            var entry = AffectCodec.ToObject<MobThreat>((object?)threats.getDyn(i));
+            if (entry != null && entry.e?.HashlinkPointer == target.HashlinkPointer)
             {
                 return entry;
             }
@@ -600,7 +607,8 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
 
     private static void AddThreatScore(Mob mob, Entity target, double score)
     {
-        if (FindThreat(mob, target) is { } threat)
+        var threat = FindThreat(mob, target);
+        if (threat != null)
         {
             threat.score += score;
         }
@@ -638,11 +646,13 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
             return;
         }
 
-        if (mob.nemesisTarget is { } locked && this.IsInvalidTarget(mob, locked))
+        var locked = mob.nemesisTarget;
+        if (locked != null && this.IsInvalidTarget(mob, locked))
         {
             this.RemoveTarget(mob, locked);
         }
-        if (!mob.destroyed && mob.aTarget is { } current && this.IsInvalidTarget(mob, current))
+        var current = mob.destroyed ? null : mob.aTarget;
+        if (current != null && this.IsInvalidTarget(mob, current))
         {
             this.RemoveTarget(mob, current);
         }
@@ -666,8 +676,14 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
     }
 
     private static bool IsLivingEnemy(Mob mob)
-        => !mob.destroyed && mob.life > 0 && mob._team is { } team
-            && team.HashlinkPointer == mob._level?.teamMob?.HashlinkPointer;
+    {
+        if (mob.destroyed || mob.life <= 0)
+        {
+            return false;
+        }
+        var team = mob._team;
+        return team != null && team.HashlinkPointer == mob._level?.teamMob?.HashlinkPointer;
+    }
 
     private void RemoveTarget(Mob mob, Entity target)
     {

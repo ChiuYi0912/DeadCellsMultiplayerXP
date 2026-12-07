@@ -57,8 +57,12 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : Sco
 
     public bool TryPrepareSpawn(ServerEntityEntry entry)
     {
-        if (entry.Native is not ItemDrop { destroyed: false, initDone: true, _level: { } level }
-            || entry.Descriptor is not ItemDropSpawnData data)
+        if (entry.Native is not ItemDrop { destroyed: false, initDone: true } drop)
+        {
+            return false;
+        }
+        var level = drop._level;
+        if (level == null || entry.Descriptor is not ItemDropSpawnData data)
         {
             return false;
         }
@@ -88,7 +92,8 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : Sco
 
         foreach (var (pointer, drop) in this.pending)
         {
-            if (drop.destroyed || drop._level is not { } level || !ReferenceEquals(level.game, game))
+            var level = drop.destroyed ? null : drop._level;
+            if (level == null || !ReferenceEquals(level.game, game))
             {
                 this.pending.Remove(pointer);
                 continue;

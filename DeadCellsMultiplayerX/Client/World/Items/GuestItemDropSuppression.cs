@@ -61,7 +61,12 @@ internal sealed class GuestItemDropSuppression(GuestGameSession session)
             var rooms = map.rooms;
             for (var i = 0; i < rooms.length; i++)
             {
-                if (rooms.getDyn(i) is not Room { loots: { } original } room || !NativeRoomItemDrops.IsSharedRoom(room))
+                if (rooms.getDyn(i) is not Room room)
+                {
+                    continue;
+                }
+                var original = room.loots;
+                if (original == null || !NativeRoomItemDrops.IsSharedRoom(room))
                 {
                     continue;
                 }

@@ -138,7 +138,12 @@ internal sealed class HeroContextScope : IDisposable
 
         public readonly void FitViewportToLevel(Hero? hero)
         {
-            if (this.viewport == null || hero?._level?.map is not { } map)
+            if (this.viewport == null)
+            {
+                return;
+            }
+            var map = hero?._level?.map;
+            if (map == null)
             {
                 return;
             }

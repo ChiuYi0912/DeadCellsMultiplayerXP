@@ -29,19 +29,24 @@ internal sealed class ServerLootEntityHandler : IServerEntityKindHandler
     }
 
     public EntityDynamic? BuildDynamic(ServerEntityEntry entry, long serverTimeMs)
-        => entry.Native is Entity entity
-            ? new EntityDynamic
-            {
-                NetId = entry.NetId,
-                Kind = EntityKind.Loot,
-                LevelId = entry.Spawn.LevelId,
-                SubLevelIndex = entry.Spawn.SubLevelIndex,
-                Pos = new PosVector(entity.cx, entity.cy, entity.xr, entity.yr, entity.dir,
-                    entity.dx, entity.dy, entity.bdx, entity.bdy),
-                LootMagnet = entry.Descriptor is ServerLootState { Assignment: { } assignment }
-                    ? new LootMagnetState(assignment.Target.OwnerGuid, assignment.Revision,
-                        entity is NativePickup { magneting: true })
-                    : null,
-            }
-            : null;
+    {
+        if (entry.Native is not Entity entity)
+        {
+            return null;
+        }
+        var assignment = (entry.Descriptor as ServerLootState)?.Assignment;
+        return new EntityDynamic
+        {
+            NetId = entry.NetId,
+            Kind = EntityKind.Loot,
+            LevelId = entry.Spawn.LevelId,
+            SubLevelIndex = entry.Spawn.SubLevelIndex,
+            Pos = new PosVector(entity.cx, entity.cy, entity.xr, entity.yr, entity.dir,
+                entity.dx, entity.dy, entity.bdx, entity.bdy),
+            LootMagnet = assignment != null
+                ? new LootMagnetState(assignment.Target.OwnerGuid, assignment.Revision,
+                    entity is NativePickup { magneting: true })
+                : null,
+        };
+    }
 }

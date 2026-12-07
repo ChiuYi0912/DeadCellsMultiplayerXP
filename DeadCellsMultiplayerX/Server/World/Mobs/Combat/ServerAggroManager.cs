@@ -68,8 +68,10 @@ internal sealed class ServerAggroManager : ServerActorComponent
 
     public void RunMobWithViewport(Mob mob, Action body)
     {
-        if (this.mobUpdate is { } active && active.Mob.HashlinkPointer == mob.HashlinkPointer)
+        var update = this.mobUpdate;
+        if (update.HasValue && update.Value.Mob.HashlinkPointer == mob.HashlinkPointer)
         {
+            var active = update.Value;
             if (active.ArenaTarget)
             {
                 using var viewport = active.Scope.FitViewportForMob();
@@ -86,9 +88,10 @@ internal sealed class ServerAggroManager : ServerActorComponent
 
     public void RunBossUpdate(Mob mob, Action body)
     {
+        var active = this.mobUpdate;
         if (this.IsDisposed || this.heroes.NativeHero == null
-            || (this.mobUpdate is { } active && active.Mob.HashlinkPointer == mob.HashlinkPointer
-                && (active.ArenaTarget || !active.FollowThreat)))
+            || (active.HasValue && active.Value.Mob.HashlinkPointer == mob.HashlinkPointer
+                && (active.Value.ArenaTarget || !active.Value.FollowThreat)))
         {
             body();
             return;
@@ -103,7 +106,8 @@ internal sealed class ServerAggroManager : ServerActorComponent
             body();
             return;
         }
-        if (this.threat.ResolveBossTarget(mob) is { } target)
+        var target = this.threat.ResolveBossTarget(mob);
+        if (target != null)
         {
             this.RunMobUpdate(mob, target.Hero, body, arenaTarget: false, followThreat: false);
         }
@@ -115,7 +119,9 @@ internal sealed class ServerAggroManager : ServerActorComponent
         {
             return prepare(null);
         }
-        if (this.threat.ResolveBossTarget(mob) is not { } target || mob._level is not { } level)
+        var target = this.threat.ResolveBossTarget(mob);
+        var level = target == null ? null : mob._level;
+        if (target == null || level == null)
         {
             return false;
         }
@@ -143,7 +149,9 @@ internal sealed class ServerAggroManager : ServerActorComponent
 
         try
         {
-            if (skill.owner is Mob mob && this.ResolveCastTarget(mob, cast) is { } target)
+            var mob = skill.owner as Mob;
+            var target = mob == null ? null : this.ResolveCastTarget(mob, cast);
+            if (mob != null && target != null)
             {
                 this.RunMobUpdate(mob, target.Hero, update, arenaTarget: false, followThreat: false, impaleTarget: cast);
             }
@@ -163,15 +171,19 @@ internal sealed class ServerAggroManager : ServerActorComponent
 
     public HlAction BindImpaleDelay(Delayer delayer, HlAction callback)
     {
-        if (this.mobUpdate is not { Mob: var mob, ImpaleTarget: { } cast }
-            || mob.delayer?.HashlinkPointer != delayer.HashlinkPointer)
+        var update = this.mobUpdate;
+        var mob = update?.Mob;
+        var impaleTarget = update?.ImpaleTarget;
+        if (mob == null || !impaleTarget.HasValue || mob.delayer?.HashlinkPointer != delayer.HashlinkPointer)
         {
             return callback;
         }
 
+        var cast = impaleTarget.Value;
         return new HlAction(() =>
         {
-            if (this.ResolveCastTarget(mob, cast) is { } target)
+            var target = this.ResolveCastTarget(mob, cast);
+            if (target != null)
             {
                 this.RunMobUpdate(mob, target.Hero, () => callback.Invoke(), arenaTarget: false, followThreat: false);
             }
@@ -205,7 +217,8 @@ internal sealed class ServerAggroManager : ServerActorComponent
     private void RunMobUpdate(Mob mob, Hero? hero, Action body, bool arenaTarget, bool followThreat = true,
         BossCastTarget? impaleTarget = null)
     {
-        if (this.IsDisposed || mob._level?.game is not { } game)
+        var game = this.IsDisposed ? null : mob._level?.game;
+        if (game == null)
         {
             body();
             return;

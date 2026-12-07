@@ -51,7 +51,8 @@ internal sealed class ClientHeroCombatVisuals(string localGuid, WorldFrameHistor
         }
 
         var level = LevelUtils.ResolveLevel(GuestGameSession.Game, spawn.LevelId, spawn.SubLevelIndex);
-        if (level?.scroller is not { } scroller)
+        var scroller = level?.scroller;
+        if (scroller == null)
         {
             return false;
         }
@@ -233,7 +234,8 @@ internal sealed class ClientHeroCombatVisuals(string localGuid, WorldFrameHistor
                 _ => new BlendMode.Alpha(),
             };
         }
-        if (previous?.Tint != style.Tint && sprite.color is { } color)
+        var color = previous?.Tint != style.Tint ? sprite.color : null;
+        if (color != null)
         {
             color.x = ((style.Tint >> 16) & 0xFF) / 255.0;
             color.y = ((style.Tint >> 8) & 0xFF) / 255.0;

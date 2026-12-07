@@ -68,7 +68,8 @@ internal sealed class ClientItemDropPickupInteraction(
 
     private void RequestPickupOrOpenMenu(Hero hero, ItemDrop drop, InventItem item, uint netId)
     {
-        if (!session.CanRecordActions || GuestGameSession.Game is not { } game || !ReferenceEquals(hero, game.hero)
+        var game = session.CanRecordActions ? GuestGameSession.Game : null;
+        if (game == null || !ReferenceEquals(hero, game.hero)
             || this.activeMenu is { Native.destroyed: false }
             || !NativeItemDrop.IsInPickupRange(drop, hero)
             || this.nextPickupRequestAtMs.GetValueOrDefault(netId) > session.SyncedTimeMs)
@@ -84,7 +85,8 @@ internal sealed class ClientItemDropPickupInteraction(
         }
 
         var count = weapon ? inventory.nbWeapons : inventory.nbActives;
-        if (NativeItemDrop.FindRequiredReplacement(inventory, item) is { } requiredReplacement)
+        var requiredReplacement = NativeItemDrop.FindRequiredReplacement(inventory, item);
+        if (requiredReplacement != null)
         {
             if ((uint)requiredReplacement.posID < (uint)count)
             {
@@ -213,11 +215,13 @@ internal sealed class ClientItemDropPickupInteraction(
 
     private void ClosePickupMenu()
     {
-        if (this.activeMenu is not { } pickup)
+        var activeMenu = this.activeMenu;
+        if (!activeMenu.HasValue)
         {
             return;
         }
 
+        var pickup = activeMenu.Value;
         this.activeMenu = null;
         if (!pickup.Native.destroyed)
         {

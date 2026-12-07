@@ -66,7 +66,8 @@ internal sealed partial class ServerLootRuntime
             {
                 continue;
             }
-            if (state.Assignment is { } assignment)
+            var assignment = state.Assignment;
+            if (assignment != null)
             {
                 this.AdvanceMagnet(netId, loot, state, assignment, nowMs);
                 continue;
@@ -82,9 +83,12 @@ internal sealed partial class ServerLootRuntime
     {
         foreach (var entity in frame.Entities)
         {
-            if (entity.LootMagnet is { InFlight: true } magnet && this.entities.TryGet(entity.NetId, out var entry)
-                && entry.Descriptor is ServerLootState { Assignment: { } assignment }
-                && assignment.Revision == magnet.Revision)
+            if (entity.LootMagnet is not { InFlight: true } magnet || !this.entities.TryGet(entity.NetId, out var entry))
+            {
+                continue;
+            }
+            var assignment = (entry.Descriptor as ServerLootState)?.Assignment;
+            if (assignment != null && assignment.Revision == magnet.Revision)
             {
                 assignment.Published = true;
             }
@@ -247,11 +251,13 @@ internal sealed partial class ServerLootRuntime
 
     private bool Hook_Loot_canBePickedUpBy(Hook_Loot.orig_canBePickedUpBy orig, NativePickup self, Entity other)
     {
-        if (this.FindLootState(self) is not { } state)
+        var state = this.FindLootState(self);
+        if (state == null)
         {
             return orig(self, other);
         }
-        if (state.Assignment is not { } assignment || !ReferenceEquals(assignment.Body, other))
+        var assignment = state.Assignment;
+        if (assignment == null || !ReferenceEquals(assignment.Body, other))
         {
             return false;
         }
@@ -274,7 +280,8 @@ internal sealed partial class ServerLootRuntime
 
     private void Hook_Loot_allocateTo(Hook_Loot.orig_allocateTo orig, NativePickup self, Entity target)
     {
-        if (this.FindLootState(self) is not { } state || ReferenceEquals(state.Assignment?.Body, target))
+        var state = this.FindLootState(self);
+        if (state == null || ReferenceEquals(state.Assignment?.Body, target))
         {
             orig(self, target);
         }
@@ -282,8 +289,10 @@ internal sealed partial class ServerLootRuntime
 
     private void Hook_Loot_startMagnet(Hook_Loot.orig_startMagnet orig, NativePickup self, Entity target)
     {
-        if (this.FindLootState(self) is not { } state
-            || (state.Assignment is { } assignment && ReferenceEquals(assignment.Body, target)
+        var state = this.FindLootState(self);
+        var assignment = state?.Assignment;
+        if (state == null
+            || (assignment != null && ReferenceEquals(assignment.Body, target)
                 && !self.magneting && !NativeLoot.IsDropLocked(self)))
         {
             orig(self, target);
@@ -292,7 +301,8 @@ internal sealed partial class ServerLootRuntime
 
     private void Hook_Loot_pickUpdate(Hook_Loot.orig_pickUpdate orig, NativePickup self)
     {
-        if (this.FindLootState(self) is not { } state)
+        var state = this.FindLootState(self);
+        if (state == null)
         {
             orig(self);
             return;
@@ -315,12 +325,15 @@ internal sealed partial class ServerLootRuntime
 
     private void Hook_GenericCell_pickUp(Hook_GenericCell.orig_pickUp orig, GenericCell self, Hero hero)
     {
-        if (this.FindLootState(self) is not { } state
-            || (this.committingNativePickup is { } commit && ReferenceEquals(commit.Loot, self) && ReferenceEquals(commit.Hero, hero)))
+        var state = this.FindLootState(self);
+        var commit = this.committingNativePickup;
+        if (state == null || (commit.HasValue && ReferenceEquals(commit.Value.Loot, self) && ReferenceEquals(commit.Value.Hero, hero)))
         {
             orig(self, hero);
+            return;
         }
-        else if (state.Assignment is { } assignment && ReferenceEquals(assignment.Body, hero))
+        var assignment = state.Assignment;
+        if (assignment != null && ReferenceEquals(assignment.Body, hero))
         {
             assignment.Arrived = true;
         }

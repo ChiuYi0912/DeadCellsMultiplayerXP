@@ -116,7 +116,8 @@ internal sealed class ServerMobInfectionRespawner(
 
     private bool TryDistribute(Infection infection, Game game, ReplacementQueue queue, uint netId, Mob mob)
     {
-        if (FindSpawnRule(infection) is not { } rule)
+        var rule = FindSpawnRule(infection);
+        if (rule == null)
         {
             return false;
         }
@@ -211,8 +212,12 @@ internal sealed class ServerMobInfectionRespawner(
 
     private static MoreMobs? FindSpawnRule(Infection infection)
     {
-        if (infection.destroyed || infection.mobDeck?.a?.array is not { length: > 0 }
-            || infection.children is not { } rules)
+        if (infection.destroyed || infection.mobDeck?.a?.array is not { length: > 0 })
+        {
+            return null;
+        }
+        var rules = infection.children;
+        if (rules == null)
         {
             return null;
         }

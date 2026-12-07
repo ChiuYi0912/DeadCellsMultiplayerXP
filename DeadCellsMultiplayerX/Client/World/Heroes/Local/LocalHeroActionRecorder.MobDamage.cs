@@ -84,8 +84,12 @@ internal sealed partial class LocalHeroActionRecorder
 
     internal void FlushMobReports(int batchSize)
     {
-        if ((this.pendingMobDamage.Count == 0 && this.pendingMobKills.Count == 0)
-            || this.LocalHero is not { } hero || !this.CanRecord(hero))
+        if (this.pendingMobDamage.Count == 0 && this.pendingMobKills.Count == 0)
+        {
+            return;
+        }
+        var hero = this.LocalHero;
+        if (hero == null || !this.CanRecord(hero))
         {
             return;
         }

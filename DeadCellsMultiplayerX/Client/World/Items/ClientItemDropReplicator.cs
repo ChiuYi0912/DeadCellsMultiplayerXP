@@ -39,8 +39,12 @@ internal sealed class ClientItemDropReplicator : IClientEntityKindHandler, IDisp
     {
         native = null;
         var level = LevelUtils.ResolveLevel(GuestGameSession.Game, spawn.LevelId, spawn.SubLevelIndex);
-        if (level == null || spawn.EntityData is not { Length: > 0 }
-            || MessagePackSerializer.Deserialize<ItemDropSpawnData>(spawn.EntityData) is not { } data)
+        if (level == null || spawn.EntityData is not { Length: > 0 })
+        {
+            return false;
+        }
+        var data = MessagePackSerializer.Deserialize<ItemDropSpawnData>(spawn.EntityData);
+        if (data == null)
         {
             return false;
         }

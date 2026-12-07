@@ -169,7 +169,8 @@ internal sealed partial class LocalHeroActionRecorder
                 (samples ??= []).Add(new(id, atlas, group, frame, layer, state,
                     animations.Capture(sprite, level, nowMs), parentId));
 
-                if (sprite.children is { } children)
+                var children = sprite.children;
+                if (children != null)
                 {
                     for (var i = 0; i < children.length && samples.Count < HeroCombatVisualSample.MaxPerHero; i++)
                     {

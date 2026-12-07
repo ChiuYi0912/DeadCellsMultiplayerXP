@@ -73,7 +73,8 @@ internal sealed partial class LocalHeroActionRecorder
     private void Hook_Weapon_dynOnFxFrame(Hook_Weapon.orig_dynOnFxFrame orig, Weapon weapon,
         WeaponSkill skill, WeaponSkillInfo info)
     {
-        if (weapon.owner is { } hero && this.CanRecord(hero))
+        var hero = weapon.owner;
+        if (hero != null && this.CanRecord(hero))
         {
             this.WithWeaponEffectOwner(hero, () => orig(weapon, skill, info), this.FindKillAction(skill));
             return;
@@ -138,7 +139,8 @@ internal sealed partial class LocalHeroActionRecorder
         double x, double y, int dir, double? scale, double? speed, bool? add, Ref<bool> loop)
     {
         var particle = orig(self, id, x, y, dir, scale, speed, add, loop);
-        if (this.capturingBloodParticles && this.weaponEffectOwner is { } hero)
+        var hero = this.weaponEffectOwner;
+        if (this.capturingBloodParticles && hero != null)
         {
             this.RecordParticleEffect(hero, self, new HeroParticleEffect(HeroParticleEffectKind.BloodHit, x, y, Direction: dir));
         }
@@ -203,11 +205,15 @@ internal sealed partial class LocalHeroActionRecorder
         }
 
         HeroEffectGradient? gradient = null;
-        if (sprite.getShader(GradientHiLo.Class) is GradientHiLo colors
-            && colors.loColor__ is { } low && colors.hiColor__ is { } high)
+        if (sprite.getShader(GradientHiLo.Class) is GradientHiLo colors)
         {
-            gradient = new HeroEffectGradient(PackColor(low.x, low.y, low.z),
-                PackColor(high.x, high.y, high.z), colors.scale__);
+            var low = colors.loColor__;
+            var high = low == null ? null : colors.hiColor__;
+            if (low != null && high != null)
+            {
+                gradient = new HeroEffectGradient(PackColor(low.x, low.y, low.z),
+                    PackColor(high.x, high.y, high.z), colors.scale__);
+            }
         }
 
         var (pivotMode, pivotX, pivotY) = CapturePivot(sprite.pivot);
@@ -234,11 +240,11 @@ internal sealed partial class LocalHeroActionRecorder
             var library when library == assets.gameElements => HeroEffectAtlas.GameElements,
             _ => null,
         };
-        if (atlas is not { } effectAtlas)
+        if (atlas == null)
         {
             return;
         }
-        this.RecordSpriteEffect(hero, new HeroSpriteEffect(effectAtlas, particle.animId.ToString(),
+        this.RecordSpriteEffect(hero, new HeroSpriteEffect(atlas.Value, particle.animId.ToString(),
             particle.animCursor, particle.animSpd, particle.x, particle.y, particle.rotation,
             particle.scaleX, particle.scaleY, particle.a, false, CaptureBlend(particle.batch?.blendMode),
             null, particle.animXr, particle.animYr, PackColor(particle.r, particle.g, particle.b), HeroEffectPivotMode.Ratio));

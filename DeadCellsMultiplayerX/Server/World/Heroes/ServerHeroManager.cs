@@ -103,7 +103,8 @@ internal sealed class ServerHeroManager : IDisposable
     public bool TryGet(Entity? entity, out ServerHero hero)
     {
         this.VerifyGameThread();
-        if (entity?.HashlinkPointer is { } pointer && pointer != 0)
+        var pointer = entity?.HashlinkPointer ?? 0;
+        if (pointer != 0)
         {
             foreach (var candidate in this.heroes.Values)
             {

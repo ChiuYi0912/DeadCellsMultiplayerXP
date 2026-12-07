@@ -37,7 +37,8 @@ public sealed record HeroCombatVisualSample(
             return null;
         }
 
-        return animation.Changes is { } changes
+        var changes = animation.Changes;
+        return changes != null
             && (changes.Count > AnimationSnapshot.MaxChanges || !changes.TrueForAll(IsValidSample))
             ? animation.CurrentOnly() : animation;
     }

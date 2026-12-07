@@ -128,7 +128,8 @@ internal sealed class ServerWorld : IDisposable
     public uint SpawnLoot(dc.pr.Level level, LootSpawnData data)
     {
         this.VerifyActive();
-        if (!this.IsRunning || level.map is not { } map || data.Cx < 0 || data.Cx >= map.wid
+        var map = this.IsRunning ? level.map : null;
+        if (map == null || data.Cx < 0 || data.Cx >= map.wid
             || data.Cy < 0 || data.Cy >= map.hei)
         {
             return 0;

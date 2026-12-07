@@ -88,7 +88,8 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
 
     private RemoteHeroProxy? EnsureProxy()
     {
-        if (!this.IsActive || this._level is not { } level)
+        var level = this._level;
+        if (!this.IsActive || level == null)
         {
             return null;
         }

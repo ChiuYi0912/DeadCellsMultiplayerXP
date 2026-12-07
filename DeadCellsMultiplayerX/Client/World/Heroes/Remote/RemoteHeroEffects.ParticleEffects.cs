@@ -65,7 +65,12 @@ internal sealed partial class RemoteHeroEffects
             case HeroParticleEffectKind.FrostExplosion:
                 fx.frostExplosion(x, y, effect.Direction, effect.Radius, color);
                 break;
-            case HeroParticleEffectKind.TailLine when effect.Trail is { } trail:
+            case HeroParticleEffectKind.TailLine:
+                var trail = effect.Trail;
+                if (trail == null)
+                {
+                    return false;
+                }
                 fx.tailLineFree(x, y, trail.EndX, trail.EndY, color, trail.Alpha, trail.Thickness, effect.Duration);
                 break;
             case HeroParticleEffectKind.BulletVanish:
@@ -88,7 +93,12 @@ internal sealed partial class RemoteHeroEffects
                     effect.SkipDots is bool skipDots ? Ref<bool>.In(skipDots) : Ref<bool>.Null,
                     effect.Scale is double intensity ? Ref<double>.In(intensity) : Ref<double>.Null);
                 break;
-            case HeroParticleEffectKind.LightningBoltWhip when effect.Arc is { } arc:
+            case HeroParticleEffectKind.LightningBoltWhip:
+                var arc = effect.Arc;
+                if (arc == null)
+                {
+                    return false;
+                }
                 fx.lightningBoltWhip(x, y, arc.EndX, arc.EndY, arc.CurveDistance,
                     color, effect.SecondaryColor.GetValueOrDefault(), arc.HitSomething);
                 break;

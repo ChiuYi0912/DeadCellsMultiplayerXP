@@ -76,7 +76,8 @@ internal sealed partial class LocalHeroActionRecorder
 
     private void TrackWeaponEffectEmitter(Entity entity)
     {
-        if (this.weaponEffectOwner is { } hero && IsWeaponVisualEntity(entity))
+        var hero = this.weaponEffectOwner;
+        if (hero != null && IsWeaponVisualEntity(entity))
         {
             this.TrackWeaponEffectEmitter(entity, hero);
         }
@@ -108,7 +109,8 @@ internal sealed partial class LocalHeroActionRecorder
         {
             return source;
         }
-        if (attack.sourceWeapon?.owner is { } weaponOwner)
+        var weaponOwner = attack.sourceWeapon?.owner;
+        if (weaponOwner != null)
         {
             return this.CanRecord(weaponOwner) ? weaponOwner : null;
         }
@@ -116,8 +118,11 @@ internal sealed partial class LocalHeroActionRecorder
     }
 
     private Hero? FindBulletParticleOwner(Bullet bullet)
-        => bullet.atk is { } attack && (attack.source != null || attack.sourceWeapon != null)
+    {
+        var attack = bullet.atk;
+        return attack != null && (attack.source != null || attack.sourceWeapon != null)
             ? this.FindParticleAttackOwner(attack) : this.FindParticleEmitterOwner(bullet);
+    }
 
     private void Hook_Bullet_fixedUpdate(Hook_Bullet.orig_fixedUpdate orig, Bullet self)
     {
@@ -193,7 +198,8 @@ internal sealed partial class LocalHeroActionRecorder
         int color, bool? onTop, Ref<int> sparkCount, Ref<int> deflectCount)
     {
         orig(self, x, y, dir, color, onTop, sparkCount, deflectCount);
-        if (this.weaponEffectOwner is { } hero)
+        var hero = this.weaponEffectOwner;
+        if (hero != null)
         {
             this.RecordParticleEffect(hero, self, new HeroParticleEffect(HeroParticleEffectKind.HitLines, x, y,
                 Color: color, Direction: dir, OnTop: onTop, SparkCount: sparkCount.IsNull ? null : sparkCount.Value,
@@ -205,7 +211,8 @@ internal sealed partial class LocalHeroActionRecorder
         int color, double? lightIntensity)
     {
         orig(self, x, y, angle, color, lightIntensity);
-        if (this.weaponEffectOwner is { } hero)
+        var hero = this.weaponEffectOwner;
+        if (hero != null)
         {
             this.RecordParticleEffect(hero, self, new HeroParticleEffect(HeroParticleEffectKind.BulletHit, x, y,
                 Color: color, Angle: angle, LightIntensity: lightIntensity));
@@ -252,7 +259,8 @@ internal sealed partial class LocalHeroActionRecorder
     private void Hook_Fx_bulletHitWall(Hook_Fx.orig_bulletHitWall orig, Fx self, double x, double y, int color)
     {
         orig(self, x, y, color);
-        if (this.weaponEffectOwner is { } hero)
+        var hero = this.weaponEffectOwner;
+        if (hero != null)
         {
             this.RecordParticleEffect(hero, self, new HeroParticleEffect(HeroParticleEffectKind.BulletHitWall, x, y,
                 Color: color));
@@ -262,7 +270,8 @@ internal sealed partial class LocalHeroActionRecorder
     private void Hook_Fx_shoot(Hook_Fx.orig_shoot orig, Fx self, double x, double y, double angle, int color)
     {
         orig(self, x, y, angle, color);
-        if (this.weaponEffectOwner is { } hero)
+        var hero = this.weaponEffectOwner;
+        if (hero != null)
         {
             this.RecordParticleEffect(hero, self, new HeroParticleEffect(HeroParticleEffectKind.Shoot, x, y,
                 Color: color, Angle: angle));
@@ -272,7 +281,8 @@ internal sealed partial class LocalHeroActionRecorder
     private void Hook_Fx_fireSparks(Hook_Fx.orig_fireSparks orig, Fx self, double x, double y, Ref<bool> top)
     {
         orig(self, x, y, top);
-        if (this.weaponEffectOwner is { } hero)
+        var hero = this.weaponEffectOwner;
+        if (hero != null)
         {
             this.RecordParticleEffect(hero, self, new HeroParticleEffect(HeroParticleEffectKind.FireSparks, x, y,
                 OnTop: top.IsNull ? null : top.Value));
@@ -282,7 +292,8 @@ internal sealed partial class LocalHeroActionRecorder
     private void Hook_Fx_electricHit(Hook_Fx.orig_electricHit orig, Fx self, double x, double y, int color)
     {
         orig(self, x, y, color);
-        if (this.weaponEffectOwner is { } hero)
+        var hero = this.weaponEffectOwner;
+        if (hero != null)
         {
             this.RecordParticleEffect(hero, self, new HeroParticleEffect(HeroParticleEffectKind.ElectricHit, x, y,
                 Color: color));
@@ -292,7 +303,8 @@ internal sealed partial class LocalHeroActionRecorder
     private void Hook_Fx_whipHit(Hook_Fx.orig_whipHit orig, Fx self, double x, double y, int color)
     {
         orig(self, x, y, color);
-        if (this.weaponEffectOwner is { } hero)
+        var hero = this.weaponEffectOwner;
+        if (hero != null)
         {
             this.RecordParticleEffect(hero, self, new HeroParticleEffect(HeroParticleEffectKind.WhipHit, x, y,
                 Color: color));
@@ -302,7 +314,8 @@ internal sealed partial class LocalHeroActionRecorder
     private void Hook_Fx_sparkBomb(Hook_Fx.orig_sparkBomb orig, Fx self, double x, double y, int color)
     {
         orig(self, x, y, color);
-        if (this.weaponEffectOwner is { } hero)
+        var hero = this.weaponEffectOwner;
+        if (hero != null)
         {
             this.RecordParticleEffect(hero, self, new HeroParticleEffect(HeroParticleEffectKind.SparkBomb, x, y,
                 Color: color));
@@ -312,7 +325,8 @@ internal sealed partial class LocalHeroActionRecorder
     private void Hook_Fx_radiusExplosion(Hook_Fx.orig_radiusExplosion orig, Fx self, double x, double y, double radius, int color, Ref<double> duration)
     {
         orig(self, x, y, radius, color, duration);
-        if (this.weaponEffectOwner is { } hero)
+        var hero = this.weaponEffectOwner;
+        if (hero != null)
         {
             this.RecordParticleEffect(hero, self, new HeroParticleEffect(HeroParticleEffectKind.RadiusExplosion, x, y,
                 Color: color, Radius: radius, Duration: duration.IsNull ? null : duration.Value));
@@ -322,7 +336,8 @@ internal sealed partial class LocalHeroActionRecorder
     private void Hook_Fx_dotsExplosion(Hook_Fx.orig_dotsExplosion orig, Fx self, double x, double y, double radius, int color)
     {
         orig(self, x, y, radius, color);
-        if (this.weaponEffectOwner is { } hero)
+        var hero = this.weaponEffectOwner;
+        if (hero != null)
         {
             this.RecordParticleEffect(hero, self, new HeroParticleEffect(HeroParticleEffectKind.DotsExplosion, x, y,
                 Color: color, Radius: radius));
@@ -332,7 +347,8 @@ internal sealed partial class LocalHeroActionRecorder
     private void Hook_Fx_frostExplosion(Hook_Fx.orig_frostExplosion orig, Fx self, double x, double y, int dir, double range, int color)
     {
         orig(self, x, y, dir, range, color);
-        if (this.weaponEffectOwner is { } hero)
+        var hero = this.weaponEffectOwner;
+        if (hero != null)
         {
             this.RecordParticleEffect(hero, self, new HeroParticleEffect(HeroParticleEffectKind.FrostExplosion, x, y,
                 Color: color, Direction: dir, Radius: range));
@@ -441,7 +457,8 @@ internal sealed partial class LocalHeroActionRecorder
     {
         var owner = emitter is Hero hero && ReferenceEquals(hero, this.weaponEffectOwner) ? hero
             : emitter is Bullet bullet ? this.FindBulletParticleOwner(bullet) : this.FindParticleEmitterOwner(emitter);
-        if (owner == null || emitter.lastTail is not { } previous)
+        var previous = owner == null ? null : emitter.lastTail;
+        if (owner == null || previous == null)
         {
             orig(self, emitter, color, alpha, thickness, duration, offX, offY);
             return;
@@ -468,7 +485,8 @@ internal sealed partial class LocalHeroActionRecorder
         double x2, double y2, int color, double alpha, double thickness, double? duration)
     {
         orig(self, x1, y1, x2, y2, color, alpha, thickness, duration);
-        if (this.weaponEffectOwner is { } hero)
+        var hero = this.weaponEffectOwner;
+        if (hero != null)
         {
             this.RecordParticleEffect(hero, self, new HeroParticleEffect(HeroParticleEffectKind.TailLine,
                 x1, y1, Color: color, Duration: duration, Trail: new HeroParticleTrail(x2, y2, alpha, thickness)));

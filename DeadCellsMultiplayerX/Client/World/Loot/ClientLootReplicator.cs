@@ -45,8 +45,13 @@ internal sealed partial class ClientLootReplicator
         {
             return false;
         }
-        if (MessagePackSerializer.Deserialize<LootSpawnData>(spawn.EntityData) is not { } data
-            || NativeLoot.Create(level, data) is not { } entity)
+        var data = MessagePackSerializer.Deserialize<LootSpawnData>(spawn.EntityData);
+        if (data == null)
+        {
+            return false;
+        }
+        var entity = NativeLoot.Create(level, data);
+        if (entity == null)
         {
             return false;
         }
@@ -85,7 +90,8 @@ internal sealed partial class ClientLootReplicator
                 continue;
             }
             var level = LevelUtils.ResolveLevel(GuestGameSession.Game, source.LevelId, source.SubLevelIndex);
-            if (level != null && NativeLoot.FindGoldNugget(level, source.Cx, source.Cy) is { } nugget)
+            var nugget = level == null ? null : NativeLoot.FindGoldNugget(level, source.Cx, source.Cy);
+            if (nugget != null)
             {
                 nugget.destroy();
                 this.removedGoldNuggets.Add(source);
@@ -94,7 +100,8 @@ internal sealed partial class ClientLootReplicator
         }
         foreach (var state in frame.Entities)
         {
-            if (state.Kind != EntityKind.Loot || state.Pos is not { } pos)
+            var pos = state.Pos;
+            if (state.Kind != EntityKind.Loot || pos == null)
             {
                 continue;
             }
@@ -148,7 +155,8 @@ internal sealed partial class ClientLootReplicator
 
     private bool TryPickUpNativeLoot(Hero hero, LootPickedUpData pickup)
     {
-        if (hero._level is not { } level
+        var level = hero._level;
+        if (level == null
             || this.store.Get(pickup.NetId) is not NativePickup { destroyed: false, initDone: true } loot
             || !ReferenceEquals(loot._level, level))
         {
@@ -211,7 +219,8 @@ internal sealed partial class ClientLootReplicator
 
     public void RequestGoldNugget(NativeGoldNugget nugget)
     {
-        if (GuestGameSession.Game?.hero is not { } hero || !NativeLoot.IsInPickupRange(nugget, hero))
+        var hero = GuestGameSession.Game?.hero;
+        if (hero == null || !NativeLoot.IsInPickupRange(nugget, hero))
         {
             return;
         }

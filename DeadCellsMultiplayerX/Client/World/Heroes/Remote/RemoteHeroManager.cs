@@ -187,7 +187,8 @@ internal sealed class RemoteHeroManager(
 
     public bool TryGetActionProxy(string guid, out RemoteHeroProxy proxy)
     {
-        if (this.TryGet(guid, out var hero) && hero.Proxy is { } current)
+        var current = this.TryGet(guid, out var hero) ? hero.Proxy : null;
+        if (current != null)
         {
             proxy = current;
             return true;

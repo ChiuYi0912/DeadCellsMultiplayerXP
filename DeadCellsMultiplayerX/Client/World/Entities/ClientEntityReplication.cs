@@ -200,8 +200,12 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IClient
 
     private bool TryRecreate(uint netId)
     {
-        if (this.disposed || this.clearing || this.Store.GetRecord(netId) is not { } record
-            || this.Store.GetByPointer(record.NativePointer) is Entity { destroyed: false })
+        if (this.disposed || this.clearing)
+        {
+            return false;
+        }
+        var record = this.Store.GetRecord(netId);
+        if (record == null || this.Store.GetByPointer(record.NativePointer) is Entity { destroyed: false })
         {
             return false;
         }
@@ -214,9 +218,10 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IClient
 
     private void Remove(uint netId, EntityDespawnReason reason)
     {
-        if (this.Store.Remove(netId) is { } removed)
+        var removed = this.Store.Remove(netId);
+        if (removed != null)
         {
-            this.Despawn(removed.Record, removed.Native, reason);
+            this.Despawn(removed.Value.Record, removed.Value.Native, reason);
         }
     }
 
