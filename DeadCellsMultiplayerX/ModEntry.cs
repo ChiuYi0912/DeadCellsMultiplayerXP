@@ -13,7 +13,6 @@ using ModCore.Utilities;
 #if DEBUG
 using dc.en;
 using HaxeProxy.Runtime;
-using Serilog;
 #endif
 
 internal sealed class ModEntry(ModInfo info) : ModBase(info), IOnAfterLoadingAssets, IOnGameExit, IDisposable

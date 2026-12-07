@@ -43,9 +43,10 @@ internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFra
         this.aggro = aggro;
         this.frames = frames;
         this.spawns = new SpawnSynchronizer(frames);
-        this.combat = new ServerHeroCombat(getTime);
+        this.combat = new ServerHeroCombat(getTime, aggro);
         this.messages = new ServerHeroMessages(this.actorState, heroes, this.spawns,
-            frames, this.combat, new ServerMobKillReports(entities, infectionRespawner), reportMobAttack, getTime, loot, itemDrops);
+            frames, this.combat, new ServerMobKillReports(entities, infectionRespawner, aggro),
+            reportMobAttack, getTime, loot, itemDrops);
         this.combat.RegisterHooks(this.hooks);
         new HeroAttackHooks(static target => target is not Hero, this.RunNativeHit).RegisterHooks(this.hooks);
         new HeroReplicaHooks(hero => heroes.TryGet(hero, out _)).RegisterHooks(this.hooks);
@@ -63,7 +64,7 @@ internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFra
             return null;
         }
 
-        return mob == null ? hero.CanBeMobTarget : ServerAggroManager.IsValidTarget(mob, hero);
+        return mob == null ? hero.CanBeMobTarget : this.aggro.IsValidTarget(mob, hero);
     }
 
     void IServerHeroHookHost.RunAsHero(Hero hero, Action original) => this.aggro.RunAsHero(hero, original);

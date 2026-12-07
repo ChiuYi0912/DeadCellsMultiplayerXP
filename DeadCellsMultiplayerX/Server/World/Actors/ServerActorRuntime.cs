@@ -24,14 +24,16 @@ internal sealed class ServerActorRuntime : Disposable
     public ServerActorRuntime(ServerHeroManager heroes, ClientFrameCollector frames, ServerEntityRegistry entities,
         Func<long> getTime, Func<int> getEpoch, ServerLootRuntime loot, ServerItemDropHandler itemDrops)
     {
-        var aggro = new ServerAggroManager(heroes, entities, () => Game.Class.ME);
+        var threat = new ServerMobThreat(heroes, entities, () => Game.Class.ME, getTime);
+        this.components.Add(threat);
+        var aggro = new ServerAggroManager(heroes, threat, () => Game.Class.ME);
         this.components.Add(aggro);
         this.mobs = new ServerMobRuntime(entities, getEpoch, getTime, heroes, aggro);
         this.heroes = new ServerHeroComponent(heroes, frames, entities, getTime, aggro, loot, itemDrops,
             this.mobs.RecordAttackResult, this.mobs.InfectionRespawner);
         this.components.Add(this.heroes);
         this.components.Add(this.mobs);
-        this.tickOrder = [this.heroes, aggro, this.mobs];
+        this.tickOrder = [this.heroes, threat, this.mobs];
     }
 
     public WorldFrameBuilder CreateFrameBuilder(ClientFrameCollector frames, EntityFrameBuilder entities,

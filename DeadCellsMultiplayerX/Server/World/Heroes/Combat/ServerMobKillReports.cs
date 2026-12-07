@@ -11,11 +11,13 @@ using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Combat;
 using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Death;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Server.World.Mobs;
+using DeadCellsMultiplayerX.Server.World.Mobs.Combat;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using Serilog;
 
 /// <summary>Applies reported hits and queues unresolved kills for Infection.</summary>
-internal sealed class ServerMobKillReports(ServerEntityRegistry entities, ServerMobInfectionRespawner respawner)
+internal sealed class ServerMobKillReports(ServerEntityRegistry entities, ServerMobInfectionRespawner respawner,
+    ServerAggroManager aggro)
 {
     private static readonly ILogger Logger = Log.ForContext<ServerMobKillReports>();
     private const int MaxActions = 4096;
@@ -132,7 +134,7 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
         try
         {
             game.curLevel = level;
-            ApplyDamage(mob, hero, attack.SourceItem, data);
+            aggro.MeasureMobDamage(mob, hero, () => ApplyDamage(mob, hero, attack.SourceItem, data));
         }
         finally
         {

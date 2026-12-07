@@ -62,7 +62,7 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
 
     private void RemoveMob(Mob mob, EntityDespawnReason reason)
     {
-        this.aggro.ForgetImpales(mob);
+        this.aggro.ForgetMob(mob);
         if (this.entities.TryGetNetId(mob, out var netId))
         {
             this.attacks.Remove(netId);

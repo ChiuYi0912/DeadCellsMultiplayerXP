@@ -12,37 +12,23 @@ using DeadCellsMultiplayerX.Server.World.Heroes;
 using DeadCellsMultiplayerX.Server.World.Mobs.Combat;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 
-/// <summary>
-/// 服务端 mob 修改器注册器。
-/// 负责构造上下文、执行 InitHook、完成依赖注入并维护生命周期
-/// </summary>
-internal sealed class ServerMobModifierRegistry
+internal sealed class ServerMobModifierRegistry(
+    ServerEntityRegistry entities,
+    Func<int> getEpoch, Func<long> getTime,
+    ServerHeroManager heroes,
+    ServerAggroManager aggro,
+    IServerMobAttackRouter attacks,
+    IServerMobEventOutbox events)
 {
-    private readonly ServerEntityRegistry entities;
-    private readonly Func<int> getEpoch;
-    private readonly Func<long> getTime;
-    private readonly ServerHeroManager heroes;
-    private readonly ServerAggroManager aggro;
-    private readonly IServerMobAttackRouter attacks;
-    private readonly IServerMobEventOutbox events;
+    private readonly ServerEntityRegistry entities = entities;
+    private readonly Func<int> getEpoch = getEpoch;
+    private readonly Func<long> getTime = getTime;
+    private readonly ServerHeroManager heroes = heroes;
+    private readonly ServerAggroManager aggro = aggro;
+    private readonly IServerMobAttackRouter attacks = attacks;
+    private readonly IServerMobEventOutbox events = events;
     private readonly MobModifierRegistry<ServerMobModifierContext> inner = new();
 
-    public ServerMobModifierRegistry(
-        ServerEntityRegistry entities,
-        Func<int> getEpoch, Func<long> getTime,
-        ServerHeroManager heroes,
-        ServerAggroManager aggro,
-        IServerMobAttackRouter attacks,
-        IServerMobEventOutbox events)
-    {
-        this.entities = entities;
-        this.getEpoch = getEpoch;
-        this.getTime = getTime;
-        this.heroes = heroes;
-        this.aggro = aggro;
-        this.attacks = attacks;
-        this.events = events;
-    }
 
     /// <summary>
     /// 注册一个服务端 mob 修改器工厂

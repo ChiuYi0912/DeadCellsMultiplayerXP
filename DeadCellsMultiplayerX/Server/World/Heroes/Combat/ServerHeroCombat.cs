@@ -14,10 +14,11 @@ using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
 using DeadCellsMultiplayerX.Engine.Adapters.Items;
 using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Combat;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using DeadCellsMultiplayerX.Server.World.Mobs.Combat;
 using HaxeProxy.Runtime;
 using ModCore.Utilities;
 
-internal sealed class ServerHeroCombat(Func<long> clock)
+internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggro)
 {
     private const int MAX_BOW_HOLD_FRAMES = 600;
     private const long BOW_TIMEOUT_MS = 12_000;
@@ -341,9 +342,14 @@ internal sealed class ServerHeroCombat(Func<long> clock)
 
     private void Hook_Entity_applyAttackResult(Hook_Entity.orig_applyAttackResult orig, Entity target, AttackData hit)
     {
-        if (target is not Mob mob || !NativeMobDamage.IsDirectHeroAttack(mob, hit))
+        if (target is not Mob mob)
         {
             orig(target, hit);
+            return;
+        }
+        if (!NativeMobDamage.IsDirectHeroAttack(mob, hit))
+        {
+            aggro.MeasureMobDamage(mob, hit.source, () => orig(target, hit));
             return;
         }
 
@@ -354,7 +360,7 @@ internal sealed class ServerHeroCombat(Func<long> clock)
         }
         if (action == null || clock() >= action.ExpiresAtMs || !ReferenceEquals(action.Actor.Hero, hit.source))
         {
-            orig(target, hit);
+            aggro.MeasureMobDamage(mob, hit.source, () => orig(target, hit));
             return;
         }
 

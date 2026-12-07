@@ -18,7 +18,7 @@ internal sealed class ServerMobAttackRouter(IServerMobEventOutbox events) : ISer
     private sealed class Attack(MobModifierEvent started)
     {
         public MobModifierEvent Started { get; } = started;
-        public Dictionary<string, int> PlayerHits { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, int> PlayerHits { get; } = [with(StringComparer.Ordinal)];
     }
 
     public void SubmitSkill(MobModifierEvent evt)
