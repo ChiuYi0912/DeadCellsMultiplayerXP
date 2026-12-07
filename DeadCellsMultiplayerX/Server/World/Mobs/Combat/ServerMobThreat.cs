@@ -578,7 +578,7 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
     private static bool IsInBossRoom(Mob mob, Entity target)
     {
         var room = GetBossRoom(mob);
-        return room == null || mob._level?.map?.getRoomAt(target.cx, target.cy)?.HashlinkPointer == room.HashlinkPointer;
+        return room == null || mob._level.map.getRoomAt(target.cx, target.cy)?.HashlinkPointer == room.HashlinkPointer;
     }
 
     private static dc.level.Room? GetBossRoom(Mob mob)

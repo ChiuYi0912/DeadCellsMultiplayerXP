@@ -4,7 +4,6 @@ using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using Hashlink.Proxy.Clousre;
 using ModCore.Utilities;
 using ModCore;
-using System.Diagnostics;
 using dc.tool;
 
 internal sealed class GuestSaveHookAdapter(IGuestSaveHookHost host)
@@ -39,18 +38,16 @@ internal sealed class GuestSaveHookAdapter(IGuestSaveHookHost host)
 
     private dc.haxe.io.Bytes Hook__File_getBytes(Hook__File.orig_getBytes orig, dc.String file)
     {
-        var fn = file.ToString();
-        if (fn.StartsWith("user", StringComparison.Ordinal))
+        var data = this.host.SaveData;
+        if (data == null || !string.Equals(file.ToString(),
+        Save.Class.fileName(null).ToString(), StringComparison.Ordinal))
         {
-            var data = this.host.SaveData;
-            Debug.Assert(data != null);
-
-            var bytes = dc.haxe.io.Bytes.Class.alloc(data.Length);
-            data.CopyTo(bytes.AsSpan());
-            return bytes;
+            return orig(file);
         }
 
-        return orig(file);
+        var bytes = dc.haxe.io.Bytes.Class.alloc(data.Length);
+        data.CopyTo(bytes.AsSpan());
+        return bytes;
     }
 
     private static bool? Hook__File_getSteamCloudStatus(HashlinkClosure _) => null;

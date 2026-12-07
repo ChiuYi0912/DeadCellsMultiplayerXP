@@ -10,6 +10,7 @@ using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Combat;
 using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Death;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using DeadCellsMultiplayerX.Engine.Utilities;
 using DeadCellsMultiplayerX.Server.World.Mobs;
 using DeadCellsMultiplayerX.Server.World.Mobs.Combat;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
@@ -29,6 +30,7 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
 
     private readonly Dictionary<(ServerHero Actor, int Generation, long ActionId), Attack> actions = [];
     private readonly Dictionary<(ServerHero Actor, int Generation, long ActionId, uint NetId), Report> reports = [];
+    private readonly Dictionary<uint, Level> pendingConfirmedReplacements = [];
 
     internal sealed class Attack(ServerHero actor, long clientTimeMs, long expiresAtMs)
     {
@@ -87,7 +89,7 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
         }
     }
 
-    private sealed record Report(Level Level, Attack? Attack, long HitAtMs, long ReceivedAtMs);
+    private sealed record Report(Level Level, Attack Attack, long HitAtMs, long ReceivedAtMs);
 
     public Attack? TrackAction(ServerHero actor, HeroCommandMessage command, long nowMs)
     {
@@ -200,12 +202,22 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
         {
             return false;
         }
-        if (!IsAlive(mob))
+        if (mob.destroyed || mob.onDieDone)
         {
             if (mob.onDieDone)
             {
                 entities.MarkDead(mob);
             }
+            return true;
+        }
+
+        if (!this.actions.TryGetValue((actor, command.HeroGeneration, command.ActionId), out var attack)
+            || nowMs >= attack.ExpiresAtMs)
+        {
+            return this.ConfirmUnassociatedKill(actor, level, mob, data.MobNetId, command.ActionId);
+        }
+        if (mob.life <= 0)
+        {
             return true;
         }
 
@@ -218,15 +230,70 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
         {
             return false;
         }
-        this.actions.TryGetValue((actor, command.HeroGeneration, command.ActionId), out var attack);
         this.reports.Add(key, new(level, attack, command.ClientTimeMs, nowMs));
         Logger.Information("Client mob kill pending: mob={MobNetId} action={ActionId} serverLife={Life} replay={ReplayResult}",
-            data.MobNetId, command.ActionId, mob.life, attack?.ReplayResult);
+            data.MobNetId, command.ActionId, mob.life, attack.ReplayResult);
+        return true;
+    }
+
+    private bool ConfirmUnassociatedKill(ServerHero actor, Level level, Mob mob, uint netId, long actionId)
+    {
+        var game = level.game;
+        if (game == null)
+        {
+            return false;
+        }
+
+        var hero = actor.Hero;
+        using var scope = HeroContextScope.Enter(game, hero.destroyed ? null : hero);
+        var previousLevel = game.curLevel;
+        entities.SuppressMobDrops(mob);
+        try
+        {
+            game.curLevel = level;
+            mob.life = 0;
+            MobDeathHooks.InvokeNativeDeath(mob);
+        }
+        finally
+        {
+            try
+            {
+                // Publish Killed before any fallback disposal can unregister the original.
+                entities.MarkDead(mob);
+                if (!mob.onDieDone && !mob.destroyed)
+                {
+                    mob.destroy();
+                }
+            }
+            finally
+            {
+                if (ReferenceEquals(game.curLevel, level))
+                {
+                    game.curLevel = previousLevel;
+                }
+                if (!respawner.Enqueue(netId, level, confirmedDeath: true))
+                {
+                    this.pendingConfirmedReplacements[netId] = level;
+                }
+                Logger.Debug("Client mob kill confirmed without a server attack: mob={MobNetId} action={ActionId}",
+                    netId, actionId);
+            }
+        }
         return true;
     }
 
     public void Tick(long nowMs)
     {
+        foreach (var (netId, level) in this.pendingConfirmedReplacements)
+        {
+            var game = level.game;
+            if (game == null || !LevelUtils.ContainsSubLevel(game, level)
+                || respawner.Enqueue(netId, level, confirmedDeath: true))
+            {
+                this.pendingConfirmedReplacements.Remove(netId);
+            }
+        }
+
         foreach (var (key, attack) in this.actions)
         {
             if (nowMs >= attack.ExpiresAtMs)
@@ -246,7 +313,7 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
 
             var elapsed = nowMs - report.ReceivedAtMs;
             if (elapsed < MinimumWaitMs || (elapsed < AttackTimeoutMs
-                && report.Attack?.HasSettled(report.HitAtMs, report.ReceivedAtMs, nowMs) != true))
+                && !report.Attack.HasSettled(report.HitAtMs, report.ReceivedAtMs, nowMs)))
             {
                 continue;
             }
@@ -266,5 +333,6 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
     {
         this.actions.Clear();
         this.reports.Clear();
+        this.pendingConfirmedReplacements.Clear();
     }
 }

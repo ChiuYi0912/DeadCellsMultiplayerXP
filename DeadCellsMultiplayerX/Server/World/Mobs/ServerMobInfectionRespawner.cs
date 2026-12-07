@@ -28,11 +28,11 @@ internal sealed class ServerMobInfectionRespawner(
     private sealed class ReplacementQueue
     {
         public readonly Queue<(uint NetId, Level Level)> Reports = [];
-        public readonly HashSet<uint> NetIds = [];
+        public readonly Dictionary<uint, bool> ConfirmedDeaths = [];
         public string? LastRecipient { get; set; }
         public long RetryAtMs { get; set; }
 
-        public void RemoveHead() => this.NetIds.Remove(this.Reports.Dequeue().NetId);
+        public void RemoveHead() => this.ConfirmedDeaths.Remove(this.Reports.Dequeue().NetId);
     }
 
     private sealed class SpawnAttempt(Level level, int cx, int cy)
@@ -60,7 +60,7 @@ internal sealed class ServerMobInfectionRespawner(
         );
     }
 
-    public bool Enqueue(uint netId, Level level)
+    public bool Enqueue(uint netId, Level level, bool confirmedDeath = false)
     {
         if (level.game?.infection is not { destroyed: false } infection)
         {
@@ -68,15 +68,19 @@ internal sealed class ServerMobInfectionRespawner(
         }
 
         var queue = this.queues.GetOrCreateValue(infection);
-        if (queue.NetIds.Contains(netId))
+        if (queue.ConfirmedDeaths.TryGetValue(netId, out var wasConfirmed))
         {
+            if (confirmedDeath && !wasConfirmed)
+            {
+                queue.ConfirmedDeaths[netId] = true;
+            }
             return true;
         }
         if (queue.Reports.Count >= MaxQueuedReplacements)
         {
             return false;
         }
-        queue.NetIds.Add(netId);
+        queue.ConfirmedDeaths.Add(netId, confirmedDeath);
         queue.Reports.Enqueue((netId, level));
         return true;
     }
@@ -99,14 +103,22 @@ internal sealed class ServerMobInfectionRespawner(
         }
         while (queue.Reports.TryPeek(out var report))
         {
-            if (!entities.TryGetMob(report.NetId, out var mob) || mob.destroyed || mob.onDieDone || mob.life <= 0
-                || !ReferenceEquals(mob._level, report.Level) || !LevelUtils.ContainsSubLevel(game, report.Level))
+            if (!LevelUtils.ContainsSubLevel(game, report.Level))
             {
                 queue.RemoveHead();
                 continue;
             }
 
-            if (!this.TryDistribute(infection, game, queue, report.NetId, mob))
+            Mob? original = null;
+            if (!queue.ConfirmedDeaths[report.NetId]
+                && (!entities.TryGetMob(report.NetId, out original) || original.destroyed || original.onDieDone
+                    || original.life <= 0 || !ReferenceEquals(original._level, report.Level)))
+            {
+                queue.RemoveHead();
+                continue;
+            }
+
+            if (!this.TryDistribute(infection, game, queue, report.NetId, original))
             {
                 queue.RetryAtMs = now + RetryMs;
             }
@@ -114,7 +126,7 @@ internal sealed class ServerMobInfectionRespawner(
         }
     }
 
-    private bool TryDistribute(Infection infection, Game game, ReplacementQueue queue, uint netId, Mob mob)
+    private bool TryDistribute(Infection infection, Game game, ReplacementQueue queue, uint netId, Mob? original)
     {
         var rule = FindSpawnRule(infection);
         if (rule == null)
@@ -130,7 +142,7 @@ internal sealed class ServerMobInfectionRespawner(
             .ToArray();
         foreach (var recipient in recipients)
         {
-            if (recipient.IsAlive && this.TryReplace(rule, game, recipient, netId, mob))
+            if (recipient.IsAlive && this.TrySpawnReplacement(rule, game, recipient, netId, original))
             {
                 queue.LastRecipient = recipient.OwnerGuid;
                 queue.RemoveHead();
@@ -140,7 +152,7 @@ internal sealed class ServerMobInfectionRespawner(
         return false;
     }
 
-    private bool TryReplace(MoreMobs rule, Game game, ServerHero recipient, uint oldNetId, Mob original)
+    private bool TrySpawnReplacement(MoreMobs rule, Game game, ServerHero recipient, uint oldNetId, Mob? original)
     {
         var target = recipient.Hero;
         var level = target._level;
@@ -177,20 +189,30 @@ internal sealed class ServerMobInfectionRespawner(
             }
 
             if (attempt.Mob is not { destroyed: false, life: > 0 } replacement || attempt.Descriptor == null
-                || !ReferenceEquals(replacement._level, level) || !entities.TryGetMob(oldNetId, out var current)
-                || !ReferenceEquals(current, original) || original.destroyed || original.onDieDone || original.life <= 0)
+                || !ReferenceEquals(replacement._level, level))
+            {
+                return false;
+            }
+            if (original != null && (!entities.TryGetMob(oldNetId, out var current) || !ReferenceEquals(current, original)
+                || original.destroyed || original.onDieDone || original.life <= 0))
             {
                 return false;
             }
 
             var newNetId = entities.Register(replacement, attempt.Descriptor, level);
-            original.destroy();
-            if (!original.destroyed)
+            if (original != null)
             {
-                return false;
+                original.destroy();
+                if (!original.destroyed)
+                {
+                    return false;
+                }
             }
             committed = true;
-            removeMob(original, EntityDespawnReason.Replaced);
+            if (original != null)
+            {
+                removeMob(original, EntityDespawnReason.Replaced);
+            }
             Logger.Information("Infection replaced mob {OldNetId} with {NewNetId} near client {OwnerGuid}",
                 oldNetId, newNetId, recipient.OwnerGuid);
             return true;
