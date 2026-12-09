@@ -14,6 +14,7 @@ using DeadCellsMultiplayerX.Server.World.Heroes.Combat;
 using DeadCellsMultiplayerX.Server.World.Heroes.Hooks;
 using DeadCellsMultiplayerX.Server.World.Heroes.Replication;
 using DeadCellsMultiplayerX.Server.World.Items;
+using DeadCellsMultiplayerX.Server.World.Doors;
 using DeadCellsMultiplayerX.Server.World.Loot;
 using DeadCellsMultiplayerX.Server.World.Mobs;
 using DeadCellsMultiplayerX.Server.World.Mobs.Combat;
@@ -36,7 +37,7 @@ internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFra
     private readonly Queue<(string Guid, HeroCommandMessage[] Commands, long? LoadoutFrame, TaskCompletionSource<bool> Completion)> pending = [];
 
     public ServerHeroComponent(ServerHeroManager heroes, ClientFrameCollector frames, ServerEntityRegistry entities,
-        Func<long> getTime, ServerAggroManager aggro, ServerLootRuntime loot, ServerItemDropHandler itemDrops,
+        Func<long> getTime, ServerAggroManager aggro, ServerLootRuntime loot, ServerItemDropHandler itemDrops, ServerDoorEntityHandler doors,
         Func<ServerHero, MobAttackResultData, bool> reportMobAttack, ServerMobInfectionRespawner infectionRespawner)
     {
         this.heroes = heroes;
@@ -46,7 +47,7 @@ internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFra
         this.combat = new ServerHeroCombat(getTime, aggro);
         this.messages = new ServerHeroMessages(this.actorState, heroes, this.spawns,
             frames, this.combat, new ServerMobKillReports(entities, infectionRespawner, aggro),
-            reportMobAttack, getTime, loot, itemDrops);
+            reportMobAttack, getTime, loot, itemDrops, doors);
         this.combat.RegisterHooks(this.hooks);
         new HeroAttackHooks(static target => target is not Hero, this.RunNativeHit).RegisterHooks(this.hooks);
         new HeroReplicaHooks(hero => heroes.TryGet(hero, out _)).RegisterHooks(this.hooks);

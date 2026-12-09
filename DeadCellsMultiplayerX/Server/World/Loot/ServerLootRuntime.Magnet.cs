@@ -134,6 +134,19 @@ internal sealed partial class ServerLootRuntime
             return;
         }
 
+        if (NativeLoot.IsDoorKey(loot))
+        {
+            var closest = this.candidates.MinBy(actor =>
+            {
+                var hero = actor.Hero;
+                var dx = loot.cx + loot.xr - hero.cx - hero.xr;
+                var dy = loot.cy + loot.yr - hero.cy - hero.yr;
+                return (dx * dx) + (dy * dy);
+            });
+            AssignMagnet(loot, state, closest!);
+            return;
+        }
+
         var kind = state.Spawn.Kind;
         var firstRemainder = this.nextRemainder.GetValueOrDefault(kind) % count;
         if (count == 1 || !state.MaySplit || state.Spawn.Amount <= 1)
@@ -217,7 +230,7 @@ internal sealed partial class ServerLootRuntime
     }
 
     private ServerLootState? FindLootState(NativePickup loot)
-        => NativeLoot.IsResource(loot) && this.entities.TryGetNetId(loot, out var netId) && this.entities.TryGet(netId, out var entry)
+        => this.entities.TryGetNetId(loot, out var netId) && this.entities.TryGet(netId, out var entry) && NativeLoot.IsResource(loot)
             ? entry.Descriptor as ServerLootState
             : null;
 
@@ -246,6 +259,10 @@ internal sealed partial class ServerLootRuntime
         this.hooks.Subscribe(
             () => Hook_GenericCell.pickUp += this.Hook_GenericCell_pickUp,
             () => Hook_GenericCell.pickUp -= this.Hook_GenericCell_pickUp
+        );
+        this.hooks.Subscribe(
+            () => Hook_PreciousItem.pickUp += this.Hook_PreciousItem_pickUp,
+            () => Hook_PreciousItem.pickUp -= this.Hook_PreciousItem_pickUp
         );
     }
 
@@ -325,17 +342,34 @@ internal sealed partial class ServerLootRuntime
 
     private void Hook_GenericCell_pickUp(Hook_GenericCell.orig_pickUp orig, GenericCell self, Hero hero)
     {
-        var state = this.FindLootState(self);
-        var commit = this.committingNativePickup;
-        if (state == null || (commit.HasValue && ReferenceEquals(commit.Value.Loot, self) && ReferenceEquals(commit.Value.Hero, hero)))
+        if (this.AcceptNativePickup(self, hero))
         {
             orig(self, hero);
-            return;
+        }
+    }
+
+    private void Hook_PreciousItem_pickUp(Hook_PreciousItem.orig_pickUp orig, PreciousItem self, Hero hero)
+    {
+        this.RegisterDoorKey(self);
+        if (this.AcceptNativePickup(self, hero))
+        {
+            orig(self, hero);
+        }
+    }
+
+    private bool AcceptNativePickup(NativePickup loot, Hero hero)
+    {
+        var state = this.FindLootState(loot);
+        var commit = this.committingNativePickup;
+        if (state == null || (commit.HasValue && ReferenceEquals(commit.Value.Loot, loot) && ReferenceEquals(commit.Value.Hero, hero)))
+        {
+            return true;
         }
         var assignment = state.Assignment;
         if (assignment != null && ReferenceEquals(assignment.Body, hero))
         {
             assignment.Arrived = true;
         }
+        return false;
     }
 }

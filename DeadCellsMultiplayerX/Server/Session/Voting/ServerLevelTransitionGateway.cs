@@ -1,8 +1,6 @@
 namespace DeadCellsMultiplayerX.Server.Session.Voting;
 
 using DeadCellsMultiplayerX.Contracts.Levels;
-using DeadCellsMultiplayerX.Contracts.Lobby;
-using DeadCellsMultiplayerX.Server.World;
 using Microsoft.VisualStudio.Threading;
 using Serilog;
 

@@ -5,6 +5,7 @@ using dc.pr;
 using DeadCellsMultiplayerX.Contracts.Levels;
 using DeadCellsMultiplayerX.Server.Session;
 using DeadCellsMultiplayerX.Server.World;
+using DeadCellsMultiplayerX.Server.World.Doors;
 using DeadCellsMultiplayerX.Server.World.Heroes;
 using Microsoft.VisualStudio.Threading;
 using Serilog;
@@ -21,6 +22,7 @@ internal sealed class WorldCoordinator : IDisposable, System.IAsyncDisposable
     private readonly ILogger logger = Log.ForContext<WorldCoordinator>();
     private readonly CancellationTokenSource lifetime;
     private readonly CancellationToken token;
+    private readonly ServerDoorKeys doorKeys = new();
     private readonly TaskCompletionSource saveAvailable = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task? initialLoadTask;
     private Task? transitionTask;
@@ -157,7 +159,7 @@ internal sealed class WorldCoordinator : IDisposable, System.IAsyncDisposable
         var clients = this.session.ConnectedGuests.Where(client => !client.IsDisposed).ToArray();
         var clientIds = clients.Select(client => client.ConnectionGuid).ToArray();
         var heroes = new ServerHeroManager(clientIds, clientIds.Length);
-        this.CurrentWorld = new(() => this.session.CurrentTimeStamp, ++this.Epoch, heroes);
+        this.CurrentWorld = new(() => this.session.CurrentTimeStamp, ++this.Epoch, heroes, this.doorKeys);
         foreach (var guest in clients)
         {
             this.CurrentWorld.AddGuest(guest.ConnectionGuid, guest.RequestClientFrames);

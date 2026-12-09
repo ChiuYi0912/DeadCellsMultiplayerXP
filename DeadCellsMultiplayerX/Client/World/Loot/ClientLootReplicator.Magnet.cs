@@ -157,6 +157,10 @@ internal sealed partial class ClientLootReplicator
             () => Hook_GenericCell.pickUp += this.Hook_GenericCell_pickUp,
             () => Hook_GenericCell.pickUp -= this.Hook_GenericCell_pickUp
         );
+        this.hooks.Subscribe(
+            () => Hook_PreciousItem.pickUp += this.Hook_PreciousItem_pickUp,
+            () => Hook_PreciousItem.pickUp -= this.Hook_PreciousItem_pickUp
+        );
     }
 
     private bool Hook_Loot_canBePickedUpBy(Hook_Loot.orig_canBePickedUpBy orig, NativePickup self, Entity other)
@@ -197,15 +201,32 @@ internal sealed partial class ClientLootReplicator
 
     private void Hook_GenericCell_pickUp(Hook_GenericCell.orig_pickUp orig, GenericCell self, Hero hero)
     {
-        if (!this.TryGetLoot(self, out _))
+        if (this.AcceptNativePickup(self, hero))
         {
             orig(self, hero);
         }
-        else if (this.confirmedCellPickup == (self.HashlinkPointer, hero.HashlinkPointer))
+    }
+
+    private void Hook_PreciousItem_pickUp(Hook_PreciousItem.orig_pickUp orig, PreciousItem self, Hero hero)
+    {
+        if ((!NativeLoot.IsDoorKey(self) || this.TryGetLoot(self, out _)) && this.AcceptNativePickup(self, hero))
         {
-            this.confirmedCellPickup = null;
             orig(self, hero);
         }
+    }
+
+    private bool AcceptNativePickup(NativePickup loot, Hero hero)
+    {
+        if (!this.TryGetLoot(loot, out _))
+        {
+            return true;
+        }
+        if (this.confirmedPickup != (loot.HashlinkPointer, hero.HashlinkPointer))
+        {
+            return false;
+        }
+        this.confirmedPickup = null;
+        return true;
     }
 
     private bool IsLocalTarget(uint netId, Entity? target)

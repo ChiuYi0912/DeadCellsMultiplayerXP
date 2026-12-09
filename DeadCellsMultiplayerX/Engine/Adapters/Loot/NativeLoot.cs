@@ -22,7 +22,11 @@ internal static class NativeLoot
 
     public static bool IsResource(Entity entity)
         => entity is GoldOre or Gem
-            || (entity is GenericCell && entity.GetType() == typeof(GenericCell));
+            || (entity is GenericCell && entity.GetType() == typeof(GenericCell))
+            || IsDoorKey(entity);
+
+    public static bool IsDoorKey(Entity entity)
+        => entity is PreciousItem key && key.item?.hasTag("Key".AsHaxeString()) == true;
 
     public static LootSpawnData? Describe(Entity entity)
     {

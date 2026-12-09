@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using dc;
 using dc.en;
 using dc.en.loot;
+using dc.tool;
 using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Client.World.Entities;
 using DeadCellsMultiplayerX.Client.World.Frames;
@@ -15,6 +16,7 @@ using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using HaxeProxy.Runtime;
 using MessagePack;
+using ModCore.Utilities;
 using NativePickup = dc.en.Loot;
 using NativeGoldNugget = dc.en.inter.GoldNugget;
 
@@ -29,7 +31,7 @@ internal sealed partial class ClientLootReplicator
     private readonly WorldFrameHistory history = history;
     private readonly HashSet<GoldNuggetPosition> removedGoldNuggets = [];
     private readonly Dictionary<GoldNuggetPosition, long> nextGoldRequest = [];
-    private (nint Cell, nint Hero)? confirmedCellPickup;
+    private (nint Loot, nint Hero)? confirmedPickup;
     private int awardEpoch = -1;
     public long AppliedAward { get; private set; }
 
@@ -163,6 +165,12 @@ internal sealed partial class ClientLootReplicator
             return false;
         }
 
+        if (loot is PreciousItem && pickup.KeyDelta > 0)
+        {
+            this.PlayConfirmedPickup(loot, hero);
+            return true;
+        }
+
         var isCell = pickup.Gold <= 0 && pickup.Cells > 0;
         var isCombo = pickup.Gold <= 0 && !isCell;
         var amount = isCell ? pickup.Cells : isCombo ? pickup.ComboGold : pickup.Gold;
@@ -188,14 +196,22 @@ internal sealed partial class ClientLootReplicator
                 return false;
         }
 
-        var previousCellPickup = this.confirmedCellPickup;
-        this.confirmedCellPickup = isCell ? (loot.HashlinkPointer, hero.HashlinkPointer) : null;
-
-        loot.pickUp(hero);
-
-        this.confirmedCellPickup = previousCellPickup;
-
+        this.PlayConfirmedPickup(loot, hero);
         return true;
+    }
+
+    private void PlayConfirmedPickup(NativePickup loot, Hero hero)
+    {
+        var previous = this.confirmedPickup;
+        this.confirmedPickup = (loot.HashlinkPointer, hero.HashlinkPointer);
+        try
+        {
+            loot.pickUp(hero);
+        }
+        finally
+        {
+            this.confirmedPickup = previous;
+        }
     }
 
     private static void GrantLootFromReceipt(Hero hero, LootPickedUpData pickup)
@@ -211,6 +227,15 @@ internal sealed partial class ClientLootReplicator
         else if (pickup.ComboGold > 0)
         {
             hero.addGoldCombo(pickup.ComboGold);
+        }
+        if (pickup.KeyId != null && pickup.KeyDelta > 0)
+        {
+            var key = pickup.KeyId.AsHaxeString();
+            for (var count = 0; count < pickup.KeyDelta; count++)
+            {
+                hero.inventory.add(InventItem.Class.fromItem(key, null));
+            }
+            hero.hudUpdateKeyStock();
         }
     }
 

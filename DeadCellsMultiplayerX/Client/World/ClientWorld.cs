@@ -4,6 +4,7 @@ using dc.en;
 using dc.pr;
 using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Client.UI.DebugTools;
+using DeadCellsMultiplayerX.Client.World.Doors;
 using DeadCellsMultiplayerX.Client.World.Entities;
 using DeadCellsMultiplayerX.Client.World.Frames;
 using DeadCellsMultiplayerX.Client.World.Heroes.Local;
@@ -40,6 +41,7 @@ internal sealed class ClientWorld : Disposable
     private readonly ClientMobReplicator remoteMobs;
     private readonly ClientLootReplicator loot;
     private readonly ClientItemDropReplicator itemDrops;
+    private readonly ClientDoorReplicator doors;
 
     private readonly LocalHeroTracker localHeroTracker;
     private readonly HeroActionReplay actionReplay;
@@ -51,6 +53,7 @@ internal sealed class ClientWorld : Disposable
         this.entityStore = new ClientEntityStore();
         this.loot = new ClientLootReplicator(session, this.entityStore, this.frameReceiver.History);
         this.itemDrops = new ClientItemDropReplicator(session, this.entityStore);
+        this.doors = new ClientDoorReplicator(session, this.entityStore);
 
         this.localHeroTracker = new LocalHeroTracker(session.CanRepairHeroTargetability);
         this.remoteHeroes = new RemoteHeroManager(
@@ -74,6 +77,7 @@ internal sealed class ClientWorld : Disposable
         this.entityReplication.RegisterHandler(this.remoteMobs);
         this.entityReplication.RegisterHandler(this.loot);
         this.entityReplication.RegisterHandler(this.itemDrops);
+        this.entityReplication.RegisterHandler(this.doors);
         this.entityReplication.RegisterHandler(new ClientHeroCombatVisuals(localGuid, this.frameReceiver.History, this.entityStore));
         this.entityReplication.DebugLabels.Register(new MobDebugTextProvider(session));
 
@@ -161,6 +165,7 @@ internal sealed class ClientWorld : Disposable
         this.started = true;
         this.loot.Start();
         this.itemDrops.Start();
+        this.doors.Start();
         this.frameReceiver.Start();
     }
 
@@ -381,6 +386,7 @@ internal sealed class ClientWorld : Disposable
         }
         this.DisposeSafely(this.entityReplication, "entity replication");
         this.DisposeSafely(this.itemDrops, "item drop hooks");
+        this.DisposeSafely(this.doors, "door trigger hook");
         this.DisposeSafely(this.loot, "loot hooks");
         this.DisposeSafely(this.areaAffects, "area affects");
         this.DisposeSafely(this.remoteHeroes, "remote heroes");

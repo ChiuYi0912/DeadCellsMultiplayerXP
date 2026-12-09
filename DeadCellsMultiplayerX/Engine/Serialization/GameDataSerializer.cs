@@ -1,6 +1,7 @@
 namespace DeadCellsMultiplayerX.Engine.Serialization;
 
 using System.Buffers;
+using dc.en.inter;
 using dc.level;
 using dc.tool;
 using DeadCellsMultiplayerX.Engine.Serialization.Data;
@@ -19,6 +20,7 @@ public static class GameDataSerializer
                         new H3DTextureFormatter(),
                         new HxbitMessagePackFormatter<Mob>(Mob.Class,Mob.Class.__clid),
                         new HxbitMessagePackFormatter<InventItem>(InventItem.Class, InventItem.Class.__clid),
+                        new HxbitMessagePackFormatter<Door>(),
                     ],
                     [
                         ContractlessStandardResolver.Instance,

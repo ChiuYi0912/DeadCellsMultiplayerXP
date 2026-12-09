@@ -6,10 +6,6 @@ using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using HaxeProxy.Runtime;
 
-/// <summary>
-/// Owns entity lifetimes: spawn, retry, native replacement, reconciliation and cleanup.
-/// Kind handlers supply native behavior; the store only maintains indexes.
-/// </summary>
 internal sealed class ClientEntityReplication(ClientEntityStore store) : IClientWorldComponent
 {
     private readonly Dictionary<EntityKind, IClientEntityKindHandler> handlers = [];
@@ -253,7 +249,7 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IClient
         var authoritative = entities.Where(entity => entity != null).Select(entity => entity.NetId).ToHashSet();
 
         foreach (var record in this.Store.Records.Where(record => (record.Created
-            || record.Kind is EntityKind.Loot or EntityKind.ItemDrop or EntityKind.HeroCombatVisual)
+            || record.Kind is EntityKind.Loot or EntityKind.ItemDrop or EntityKind.HeroCombatVisual or EntityKind.Door)
             && !authoritative.Contains(record.NetId)).ToArray())
         {
             if (!this.IsActive(current))

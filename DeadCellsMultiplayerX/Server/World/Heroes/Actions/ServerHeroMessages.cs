@@ -13,6 +13,7 @@ using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using DeadCellsMultiplayerX.Networking.HeroMessages;
+using DeadCellsMultiplayerX.Server.World.Doors;
 using DeadCellsMultiplayerX.Server.World.Heroes.Combat;
 using DeadCellsMultiplayerX.Server.World.Heroes.Replication;
 using DeadCellsMultiplayerX.Server.World.Items;
@@ -40,7 +41,7 @@ internal sealed class ServerHeroMessages : IDisposable
 
     public ServerHeroMessages(ServerActorState actors, ServerHeroManager heroes, SpawnSynchronizer spawns,
         ClientFrameCollector frames, ServerHeroCombat combat, ServerMobKillReports mobKills, Func<ServerHero, MobAttackResultData, bool> reportMobAttack,
-        Func<long> clock, ServerLootRuntime loot, ServerItemDropHandler itemDrops)
+        Func<long> clock, ServerLootRuntime loot, ServerItemDropHandler itemDrops, ServerDoorEntityHandler doors)
     {
         this.actors = actors;
         this.heroes = heroes;
@@ -65,6 +66,7 @@ internal sealed class ServerHeroMessages : IDisposable
         this.receiver.Bind<MobDamageReportData>(this.ReportMobDamage);
         this.receiver.Bind<ItemDropPickupData>(this.PickUpItemDrop);
         this.receiver.Bind<GoldNuggetRequestData>(this.BreakGoldNugget);
+        this.receiver.Bind<DoorStateReportData>((context, data) => new ExecutionResult(doors.ApplyReport(context.Actor, context.Level, data)));
         this.receiver.Seal();
     }
 

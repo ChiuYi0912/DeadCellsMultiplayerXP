@@ -407,7 +407,7 @@ internal sealed partial class LocalHeroActionRecorder(GuestGameSession session) 
         PlayerLoadout? requiredLoadout = null) where TData : class
         => this.RecordCommand(hero, data, out _, actionId, pose, requiredLoadout);
 
-    private bool RecordCommand<TData>(Hero hero, TData data, out long commandId, long actionId = 0,
+    internal bool RecordCommand<TData>(Hero hero, TData data, out long commandId, long actionId = 0,
         HeroExecutionState? pose = null, PlayerLoadout? requiredLoadout = null) where TData : class
     {
         commandId = 0;

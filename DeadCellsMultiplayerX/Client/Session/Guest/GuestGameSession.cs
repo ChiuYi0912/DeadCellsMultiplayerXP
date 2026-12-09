@@ -647,6 +647,9 @@ internal sealed partial class GuestGameSession
     internal bool RecordHeroCommand<TData>(Hero hero, TData data) where TData : class
         => this.localActions.RecordCommand(hero, data);
 
+    internal bool RecordHeroCommand<TData>(Hero hero, TData data, out long commandId) where TData : class
+        => this.localActions.RecordCommand(hero, data, out commandId);
+
     internal bool IsLocalHero(Hero? hero) => hero != null && this.localActions.IsLocalHero(hero);
     internal Hero? LocalHero => this.localActions.LocalHero;
 

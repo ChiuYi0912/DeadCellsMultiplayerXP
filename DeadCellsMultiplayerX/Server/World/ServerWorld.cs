@@ -3,6 +3,7 @@ namespace DeadCellsMultiplayerX.Server.World;
 using DeadCellsMultiplayerX.Contracts.Loot;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Server.World.Actors;
+using DeadCellsMultiplayerX.Server.World.Doors;
 using DeadCellsMultiplayerX.Server.World.Heroes;
 using DeadCellsMultiplayerX.Server.World.Heroes.Replication;
 using DeadCellsMultiplayerX.Server.World.Items;
@@ -24,6 +25,7 @@ internal sealed class ServerWorld : IDisposable
     private readonly ServerMobEntityHandler mobEntities;
     private readonly ServerLootRuntime loot;
     private readonly ServerItemDropHandler itemDrops;
+    private readonly ServerDoorEntityHandler doors;
     private readonly ServerHeroCombatVisuals combatVisuals;
 
     public bool IsDisposed { get; private set; }
@@ -38,7 +40,7 @@ internal sealed class ServerWorld : IDisposable
     /// <summary>供世界初始化和成员变更使用；由 Actor 的 Hero 组件负责销毁。</summary>
     public ServerHeroManager Heroes { get; }
 
-    public ServerWorld(Func<long> getTime, int epoch, ServerHeroManager heroes)
+    public ServerWorld(Func<long> getTime, int epoch, ServerHeroManager heroes, ServerDoorKeys doorKeys)
     {
         this.getTime = getTime;
         this.Epoch = epoch;
@@ -50,7 +52,9 @@ internal sealed class ServerWorld : IDisposable
         this.mobEntities = new(getTime);
         entityHandlers.Register(this.mobEntities);
         entityHandlers.Register(new ServerLootEntityHandler());
-        this.loot = new ServerLootRuntime(this.Entities);
+        this.loot = new ServerLootRuntime(this.Entities, doorKeys);
+        this.doors = new ServerDoorEntityHandler(this.Entities, doorKeys, this.loot, this.Heroes);
+        entityHandlers.Register(this.doors);
         this.itemDrops = new ServerItemDropHandler(this.Entities);
         entityHandlers.Register(this.itemDrops);
         this.combatVisuals = new(this.Entities);
@@ -59,13 +63,14 @@ internal sealed class ServerWorld : IDisposable
         this.itemDrops.RegisterHooks();
         this.EntityBuilder = new(this.Entities, entityHandlers);
         this.Actors = new(this.Heroes, this.ClientFrames, this.Entities,
-            getTime, () => this.ClientFrames.Epoch, this.loot, this.itemDrops);
+            getTime, () => this.ClientFrames.Epoch, this.loot, this.itemDrops, this.doors);
         this.Frames = this.Actors.CreateFrameBuilder(this.ClientFrames, this.EntityBuilder, this.AreaAffects,
             this.loot.CollectPendingAwards, this.loot.CollectBrokenGoldNuggets, this.itemDrops.CollectPendingAwards);
         // Initialize before native creation registers entities and attaches modifiers.
         this.Frames.BeginEpoch(epoch);
         this.Actors.BeginEpoch(epoch);
         this.mobEntities.RegisterHooks();
+        this.doors.Start();
     }
 
     public void AddGuest(string guid, Func<ClientFrameRangeRequest, Task<ClientFrameBundle>> requestFrames)
@@ -92,6 +97,7 @@ internal sealed class ServerWorld : IDisposable
         }
         this.itemDrops.RegisterReadyDrops();
         var now = this.getTime();
+        this.doors.ScanLevels(dc.pr.Game.Class.ME, now);
         this.ClientFrames.Tick(now);
         this.combatVisuals.Sweep(now);
         this.Actors.Tick(now);
@@ -116,6 +122,7 @@ internal sealed class ServerWorld : IDisposable
     {
         this.VerifyActive();
         this.itemDrops.RegisterReadyDrops();
+        this.doors.ScanLevels(dc.pr.Game.Class.ME, this.getTime());
         this.IsRunning = true;
     }
 
@@ -177,6 +184,7 @@ internal sealed class ServerWorld : IDisposable
         this.Cleanup(this.mobEntities.Dispose, "mob animation capture");
         this.ClientFrames.HeroFrameDelivered -= this.combatVisuals.Receive;
         this.Cleanup(this.itemDrops.Dispose, "item drops");
+        this.Cleanup(this.doors.Dispose, "door trigger hook");
         this.Cleanup(this.loot.Dispose, "loot");
         this.Cleanup(this.Frames.Clear, "world frame history");
         this.Cleanup(this.ClientFrames.Clear, "client frames");

@@ -14,6 +14,7 @@ using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Death;
 using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using DeadCellsMultiplayerX.Engine.Utilities;
 using DeadCellsMultiplayerX.Foundation.Lifecycle;
+using DeadCellsMultiplayerX.Server.World.Doors;
 using DeadCellsMultiplayerX.Server.World.Heroes;
 using DeadCellsMultiplayerX.Server.World.Replication;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
@@ -23,15 +24,17 @@ using NativePickup = dc.en.Loot;
 internal sealed partial class ServerLootRuntime : ScopedEventReceiver, IOnMobDying, IOnExtendedMobDropCapture
 {
     private readonly ServerEntityRegistry entities;
+    private readonly ServerDoorKeys doorKeys;
     private readonly HookGroup hooks = new();
     private readonly NativeDropCapture<Entity> capture = new(static entity => entity is NativePickup or ItemDrop);
     private readonly HashSet<uint> claiming = [];
     private readonly PickupAwardLedger<LootPickedUpData> awards = new();
     private List<GoldNuggetPosition> brokenGoldNuggets = [];
 
-    public ServerLootRuntime(ServerEntityRegistry entities)
+    public ServerLootRuntime(ServerEntityRegistry entities, ServerDoorKeys doorKeys)
     {
         this.entities = entities;
+        this.doorKeys = doorKeys;
         this.hooks.Subscribe(
             () => Hook_Level.updatedDelayedLoots += this.Hook_Level_updatedDelayedLoots,
             () => Hook_Level.updatedDelayedLoots -= this.Hook_Level_updatedDelayedLoots
@@ -79,6 +82,10 @@ internal sealed partial class ServerLootRuntime : ScopedEventReceiver, IOnMobDyi
         {
             return HeroRejection.NotReady;
         }
+        if (reward.KeyId != null && reward.KeyDelta > 0)
+        {
+            this.doorKeys.Grant(actor.OwnerGuid, reward.KeyId, reward.KeyDelta);
+        }
         this.awards.Record(actor.OwnerGuid, reward);
         this.UnregisterLoot(loot, netId, EntityDespawnReason.PickedUp);
         if (!loot.destroyed)
@@ -92,6 +99,8 @@ internal sealed partial class ServerLootRuntime : ScopedEventReceiver, IOnMobDyi
     {
         var beforeGold = game.data.money;
         var beforeCells = hero.cells;
+        var key = NativeLoot.IsDoorKey(loot) && loot is PreciousItem precious ? precious.item.getItemKind() : null;
+        var beforeKeys = key == null ? 0 : hero.inventory.countItemKind(key);
         if (loot is GenericCell)
         {
             loot.magnetedTo = hero;
@@ -103,6 +112,11 @@ internal sealed partial class ServerLootRuntime : ScopedEventReceiver, IOnMobDyi
         reward.Gold = game.data.money - beforeGold;
         reward.Cells = hero.cells - beforeCells;
         reward.ComboGold = data.Combo ? data.Amount : 0;
+        if (key != null)
+        {
+            reward.KeyId = key.ToString();
+            reward.KeyDelta = hero.inventory.countItemKind(key) - beforeKeys;
+        }
     }
 
     private readonly struct PickupClaim(ServerLootRuntime owner, uint netId) : IDisposable
@@ -117,6 +131,14 @@ internal sealed partial class ServerLootRuntime : ScopedEventReceiver, IOnMobDyi
     }
 
     public List<PickupAward<LootPickedUpData>> CollectPendingAwards() => this.awards.Collect();
+
+    public void RegisterDoorKey(PreciousItem item)
+    {
+        if (!this.entities.TryGetNetId(item, out _) && NativeLoot.IsDoorKey(item))
+        {
+            this.TrackNativeDrop(item);
+        }
+    }
 
     public List<GoldNuggetPosition> CollectBrokenGoldNuggets() => this.brokenGoldNuggets;
 

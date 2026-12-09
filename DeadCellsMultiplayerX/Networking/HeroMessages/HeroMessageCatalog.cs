@@ -65,6 +65,8 @@ internal sealed class HeroMessageCatalog
         catalog.Register<ItemDropPickupData>(HeroMessageIds.ItemDropPickup, HeroMessageDirection.ClientToServer,
             schemaVersion: 3, maxPayloadBytes: 32);
         catalog.Register<GoldNuggetRequestData>(HeroMessageIds.GoldNuggetRequest, HeroMessageDirection.ClientToServer, maxPayloadBytes: 32);
+        catalog.Register<DoorStateReportData>(HeroMessageIds.DoorStateReport, HeroMessageDirection.ClientToServer,
+            schemaVersion: 3, maxPayloadBytes: 256);
         catalog.Register<CommandResultData>(HeroMessageIds.CommandResult, HeroMessageDirection.ServerToClient);
         catalog.Register<WeaponExecutedData>(HeroMessageIds.WeaponExecuted, HeroMessageDirection.ServerToClient,
             delivery: HeroMessageDelivery.PresentationTimeline);

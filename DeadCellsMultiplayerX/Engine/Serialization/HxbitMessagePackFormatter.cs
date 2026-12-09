@@ -6,16 +6,25 @@ using dc.haxe.io;
 using dc.hxbit;
 using Hashlink.Virtuals;
 using HaxeProxy.Runtime;
+using HaxeProxy.Runtime.Internals;
 using MessagePack;
 using MessagePack.Formatters;
 
-public sealed class HxbitMessagePackFormatter<T>(dc.hl.Class hxClass, int clid) : IMessagePackFormatter<T?>
+public sealed class HxbitMessagePackFormatter<T> : IMessagePackFormatter<T?>
     where T : HaxeObject
 {
     private static readonly ThreadLocal<Serializer> SerializerPool = new(() => new Serializer());
 
-    private readonly dc.hl.Class manualHxClass = hxClass;
-    private readonly int manualClid = clid;
+    private readonly dc.hl.Class? knownClass;
+    private readonly int knownClassId;
+
+    public HxbitMessagePackFormatter() { }
+
+    public HxbitMessagePackFormatter(dc.hl.Class hxClass, int clid)
+    {
+        this.knownClass = hxClass;
+        this.knownClassId = clid;
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public T? Deserialize(ref MessagePackReader reader, MessagePackSerializerOptions options)
@@ -27,36 +36,26 @@ public sealed class HxbitMessagePackFormatter<T>(dc.hl.Class hxClass, int clid) 
         }
 
         var ser = SerializerPool.Value!;
-        var hxCls = this.manualHxClass;
-        var clid = this.manualClid;
+        var span = binSeq.Value.IsSingleSegment ? binSeq.Value.FirstSpan : binSeq.Value.ToArray().AsSpan();
+        unsafe
+        {
+            fixed (byte* p = span)
+            {
+                var bytes = new Bytes((IntPtr)p, span.Length);
+                try
+                {
+                    ser.beginLoad(bytes, default);
+                    if (this.knownClass != null)
+                    {
+                        return (T?)ser.getRef(this.knownClass, this.knownClassId);
+                    }
 
-        if (binSeq.Value.IsSingleSegment)
-        {
-            var span = binSeq.Value.FirstSpan;
-            unsafe
-            {
-                fixed (byte* p = span)
-                {
-                    var bytes = new Bytes((IntPtr)p, span.Length);
-                    ser.beginLoad(bytes, default);
-                    var result = (T?)ser.getRef(hxCls, clid);
-                    ser.endLoad();
-                    return result;
+                    var value = ser.getAnyRef();
+                    return value == null ? null : HaxeProxyHelper.ToObject<T>(value);
                 }
-            }
-        }
-        else
-        {
-            var merged = binSeq.Value.ToArray();
-            unsafe
-            {
-                fixed (byte* p = merged)
+                finally
                 {
-                    var bytes = new Bytes((IntPtr)p, merged.Length);
-                    ser.beginLoad(bytes, default);
-                    var result = (T?)ser.getRef(hxCls, clid);
                     ser.endLoad();
-                    return result;
                 }
             }
         }
@@ -73,9 +72,15 @@ public sealed class HxbitMessagePackFormatter<T>(dc.hl.Class hxClass, int clid) 
 
         var ser = SerializerPool.Value!;
         ser.beginSave();
-        ser.addKnownRef(
-            value.ToVirtual<virtual___uid_getCLID_getSerializeSchema_serialize_unserialize_unserializeInit_>()
-        );
+        var reference = value.ToVirtual<virtual___uid_getCLID_getSerializeSchema_serialize_unserialize_unserializeInit_>();
+        if (this.knownClass == null)
+        {
+            ser.addAnyRef(reference);
+        }
+        else
+        {
+            ser.addKnownRef(reference);
+        }
 
         var data = ser.endSave(default);
 

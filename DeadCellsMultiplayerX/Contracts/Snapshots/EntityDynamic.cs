@@ -62,4 +62,6 @@ public class EntityDynamic
 
     [Key(10)] public LootMagnetState? LootMagnet { get; set; }
     [Key(11)] public HeroCombatVisualState? CombatVisual { get; set; }
+    [Key(12)] public DoorState? Door { get; set; }
+    [Key(13)] public DoorTriggerKey[]? ConsumedDoorTriggers { get; set; }
 }

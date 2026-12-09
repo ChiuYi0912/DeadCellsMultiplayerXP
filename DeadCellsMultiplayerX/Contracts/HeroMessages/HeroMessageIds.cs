@@ -12,6 +12,7 @@ public static class HeroMessageIds
     public const uint MobAttackResult = 0x100A;
     public const uint MobKillReport = 0x100B;
     public const uint MobDamageReport = 0x100C;
+    public const uint DoorStateReport = 0x100D;
     public const uint ObservedMobAttack = 0x2007;
 
     public const uint CommandResult = 0x2001;
