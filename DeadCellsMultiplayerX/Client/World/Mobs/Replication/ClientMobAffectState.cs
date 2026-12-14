@@ -2,7 +2,7 @@ namespace DeadCellsMultiplayerX.Client.World.Mobs.Replication;
 
 using dc.en;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
+using DeadCellsMultiplayerX.Gameplay.Entities;
 using Serilog;
 
 /// <summary>
@@ -11,9 +11,6 @@ using Serilog;
 /// </summary>
 internal sealed class ClientMobAffectState
 {
-    private const int MAX_ENTRIES = 256;
-    private const int MAX_OUTER_INDEX = 256;
-    private const int MAX_INNER_INDEX = 256;
     private const double DRIFT_LOG_THRESHOLD_SEC = 0.25;
 
     private static readonly ILogger Logger =
@@ -75,7 +72,8 @@ internal sealed class ClientMobAffectState
         }
 
         var affects = mob.affects;
-        if (affects == null)
+        var affectsIsMissing = affects == null;
+        if (affectsIsMissing)
         {
             return;
         }
@@ -90,44 +88,37 @@ internal sealed class ClientMobAffectState
 
         var maxEndSec = 0.0;
 
-        if (entries != null)
+        foreach (var e in AffectEntry.ValidEntries(entries))
         {
-            var count = Math.Min(entries.Count, MAX_ENTRIES);
-            for (var i = 0; i < count; i++)
+            this.snapshotIndexes.Add(e.OuterIndex);
+            this.snapshotTypes.Add(e.A);
+            this.snapshotKeys.Add(e.Key);
+
+            var endSecExceedsMaxEndSec = e.EndSec > maxEndSec;
+            if (endSecExceedsMaxEndSec)
             {
-                var e = entries[i];
-                if (!IsValid(e))
-                {
-                    continue;
-                }
-
-                this.snapshotIndexes.Add(e.OuterIndex);
-                this.snapshotTypes.Add(e.A);
-                this.snapshotKeys.Add(e.Key);
-
-                if (e.EndSec > maxEndSec)
-                {
-                    maxEndSec = e.EndSec;
-                }
-
-                // 偏差检测 仅记录实际修正 不改变替换逻辑
-                var expected = ExpectedRemaining(e, nowSec);
-                if (expected > 0.0)
-                {
-                    var local = AffectCodec.GetRemainingSec(mob, e, fps);
-                    if (local > 0.0
-                        && Math.Abs(local - expected) > DRIFT_LOG_THRESHOLD_SEC)
-                    {
-                        Logger.Verbose(
-                            "Affect duration corrected: netId={NetId} a={A} uniq={UniqId} " +
-                            "local={Local:F3} server={Server:F3}",
-                            netId, e.A, e.UniqId, local, expected);
-                    }
-                }
-
-                // 开始/结束时间统一由 AffectCodec.UpsertActiveAffects 按服务端剩余时长判断
-                this.active.Add(e);
+                maxEndSec = e.EndSec;
             }
+
+            // 偏差检测 仅记录实际修正 不改变替换逻辑
+            var expected = e.RemainingAt(nowSec);
+            var expectedIsPositive = expected > 0.0;
+            if (expectedIsPositive)
+            {
+                var local = AffectCodec.GetRemainingSec(mob, e, fps);
+                var didEffectDurationDrift = local > 0.0
+                    && Math.Abs(local - expected) > DRIFT_LOG_THRESHOLD_SEC;
+                if (didEffectDurationDrift)
+                {
+                    Logger.Verbose(
+                        "Affect duration corrected: netId={NetId} a={A} uniq={UniqId} " +
+                        "local={Local:F3} server={Server:F3}",
+                        netId, e.A, e.UniqId, local, expected);
+                }
+            }
+
+            // 开始/结束时间统一由 AffectCodec.UpsertActiveAffects 按服务端剩余时长判断
+            this.active.Add(e);
         }
 
         // 上一次存在、这次消失的条目 = 服务端已移除
@@ -156,29 +147,23 @@ internal sealed class ClientMobAffectState
         }
 
         // 旧快照接管过的槽位 + 本次快照槽位 全部以服务端为准重建
+        owned.UnionWith(this.snapshotIndexes);
         foreach (var idx in owned)
         {
             AffectCodec.ClearIndex(mob, idx);
         }
-
-        foreach (var idx in this.snapshotIndexes)
-        {
-            AffectCodec.ClearIndex(mob, idx);
-        }
-
         owned.Clear();
-        foreach (var idx in this.snapshotIndexes)
-        {
-            owned.Add(idx);
-        }
+        owned.UnionWith(this.snapshotIndexes);
 
         // 同一 effect 类型只保留服务端快照里的条目
-        if (this.snapshotTypes.Count > 0)
+        var snapshotTypesCountIsPositive = this.snapshotTypes.Count > 0;
+        if (snapshotTypesCountIsPositive)
         {
             AffectCodec.RemoveByAffectTypes(mob, this.snapshotTypes, this.snapshotIndexes);
         }
 
-        if (this.active.Count > 0)
+        var activeCountIsPositive = this.active.Count > 0;
+        if (activeCountIsPositive)
         {
             AffectCodec.UpsertActiveAffects(mob, this.active, nowSec, fps);
         }
@@ -199,7 +184,8 @@ internal sealed class ClientMobAffectState
             return;
         }
 
-        if (expiry <= 0.0 || nowSec < expiry)
+        var expiryIsNonpositiveOrNowSecBelowExpiry = expiry <= 0.0 || nowSec < expiry;
+        if (expiryIsNonpositiveOrNowSecBelowExpiry)
         {
             return;
         }
@@ -237,56 +223,5 @@ internal sealed class ClientMobAffectState
         this.serverOwnedIndexes.Clear();
         this.lastKeys.Clear();
         this.nextExpiry.Clear();
-    }
-
-    private static double ExpectedRemaining(AffectEntry e, double nowSec)
-    {
-        if (e.ServerTimeSec <= 0.0)
-        {
-            return e.EndSec - nowSec;
-        }
-
-        var age = nowSec - e.ServerTimeSec;
-        if (age < 0.0)
-        {
-            age = 0.0;
-        }
-
-        return e.RemainingSec - age;
-    }
-
-    private static bool IsValid(AffectEntry? e)
-    {
-        if (e == null)
-        {
-            return false;
-        }
-
-        if (e.OuterIndex is < 0 or >= MAX_OUTER_INDEX)
-        {
-            return false;
-        }
-
-        if (e.InnerIndex is < 0 or >= MAX_INNER_INDEX)
-        {
-            return false;
-        }
-
-        if (!double.IsFinite(e.T) || !double.IsFinite(e.Val))
-        {
-            return false;
-        }
-
-        if (!double.IsFinite(e.StartSec) || !double.IsFinite(e.EndSec))
-        {
-            return false;
-        }
-
-        if (!double.IsFinite(e.RemainingSec) || !double.IsFinite(e.ServerTimeSec))
-        {
-            return false;
-        }
-
-        return e.EndSec > e.StartSec;
     }
 }

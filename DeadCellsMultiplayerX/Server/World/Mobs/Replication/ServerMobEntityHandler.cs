@@ -3,10 +3,10 @@ namespace DeadCellsMultiplayerX.Server.World.Mobs.Replication;
 using dc.hl.types;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Engine.Adapters.Animation;
-using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
-using DeadCellsMultiplayerX.Engine.Serialization;
+using DeadCellsMultiplayerX.Engine;
+using DeadCellsMultiplayerX.Gameplay.Animation;
+using DeadCellsMultiplayerX.Gameplay.Entities;
+using DeadCellsMultiplayerX.Gameplay.Serialization;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using ModCore.Utilities;
 using EntityMob = dc.en.Mob;
@@ -18,7 +18,7 @@ using LevelMob = dc.level.Mob;
 /// </summary>
 internal sealed class ServerMobEntityHandler(Func<long> getTime) : IServerEntityKindHandler, IDisposable
 {
-    private readonly NativeAnimationCapture animation = new(getTime);
+    private readonly AnimationRecorder animation = new(getTime);
     private readonly HookGroup hooks = new();
 
     public EntityKind Kind => EntityKind.Mob;
@@ -52,7 +52,8 @@ internal sealed class ServerMobEntityHandler(Func<long> getTime) : IServerEntity
         }
 
         // 等待实体初始化完成后再序列化
-        if (!mob.initDone || mob.spr == null)
+        var isMobSpawnIncomplete = !mob.initDone || mob.spr == null;
+        if (isMobSpawnIncomplete)
         {
             return false;
         }
@@ -123,7 +124,8 @@ internal sealed class ServerMobEntityHandler(Func<long> getTime) : IServerEntity
         EntityMob mob, double serverSec, double baseFps)
     {
         var collected = AffectCodec.Collect(mob, serverSec, baseFps);
-        if (collected.Count < 2)
+        var collectedCountBelow2 = collected.Count < 2;
+        if (collectedCountBelow2)
         {
             return collected;
         }

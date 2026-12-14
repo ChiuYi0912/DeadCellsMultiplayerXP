@@ -15,7 +15,7 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IClient
     private bool clearing;
 
     public ClientEntityStore Store { get; } = store;
-    public EntityDebugLabelManager DebugLabels { get; } = new(store);
+    public EntityDebugLabels DebugLabels { get; } = new(store);
 
     public void RegisterHandler(IClientEntityKindHandler handler)
     {
@@ -30,7 +30,8 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IClient
         {
             return;
         }
-        if (frame.Epoch != this.lastEpoch)
+        var frameEpochDiffersFromLastEpoch = frame.Epoch != this.lastEpoch;
+        if (frameEpochDiffersFromLastEpoch)
         {
             this.ClearCore();
             if (this.disposed)
@@ -48,10 +49,14 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IClient
                 {
                     return;
                 }
-                if (spawn != null && spawn.NetId != 0
-                    && this.handlers.TryGetValue(spawn.Kind, out var spawnHandler) && spawnHandler.ShouldTrack(spawn))
+                if (spawn != null)
                 {
-                    this.TryCreate(this.Store.Track(spawn));
+                    var netIdIsNonzeroAndShouldTrack = spawn.NetId != 0
+                    && this.handlers.TryGetValue(spawn.Kind, out var spawnHandler) && spawnHandler.ShouldTrack(spawn);
+                    if (netIdIsNonzeroAndShouldTrack)
+                    {
+                        this.TryCreate(this.Store.Track(spawn));
+                    }
                 }
             }
         }
@@ -90,7 +95,13 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IClient
                 {
                     return;
                 }
-                if (evt == null || evt.Epoch != frame.Epoch)
+                if (evt == null)
+                {
+                    continue;
+                }
+
+                var evtEpochDiffersFromFrameEpoch = evt.Epoch != frame.Epoch;
+                if (evtEpochDiffersFromFrameEpoch)
                 {
                     continue;
                 }
@@ -108,7 +119,8 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IClient
 
     void IClientWorldComponent.TickAfterFrameReceiver(long nowMs)
     {
-        if (this.disposed || this.clearing)
+        var disposedOrClearing = this.disposed || this.clearing;
+        if (disposedOrClearing)
         {
             return;
         }
@@ -138,7 +150,8 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IClient
 
     private bool TryCreate(ClientEntityRecord record)
     {
-        if (this.disposed || this.clearing || !this.Store.Contains(record))
+        var cannotCreate = this.disposed || this.clearing || !this.Store.Contains(record);
+        if (cannotCreate)
         {
             return false;
         }
@@ -158,7 +171,8 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IClient
             return false;
         }
         // Creation may re-enter a world reset/disposal before returning a native instance.
-        if (!this.IsActive(current) || !this.Store.TryBind(record, native))
+        var isNotActiveOrNotTryBind = !this.IsActive(current) || !this.Store.TryBind(record, native);
+        if (isNotActiveOrNotTryBind)
         {
             if (!this.Store.IsReplicated(native))
             {
@@ -170,7 +184,8 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IClient
         try
         {
             handler.OnCreated(record.Spawn, native);
-            if (!this.IsActive(current) || record.NativePointer != nativePointer)
+            var cannotCreateAfterValidation = !this.IsActive(current) || record.NativePointer != nativePointer;
+            if (cannotCreateAfterValidation)
             {
                 return false;
             }
@@ -179,7 +194,8 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IClient
         }
         catch (Exception initializationError)
         {
-            if (record.NativePointer == nativePointer)
+            var nativePointerMatchesExpectedNativePointer = record.NativePointer == nativePointer;
+            if (nativePointerMatchesExpectedNativePointer)
             {
                 try
                 {
@@ -196,12 +212,19 @@ internal sealed class ClientEntityReplication(ClientEntityStore store) : IClient
 
     private bool TryRecreate(uint netId)
     {
-        if (this.disposed || this.clearing)
+        var disposedOrClearingNow = this.disposed || this.clearing;
+        if (disposedOrClearingNow)
         {
             return false;
         }
         var record = this.Store.GetRecord(netId);
-        if (record == null || this.Store.GetByPointer(record.NativePointer) is Entity { destroyed: false })
+        if (record == null)
+        {
+            return false;
+        }
+
+        var getByPointerHasMatchingDestroyed = this.Store.GetByPointer(record.NativePointer) is Entity { destroyed: false };
+        if (getByPointerHasMatchingDestroyed)
         {
             return false;
         }

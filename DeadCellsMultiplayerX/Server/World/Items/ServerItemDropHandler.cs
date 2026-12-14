@@ -8,12 +8,13 @@ using dc.tool;
 using DeadCellsMultiplayerX.Contracts.Actions;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Engine.Adapters.Entities;
-using DeadCellsMultiplayerX.Engine.Adapters.Items;
-using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Death;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
-using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Engine;
 using DeadCellsMultiplayerX.Foundation.Lifecycle;
+using DeadCellsMultiplayerX.Gameplay.Heroes;
+using DeadCellsMultiplayerX.Gameplay.Items;
+using DeadCellsMultiplayerX.Gameplay.Levels;
+using DeadCellsMultiplayerX.Gameplay.Loot;
+using DeadCellsMultiplayerX.Gameplay.Mobs;
 using DeadCellsMultiplayerX.Server.World.Heroes;
 using DeadCellsMultiplayerX.Server.World.Replication;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
@@ -23,7 +24,7 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : Sco
 {
     private readonly ServerEntityRegistry entities = entities;
     private readonly HookGroup hooks = new();
-    private readonly NativeDropCapture<ItemDrop> capture = new();
+    private readonly DropCapture<ItemDrop> capture = new();
     private readonly Dictionary<nint, ItemDrop> pending = [];
     private readonly HashSet<uint> claimed = [];
     private readonly PickupAwardLedger<ItemDropPickedUpData> awards = new();
@@ -62,7 +63,8 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : Sco
             return false;
         }
         var level = drop._level;
-        if (level == null || entry.Descriptor is not ItemDropSpawnData data)
+        var levelIsMissing = level == null;
+        if (levelIsMissing || entry.Descriptor is not ItemDropSpawnData data)
         {
             return false;
         }
@@ -79,13 +81,15 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : Sco
 
     public void RegisterReadyDrops()
     {
-        if (this.IsDisposed || this.pending.Count == 0)
+        var isDisposedOrPendingIsEmpty = this.IsDisposed || this.pending.Count == 0;
+        if (isDisposedOrPendingIsEmpty)
         {
             return;
         }
 
         var game = Game.Class.ME;
-        if (game is null)
+        var gameIsMissing = game is null;
+        if (gameIsMissing)
         {
             return;
         }
@@ -93,12 +97,14 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : Sco
         foreach (var (pointer, drop) in this.pending)
         {
             var level = drop.destroyed ? null : drop._level;
-            if (level == null || !ReferenceEquals(level.game, game))
+            var shouldRemove = level == null || !ReferenceEquals(level.game, game);
+            if (shouldRemove)
             {
                 this.pending.Remove(pointer);
                 continue;
             }
-            if (!LevelUtils.ContainsSubLevel(game, level))
+            var getSubLevelIndexIsNegative = level.GetSubLevelIndex(game) < 0;
+            if (getSubLevelIndexIsNegative)
             {
                 continue;
             }
@@ -117,30 +123,35 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : Sco
             return HeroRejection.NotReady;
         }
         var hero = actor.Hero;
-        if (!ReferenceEquals(drop._level, level) || !NativeItemDrop.IsInPickupRange(drop, hero)
-            || drop.pickLocked || drop.longPressPickup != request.LongPress || !drop.item.isUsefulFor(hero))
+        var isPickupUnavailable = !ReferenceEquals(drop._level, level) || !EquipmentDrops.IsInPickupRange(drop, hero)
+            || drop.pickLocked || drop.longPressPickup != request.LongPress || !drop.item.isUsefulFor(hero);
+        if (isPickupUnavailable)
         {
             return HeroRejection.InvalidRequest;
         }
         var inventory = hero.inventory;
         var weapon = spawn.Item.Kind == (int)InventItemKind.Indexes.Weapon;
-        if (weapon && (NativeItemDrop.IsPairedWeapon(drop.item) || inventory.hasDualWeapon()))
+        var weaponAndEquipmentDrops = weapon && (EquipmentDrops.IsPairedWeapon(drop.item) || inventory.hasDualWeapon());
+        if (weaponAndEquipmentDrops)
         {
             return HeroRejection.UnsupportedKind;
         }
         var slot = request.Slot;
-        if ((uint)slot >= (uint)(weapon ? inventory.nbWeapons : inventory.nbActives))
+        var slotAtLeastWeapon = (uint)slot >= (uint)(weapon ? inventory.nbWeapons : inventory.nbActives);
+        if (slotAtLeastWeapon)
         {
             return HeroRejection.InvalidSlot;
         }
         var current = weapon ? inventory.getEquippedWeaponOn(slot) : inventory.getActiveOn(slot);
-        var requiredReplacement = NativeItemDrop.FindRequiredReplacement(inventory, drop.item);
-        if (current?.permanentId != request.ExpectedSlotItemId
-            || (requiredReplacement != null && current?.HashlinkPointer != requiredReplacement.HashlinkPointer))
+        var requiredReplacement = EquipmentDrops.FindRequiredReplacement(inventory, drop.item);
+        var cannotPickUpNow = current?.permanentId != request.ExpectedSlotItemId
+            || (requiredReplacement != null && current?.HashlinkPointer != requiredReplacement.HashlinkPointer);
+        if (cannotPickUpNow)
         {
             return HeroRejection.InvalidSlot;
         }
-        if (!this.awards.CanRecord(actor.OwnerGuid) || !this.claimed.Add(netId))
+        var cannotRecordOrNotAdd = !this.awards.CanRecord(actor.OwnerGuid) || !this.claimed.Add(netId);
+        if (cannotRecordOrNotAdd)
         {
             return HeroRejection.NotReady;
         }
@@ -171,7 +182,7 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : Sco
             return HeroRejection.None;
         }
 
-        var replacement = NativeItemDrop.Create(level, new ItemDropSpawnData { Cx = x, Cy = y, Item = replaced });
+        var replacement = EquipmentDrops.Create(level, new ItemDropSpawnData { Cx = x, Cy = y, Item = replaced });
         if (replacement is not null)
         {
             this.Register(replacement);
@@ -186,15 +197,17 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : Sco
 
     private void Register(ItemDrop drop)
     {
-        if (!this.IsDisposed && !drop.destroyed && !this.entities.TryGetNetId(drop, out _))
+        var shouldRegister = !this.IsDisposed && !drop.destroyed && !this.entities.TryGetNetId(drop, out _);
+        if (shouldRegister)
         {
-            this.entities.Register(this.Kind, drop, NativeItemDrop.Describe(drop), drop._level);
+            this.entities.Register(this.Kind, drop, EquipmentDrops.Describe(drop), drop._level);
         }
     }
 
     private void QueueDrop(ItemDrop drop)
     {
-        if (!this.IsDisposed && NativeItemDrop.IsSharedEquipment(drop))
+        var isNotDisposedAndIsSharedEquipment = !this.IsDisposed && EquipmentDrops.IsSharedEquipment(drop);
+        if (isNotDisposedAndIsSharedEquipment)
         {
             drop.pickOnTouch = false;
             this.pending.TryAdd(drop.HashlinkPointer, drop);
@@ -203,7 +216,7 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : Sco
 
     private void Hook_Level_attachRoomLoots(Hook_Level.orig_attachRoomLoots orig, Level self)
     {
-        var roomItems = new NativeRoomItemDrops(self.map);
+        var roomItems = new RoomEquipment(self.map);
         this.capture.Run(self, () => orig(self), drop =>
         {
             if (roomItems.Contains(drop))
@@ -226,7 +239,7 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : Sco
         {
             return;
         }
-        var roomItems = new NativeRoomItemDrops(map);
+        var roomItems = new RoomEquipment(map);
         var saved = self.savedEntities;
         for (var i = 0; i < saved.length; i++)
         {
@@ -259,7 +272,8 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : Sco
             }
             death.CaptureEquipmentDrops(this.capture, drop =>
             {
-                if (!this.IsDisposed && NativeItemDrop.IsSharedEquipment(drop))
+                var shouldRegisterNow = !this.IsDisposed && EquipmentDrops.IsSharedEquipment(drop);
+                if (shouldRegisterNow)
                 {
                     drop.pickOnTouch = false;
                     this.Register(drop);
@@ -270,7 +284,8 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : Sco
 
     private void Hook_ItemDrop_onActivate(Hook_ItemDrop.orig_onActivate orig, ItemDrop self, Hero by, bool lp)
     {
-        if (!this.pending.ContainsKey(self.HashlinkPointer) && !this.TryGetRegisteredDrop(self, out _))
+        var isUntrackedItemDrop = !this.pending.ContainsKey(self.HashlinkPointer) && !this.TryGetRegisteredDrop(self, out _);
+        if (isUntrackedItemDrop)
         {
             orig(self, by, lp);
         }
@@ -297,7 +312,8 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : Sco
     private void ForgetDrop(ItemDrop drop)
     {
         this.pending.Remove(drop.HashlinkPointer);
-        if (this.TryGetRegisteredDrop(drop, out var netId) && !this.claimed.Contains(netId))
+        var shouldRemoveNow = this.TryGetRegisteredDrop(drop, out var netId) && !this.claimed.Contains(netId);
+        if (shouldRemoveNow)
         {
             this.entities.Remove(drop, EntityDespawnReason.Removed);
         }

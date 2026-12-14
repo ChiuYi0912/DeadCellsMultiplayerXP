@@ -84,7 +84,8 @@ internal sealed class LobbyUI : UIProcess
         }
 
         this.latencyTimer += 1.0 / 60.0;
-        if (this.latencyTimer < LATENCY_INTERVAL_SEC)
+        var latencyTimerBelowLatencyIntervalSec = this.latencyTimer < LATENCY_INTERVAL_SEC;
+        if (latencyTimerBelowLatencyIntervalSec)
         {
             return;
         }

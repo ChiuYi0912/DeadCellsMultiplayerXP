@@ -8,15 +8,16 @@ using dc.pr;
 using DeadCellsMultiplayerX.Contracts.Actions;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Engine.Adapters.Doors;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
-using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Engine;
+using DeadCellsMultiplayerX.Gameplay.Doors;
+using DeadCellsMultiplayerX.Gameplay.Heroes;
+using DeadCellsMultiplayerX.Gameplay.Levels;
 using DeadCellsMultiplayerX.Server.World.Heroes;
 using DeadCellsMultiplayerX.Server.World.Loot;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 
-internal sealed class ServerDoorEntityHandler(ServerEntityRegistry entities, ServerDoorKeys keys, ServerLootRuntime loot,
-    ServerHeroManager heroes) : IServerEntityKindHandler, IDisposable
+internal sealed class ServerDoorEntityHandler(ServerEntityRegistry entities, ServerDoorKeys keys, LootPickup loot,
+    ServerHeroRoster heroes) : IServerEntityKindHandler, IDisposable
 {
     private readonly HookGroup hooks = new();
     private readonly HashSet<nint> registeredLevels = [];
@@ -34,32 +35,31 @@ internal sealed class ServerDoorEntityHandler(ServerEntityRegistry entities, Ser
 
     public void ScanLevels(Game? game, long nowMs)
     {
-        if (game?.subLevels == null || nowMs < this.nextScan)
+        var gameSubLevelsIsMissingOrNowMsBelowNextScan = game?.subLevels == null || nowMs < this.nextScan;
+        if (gameSubLevelsIsMissingOrNowMsBelowNextScan)
         {
             return;
         }
         this.nextScan = nowMs + 500;
-        var levels = game.subLevels;
-        for (var i = 0; i < levels.length; i++)
+        foreach (var level in GameLevels.Loaded(game))
         {
-            if (levels.getDyn(i) is not Level level || level.map == null || level.entities == null)
+            var mapIsMissingOrEntitiesIsMissing = level.map == null || level.entities == null;
+            if (mapIsMissingOrEntitiesIsMissing)
             {
                 continue;
             }
 
             if (this.registeredLevels.Add(level.HashlinkPointer))
             {
-                LevelUtils.CaptureSubLevelIndices(game);
-                foreach (var door in NativeDoor.GetDoors(level))
+                foreach (var door in DoorReplication.GetDoors(level))
                 {
                     entities.Register(this.Kind, door, null, level);
                 }
             }
 
-            var natives = level.entities;
-            for (var j = 0; j < natives.length; j++)
+            foreach (var item in level.Active<dc.en.loot.PreciousItem>())
             {
-                if (natives.getDyn(j) is dc.en.loot.PreciousItem item && !item.destroyed && item.initDone)
+                if (item.initDone)
                 {
                     loot.RegisterDoorKey(item);
                 }
@@ -77,12 +77,18 @@ internal sealed class ServerDoorEntityHandler(ServerEntityRegistry entities, Ser
 
     public bool TryPrepareSpawn(ServerEntityEntry entry)
     {
-        if (entry.Native is not Door door || !door.initDone || entry.Spawn.SubLevelIndex < 0)
+        if (entry.Native is not Door door)
         {
             return false;
         }
 
-        entry.Spawn.EntityData = NativeDoor.Serialize(door);
+        var notInitDoneOrSubLevelIndexIsNegative = !door.initDone || entry.Spawn.SubLevelIndex < 0;
+        if (notInitDoneOrSubLevelIndexIsNegative)
+        {
+            return false;
+        }
+
+        entry.Spawn.EntityData = DoorReplication.Serialize(door);
         entry.SpawnSerialized = true;
         return true;
     }
@@ -94,24 +100,32 @@ internal sealed class ServerDoorEntityHandler(ServerEntityRegistry entities, Ser
             Kind = this.Kind,
             LevelId = entry.Spawn.LevelId,
             SubLevelIndex = entry.Spawn.SubLevelIndex,
-            Door = NativeDoor.Capture(door),
+            Door = DoorReplication.Capture(door),
             ConsumedDoorTriggers = this.consumedByDoor.GetValueOrDefault(entry.NetId),
         } : null;
 
     public HeroRejection ApplyReport(ServerHero actor, Level level, DoorStateReportData report)
     {
         if (!entities.TryGet(report.NetId, out var entry) || entry.Kind != this.Kind
-            || entry.Native is not Door door || door.destroyed || door._level?.HashlinkPointer != level.HashlinkPointer)
+            || entry.Native is not Door door)
+        {
+            return HeroRejection.NotReady;
+        }
+
+        var isDoorOutsideActiveLevel = door.destroyed || door._level?.HashlinkPointer != level.HashlinkPointer;
+        if (isDoorOutsideActiveLevel)
         {
             return HeroRejection.NotReady;
         }
 
         var state = report.State;
-        if (state.Broken && state.Closed)
+        var brokenAndClosed = state.Broken && state.Closed;
+        if (brokenAndClosed)
         {
             return HeroRejection.InvalidRequest;
         }
-        if (door.broken && !state.Broken)
+        var brokenAndNotBroken = door.broken && !state.Broken;
+        if (brokenAndNotBroken)
         {
             return HeroRejection.None;
         }
@@ -119,8 +133,9 @@ internal sealed class ServerDoorEntityHandler(ServerEntityRegistry entities, Ser
         Interactive? source = null;
         if (report.ConsumedTrigger is DoorTriggerKey trigger)
         {
-            source = door is TriggeredDoor ? NativeDoorTrigger.Resolve(level, trigger) : null;
-            if (source == null || (this.triggerOwners.TryGetValue(source.HashlinkPointer, out var owner) && owner != actor.OwnerGuid))
+            source = door is TriggeredDoor ? DoorTriggers.Resolve(level, trigger) : null;
+            var sourceIsMissingOrTriggerOwners = source == null || (this.triggerOwners.TryGetValue(source.HashlinkPointer, out var owner) && owner != actor.OwnerGuid);
+            if (sourceIsMissingOrTriggerOwners)
             {
                 return HeroRejection.InvalidRequest;
             }
@@ -130,8 +145,9 @@ internal sealed class ServerDoorEntityHandler(ServerEntityRegistry entities, Ser
             }
         }
 
-        if (door is LockedDoor locked && report.Previous.Locked && !state.Locked && !state.Broken
-            && locked.keyKind != null && !keys.TryConsume(actor, locked.keyKind))
+        var isLockedDoorOpening = door is LockedDoor locked && report.Previous.Locked && !state.Locked && !state.Broken
+            && locked.keyKind != null && !keys.TryConsume(actor, locked.keyKind);
+        if (isLockedDoorOpening)
         {
             return HeroRejection.ResourceAuthorityUnavailable;
         }
@@ -142,15 +158,17 @@ internal sealed class ServerDoorEntityHandler(ServerEntityRegistry entities, Ser
             BankMoneyCheckDoor bank => System.Math.Clamp((long)state.Repaid - report.Previous.Repaid, 0, bank.baseMoneyValue),
             _ => 0,
         };
-        if (gold > 0)
+        var goldIsPositive = gold > 0;
+        if (goldIsPositive)
         {
             using var heroContext = HeroContextScope.Enter(level.game, actor.Hero);
             actor.Hero.tryToSubstractMoney((int)gold, default);
         }
 
-        if (NativeDoor.Capture(door) != state)
+        var captureDiffersFromState = DoorReplication.Capture(door) != state;
+        if (captureDiffersFromState)
         {
-            NativeDoor.Apply(door, state);
+            DoorReplication.RestoreState(door, state);
         }
         if (source != null && report.ConsumedTrigger is DoorTriggerKey consumed)
         {
@@ -158,12 +176,13 @@ internal sealed class ServerDoorEntityHandler(ServerEntityRegistry entities, Ser
             try
             {
                 using var heroContext = HeroContextScope.Enter(level.game, actor.Hero);
-                NativeDoorTrigger.ActivateIfReady(source, actor.Hero);
+                DoorTriggers.ActivateIfReady(source, actor.Hero);
             }
             finally
             {
-                NativeDoorTrigger.MarkConsumed(source);
-                if (source is PressurePlate && !door._closed)
+                DoorTriggers.MarkConsumed(source);
+                var sourceAndNotClosed = source is PressurePlate && !door._closed;
+                if (sourceAndNotClosed)
                 {
                     door.applyPermanentlyOpen();
                 }
@@ -180,15 +199,17 @@ internal sealed class ServerDoorEntityHandler(ServerEntityRegistry entities, Ser
             return;
         }
 
-        var key = NativeDoorTrigger.GetOneShotKey(source);
-        var guestOwner = heroes.TryGet(NativeDoorTrigger.GetHero(by), out var actor) ? actor.OwnerGuid : null;
+        var key = DoorTriggers.GetOneShotKey(source);
+        var guestOwner = heroes.TryGet(DoorTriggers.GetHero(by), out var actor) ? actor.OwnerGuid : null;
         // Repeatable inputs from guest replicas use the originating guest's door state.
-        if (key == null && guestOwner != null)
+        var keyIsMissingAndHasGuestOwner = key == null && guestOwner != null;
+        if (keyIsMissingAndHasGuestOwner)
         {
             return;
         }
 
-        if (key is DoorTriggerKey trigger && this.WasConsumed(netId, trigger))
+        var hasTriggerAndWasConsumed = key is DoorTriggerKey trigger && this.WasConsumed(netId, trigger);
+        if (hasTriggerAndWasConsumed)
         {
             return;
         }

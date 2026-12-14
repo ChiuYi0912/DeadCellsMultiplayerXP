@@ -50,8 +50,9 @@ internal sealed class ClientEntityStore
     internal bool TryBind(ClientEntityRecord record, HaxeProxyBase native)
     {
         var pointer = native.HashlinkPointer;
-        if (pointer == 0 || !this.Contains(record) || record.Created
-            || !this.byPointer.TryAdd(pointer, (record.NetId, native)))
+        var cannotBind = pointer == 0 || !this.Contains(record) || record.Created
+            || !this.byPointer.TryAdd(pointer, (record.NetId, native));
+        if (cannotBind)
         {
             return false;
         }

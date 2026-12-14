@@ -37,7 +37,8 @@ internal sealed class EntityFrameBuilder(
                 continue;
             }
 
-            if (!entry.SpawnSerialized && !handler.TryPrepareSpawn(entry))
+            var isSpawnUnavailable = !entry.SpawnSerialized && !handler.TryPrepareSpawn(entry);
+            if (isSpawnUnavailable)
             {
                 continue;
             }
@@ -93,7 +94,8 @@ internal sealed class EntityFrameBuilder(
                 continue;
             }
 
-            if (!entry.SpawnSerialized && !handler.TryPrepareSpawn(entry))
+            var isSpawnStillUnavailable = !entry.SpawnSerialized && !handler.TryPrepareSpawn(entry);
+            if (isSpawnStillUnavailable)
             {
                 continue;
             }

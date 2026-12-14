@@ -42,6 +42,7 @@ internal sealed class WorldCoordinator : IDisposable, System.IAsyncDisposable
         this.loader = new(session.GameContext, Thread.CurrentThread, savePath);
         this.lifetime = CancellationTokenSource.CreateLinkedTokenSource(session.DisposeToken);
         this.token = this.lifetime.Token;
+        Hook_LevelTransition.loadNewLevel += this.LoadLevel;
     }
 
     public Task LoadInitialGameAsync(byte[] data)
@@ -68,7 +69,8 @@ internal sealed class WorldCoordinator : IDisposable, System.IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(levelId);
         this.VerifyNoActiveOperation();
-        if (this.initialLoadTask?.IsCompletedSuccessfully != true)
+        var initialLoadTaskIsCompletedSuccessfullyIsFalse = this.initialLoadTask?.IsCompletedSuccessfully != true;
+        if (initialLoadTaskIsCompletedSuccessfullyIsFalse)
         {
             throw new InvalidOperationException("Initial server game loading has not completed.");
         }
@@ -133,15 +135,23 @@ internal sealed class WorldCoordinator : IDisposable, System.IAsyncDisposable
         }
     }
 
-    internal void OnLevelLoading(LevelTransition transition)
+    private void LoadLevel(Hook_LevelTransition.orig_loadNewLevel orig, LevelTransition transition)
+    {
+        this.OnLevelLoading(transition);
+        orig(transition);
+    }
+
+    private void OnLevelLoading(LevelTransition transition)
     {
         this.session.VerifyGameThread();
-        if (this.token.IsCancellationRequested || this.activeOperation?.IsCompleted != false)
+        var cannotLevelLoading = this.token.IsCancellationRequested || this.activeOperation?.IsCompleted != false;
+        if (cannotLevelLoading)
         {
             return;
         }
         // Sub-level activation keeps the current world; extend this branch when synchronized.
-        if (transition.mainId == null && transition.heroPosAfterBossRuneReload == null)
+        var isSubLevelActivation = transition.mainId == null && transition.heroPosAfterBossRuneReload == null;
+        if (isSubLevelActivation)
         {
             return;
         }
@@ -149,7 +159,8 @@ internal sealed class WorldCoordinator : IDisposable, System.IAsyncDisposable
         var levelId = transition.mainId?.ToString()
             ?? Game.Class.ME.curLevel?.map?.id?.ToString()
             ?? throw new InvalidOperationException("Native transition has no target level.");
-        if (this.targetLevelId != null && this.targetLevelId != levelId)
+        var isUnexpectedLevelTarget = this.targetLevelId != null && this.targetLevelId != levelId;
+        if (isUnexpectedLevelTarget)
         {
             throw new InvalidOperationException("Native level does not match the requested target.");
         }
@@ -158,7 +169,7 @@ internal sealed class WorldCoordinator : IDisposable, System.IAsyncDisposable
         this.ThrowIfStopping();
         var clients = this.session.ConnectedGuests.Where(client => !client.IsDisposed).ToArray();
         var clientIds = clients.Select(client => client.ConnectionGuid).ToArray();
-        var heroes = new ServerHeroManager(clientIds, clientIds.Length);
+        var heroes = new ServerHeroRoster(clientIds);
         this.CurrentWorld = new(() => this.session.CurrentTimeStamp, ++this.Epoch, heroes, this.doorKeys);
         foreach (var guest in clients)
         {
@@ -213,7 +224,8 @@ internal sealed class WorldCoordinator : IDisposable, System.IAsyncDisposable
 
     private void VerifyNoActiveOperation()
     {
-        if (this.activeOperation?.IsCompleted == false)
+        var activeOperationIsCompletedIsFalse = this.activeOperation?.IsCompleted == false;
+        if (activeOperationIsCompletedIsFalse)
         {
             throw new InvalidOperationException("Another server world operation is still running.");
         }
@@ -269,6 +281,7 @@ internal sealed class WorldCoordinator : IDisposable, System.IAsyncDisposable
             // RPC dispatch and connection removal must finish before native world cleanup.
             await this.session.Completion;
             await this.session.GameContext;
+            Hook_LevelTransition.loadNewLevel -= this.LoadLevel;
             this.loader.Dispose();
             this.ReleaseWorld();
             this.targetLevelId = null;

@@ -7,7 +7,6 @@ using System.Text;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Loot;
-using DeadCellsMultiplayerX.Engine.Utilities;
 using MessagePack;
 
 internal sealed class HeroMessageCatalog
@@ -41,7 +40,7 @@ internal sealed class HeroMessageCatalog
         {
             if (this.fingerprint == null)
             {
-                Dialog.ReportError(new InvalidOperationException(CATALOG_NOT_SEALED));
+                throw new InvalidOperationException(CATALOG_NOT_SEALED);
             }
 
             return this.fingerprint;
@@ -90,45 +89,52 @@ internal sealed class HeroMessageCatalog
     {
         if (this.IsSealed)
         {
-            Dialog.ReportError(new InvalidOperationException(CATALOG_SEALED));
+            throw new InvalidOperationException(CATALOG_SEALED);
         }
 
-        if (typeId == 0)
+        var typeIdIsZero = typeId == 0;
+        if (typeIdIsZero)
         {
-            Dialog.ReportError(new ArgumentOutOfRangeException(nameof(typeId), typeId, INVALID_TYPE_ID));
+            throw new ArgumentOutOfRangeException(nameof(typeId), typeId, INVALID_TYPE_ID);
         }
 
-        if (schemaVersion == 0)
+        var schemaVersionIsZero = schemaVersion == 0;
+        if (schemaVersionIsZero)
         {
-            Dialog.ReportError(new ArgumentOutOfRangeException(nameof(schemaVersion), schemaVersion, INVALID_SCHEMA_VERSION));
+            throw new ArgumentOutOfRangeException(nameof(schemaVersion), schemaVersion, INVALID_SCHEMA_VERSION);
         }
 
-        if (maxPayloadBytes <= 0)
+        var maxPayloadBytesIsNonpositive = maxPayloadBytes <= 0;
+        if (maxPayloadBytesIsNonpositive)
         {
-            Dialog.ReportError(new ArgumentOutOfRangeException(nameof(maxPayloadBytes), maxPayloadBytes, INVALID_PAYLOAD_LIMIT));
+            throw new ArgumentOutOfRangeException(nameof(maxPayloadBytes), maxPayloadBytes, INVALID_PAYLOAD_LIMIT);
         }
 
         ValidateDirection(direction);
-        if (delivery is not (HeroMessageDelivery.Immediate or HeroMessageDelivery.PresentationTimeline))
+        var deliveryMatchesRange = delivery is not (HeroMessageDelivery.Immediate or HeroMessageDelivery.PresentationTimeline);
+        if (deliveryMatchesRange)
         {
-            Dialog.ReportError(new ArgumentOutOfRangeException(nameof(delivery), delivery, INVALID_DELIVERY));
+            throw new ArgumentOutOfRangeException(nameof(delivery), delivery, INVALID_DELIVERY);
         }
 
-        if (direction == HeroMessageDirection.ClientToServer && delivery != HeroMessageDelivery.Immediate)
+        var requiresClientCommandDelivery = direction == HeroMessageDirection.ClientToServer && delivery != HeroMessageDelivery.Immediate;
+        if (requiresClientCommandDelivery)
         {
-            Dialog.ReportError(new ArgumentException(CLIENT_TIMELINE_DELIVERY, nameof(delivery)));
+            throw new ArgumentException(CLIENT_TIMELINE_DELIVERY, nameof(delivery));
         }
 
         var dataType = typeof(TData);
-        if (dataType.IsAbstract || !Attribute.IsDefined(dataType, typeof(MessagePackObjectAttribute)))
+        var isAbstractOrIsNotDefined = dataType.IsAbstract || !Attribute.IsDefined(dataType, typeof(MessagePackObjectAttribute));
+        if (isAbstractOrIsNotDefined)
         {
-            Dialog.ReportError(new ArgumentException(INVALID_DATA_TYPE, nameof(TData)));
+            throw new ArgumentException(INVALID_DATA_TYPE, nameof(TData));
         }
 
-        if (this.byId.ContainsKey(typeId) || this.byType.ContainsKey(dataType))
+        var containsTypeIdOrContainsDataType = this.byId.ContainsKey(typeId) || this.byType.ContainsKey(dataType);
+        if (containsTypeIdOrContainsDataType)
         {
-            Dialog.ReportError(new ArgumentException(
-                string.Format(CultureInfo.InvariantCulture, DuplicateRegistrationFormat, typeId, dataType.Name)));
+            throw new ArgumentException(
+                string.Format(CultureInfo.InvariantCulture, DuplicateRegistrationFormat, typeId, dataType.Name));
         }
 
         var definition = new HeroMessageDefinition(typeId, dataType, direction, schemaVersion, maxPayloadBytes, delivery);
@@ -143,9 +149,10 @@ internal sealed class HeroMessageCatalog
             return;
         }
 
-        if (this.byId.Count == 0)
+        var byIdIsEmpty = this.byId.Count == 0;
+        if (byIdIsEmpty)
         {
-            Dialog.ReportError(new InvalidOperationException(EMPTY_CATALOG));
+            throw new InvalidOperationException(EMPTY_CATALOG);
         }
 
         using var stream = new MemoryStream();
@@ -167,8 +174,8 @@ internal sealed class HeroMessageCatalog
     {
         if (!this.byType.TryGetValue(typeof(TData), out var definition))
         {
-            Dialog.ReportError(new InvalidOperationException(
-                string.Format(CultureInfo.InvariantCulture, UnregisteredDataTypeFormat, typeof(TData).Name)));
+            throw new InvalidOperationException(
+                string.Format(CultureInfo.InvariantCulture, UnregisteredDataTypeFormat, typeof(TData).Name));
         }
 
         return definition;
@@ -179,9 +186,10 @@ internal sealed class HeroMessageCatalog
 
     internal static void ValidateDirection(HeroMessageDirection direction)
     {
-        if (direction is not (HeroMessageDirection.ClientToServer or HeroMessageDirection.ServerToClient))
+        var directionMatchesRange = direction is not (HeroMessageDirection.ClientToServer or HeroMessageDirection.ServerToClient);
+        if (directionMatchesRange)
         {
-            Dialog.ReportError(new ArgumentOutOfRangeException(nameof(direction), direction, INVALID_DIRECTION));
+            throw new ArgumentOutOfRangeException(nameof(direction), direction, INVALID_DIRECTION);
         }
     }
 }

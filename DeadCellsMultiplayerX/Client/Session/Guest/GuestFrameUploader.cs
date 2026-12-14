@@ -2,38 +2,56 @@ namespace DeadCellsMultiplayerX.Client.Session.Guest;
 
 using dc.en;
 using dc.pr;
-using DeadCellsMultiplayerX.Contracts.Entities;
+using DeadCellsMultiplayerX.Client.Integration.Events;
+using DeadCellsMultiplayerX.Client.World.Heroes.Local;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Diagnostics;
-using DeadCellsMultiplayerX.Engine.Adapters.Animation;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
-using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Engine;
+using DeadCellsMultiplayerX.Gameplay.Animation;
+using DeadCellsMultiplayerX.Gameplay.Levels;
+using Microsoft.VisualStudio.Threading;
 using Serilog;
 
-internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger logger)
+internal sealed class GuestFrameUploader(GuestGameSession session, LocalHeroActionRecorder actions,
+    HeroCombatVisuals visuals, ILogger logger)
+    : IOnHeroVisualEffect, IOnLocalHeroPostUpdate, IOnLocalHeroInitDone, System.IAsyncDisposable
 {
+    private readonly HookGroup hooks = new();
     private readonly ClientFrameSendBuffer sendBuffer = new();
-    private readonly NativeAnimationCapture animations = new(() => host.SyncedTimeMs, () => host.CanUploadFrames);
-
-    private readonly IGuestFrameUploaderHost host = host;
-    private readonly ILogger logger = logger
-            ?? throw new ArgumentNullException(nameof(logger));
+    private readonly AnimationRecorder animations = new(() => session.SyncedTimeMs, () => session.CanUploadFrames);
 
     private Task? uploadTask;
     private long lastUploadErrorLogMs;
-    private volatile bool disposed;
     public bool UploadBroken { get; private set; }
 
-    public void MarkDisposed() => this.disposed = true;
-
-    public Task CompleteAsync() => this.uploadTask ?? Task.CompletedTask;
-
-    public void RegisterHooks(HookGroup hooks) => this.animations.RegisterHooks(hooks);
-
-    public void RecordVisualEffect(Hero hero, HeroVisualEffectData effect)
+    internal void Start()
     {
-        if (this.disposed || this.UploadBroken || !this.host.CanUploadFrames || !effect.IsValid())
+        this.animations.RegisterHooks(this.hooks);
+        this.hooks.Listen(this);
+    }
+
+    void IOnLocalHeroInitDone.OnHeroInitDone(Hero hero)
+    {
+        var shouldResetLocalHeroState = !session.IsDisposed && ReferenceEquals(hero, Game.Class.ME?.hero);
+        if (shouldResetLocalHeroState)
+        {
+            this.ResetLocalHeroState();
+        }
+    }
+
+    void IOnHeroVisualEffect.OnHeroVisualEffect(IOnHeroVisualEffect.Sample sample)
+    {
+        var (source, hero, effect) = sample;
+        var sourceDiffersFromActions = source != actions;
+        if (sourceDiffersFromActions)
+        {
+            return;
+        }
+        var canSkipVisualEffect = this.UploadBroken
+            || !session.CanUploadFrames
+            || !effect.IsValid();
+        if (canSkipVisualEffect)
         {
             return;
         }
@@ -41,73 +59,83 @@ internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger l
         var game = Game.Class.ME;
         var epoch = this.sendBuffer.Epoch;
         var level = hero._level;
-        var key = LevelUtils.KeyOfActiveLevel(game, level);
-        if (!key.IsValid || epoch != this.sendBuffer.Epoch || hero.destroyed
+        var key = GameLevels.KeyOfActiveLevel(game, level);
+        var isEffectOutsideCurrentWorld = !key.IsValid || epoch != this.sendBuffer.Epoch || hero.destroyed
             || !ReferenceEquals(hero, game?.hero) || !ReferenceEquals(level, hero._level)
-            || !this.host.CanUploadFrames)
+            || !session.CanUploadFrames;
+        if (isEffectOutsideCurrentWorld)
         {
             return;
         }
 
-        this.sendBuffer.RecordVisualEffect(key, this.host.GetHeroGeneration(hero),
-            new HeroVisualEffectSample(this.host.SyncedTimeMs, effect));
+        this.sendBuffer.RecordVisualEffect(key, actions.ObserveLevel(hero),
+        new HeroVisualEffectSample(session.SyncedTimeMs, effect));
     }
 
-    /// <summary>Captures the local hero and sends at most one in-flight frame.</summary>
-    public void CaptureAndUpload(Hero hero)
+    void IOnLocalHeroPostUpdate.OnPostUpdate(Hero hero)
     {
-        if (!this.host.CanUploadFrames || this.disposed || this.UploadBroken)
+        var isFrameUploadUnavailable = !session.CanUploadFrames || this.UploadBroken;
+        if (isFrameUploadUnavailable)
         {
             return;
         }
 
         var game = Game.Class.ME;
-        if (hero != game?.hero || hero.destroyed || !hero.initDone || hero.spr == null)
+        var cannotCaptureHero = hero != game?.hero || hero.destroyed || !hero.initDone;
+        if (cannotCaptureHero)
         {
             return;
         }
 
-        var levelKey = LevelUtils.KeyOfActiveLevel(game, hero._level);
+        var sprite = hero.spr;
+        if (sprite == null)
+        {
+            return;
+        }
+
+        var levelKey = GameLevels.KeyOfActiveLevel(game, hero._level);
         if (!levelKey.IsValid)
         {
             return;
         }
 
         var epoch = this.sendBuffer.Epoch;
-        var capturedTimeMs = this.host.SyncedTimeMs;
-        var appliedPickupAward = this.host.AppliedItemDropAward;
-        var animation = this.animations.Capture(hero.spr, levelKey, capturedTimeMs);
-        var (spawn, state) = HeroUtils.Collect(hero, this.host.LocalGuid, capturedTimeMs);
+        var capturedTimeMs = session.SyncedTimeMs;
+        var world = session.ClientWorld;
+        var appliedPickupAward = world?.AppliedItemDropAward ?? 0;
 
-        // Native reads can reenter level loading. Publish only a still-current capture.
-        if (!this.host.CanUploadFrames || this.disposed || this.UploadBroken
-            || this.sendBuffer.Epoch != epoch || game != Game.Class.ME
-            || hero != game?.hero || hero.destroyed || this.host.AppliedItemDropAward != appliedPickupAward
-            || new LevelKey(state.LevelId, state.SubLevelIndex) != levelKey
-            || LevelUtils.KeyOfActiveLevel(game, hero._level) != levelKey)
+        bool IsCaptureCurrent() => !this.UploadBroken && session.CanUploadFrames
+            && this.sendBuffer.Epoch == epoch && session.ClientWorld == world
+            && game == Game.Class.ME && hero == game?.hero && !hero.destroyed
+            && (world?.AppliedItemDropAward ?? 0) == appliedPickupAward
+            && GameLevels.KeyOfActiveLevel(game, hero._level) == levelKey;
+
+        var animation = this.animations.Capture(sprite, levelKey, capturedTimeMs);
+        var (spawn, state) = LocalHeroSnapshot.Capture(hero, session.LocalGuid, levelKey, capturedTimeMs);
+
+        if (!IsCaptureCurrent())
         {
             return;
         }
 
         state.Animation = animation;
-        state.HeroGeneration = this.host.GetHeroGeneration(hero);
-        var waitingCommand = this.host.RetainRequiredLoadout(spawn, state.HeroGeneration, capturedTimeMs);
-        if (this.uploadTask != null && !this.uploadTask.IsCompleted)
+        state.HeroGeneration = actions.ObserveLevel(hero);
+        var waitingCommand = this.RetainRequiredLoadout(spawn, state.HeroGeneration, capturedTimeMs);
+        var uploadInProgress = this.uploadTask is { IsCompleted: false };
+        if (uploadInProgress)
         {
             return;
         }
 
-        var combatVisuals = this.host.CaptureCombatVisuals(hero, levelKey, this.animations, capturedTimeMs);
-        if (this.sendBuffer.Epoch != epoch || this.disposed || !this.host.CanUploadFrames || game != Game.Class.ME
-            || hero != game?.hero || hero.destroyed || this.host.AppliedItemDropAward != appliedPickupAward
-            || LevelUtils.KeyOfActiveLevel(game, hero._level) != levelKey
-            || this.host.GetHeroGeneration(hero) != state.HeroGeneration)
+        var combatVisuals = visuals.CaptureCombatVisuals(hero, levelKey, this.animations, capturedTimeMs);
+        var didCaptureBecomeStale = !IsCaptureCurrent() || actions.ObserveLevel(hero) != state.HeroGeneration;
+        if (didCaptureBecomeStale)
         {
             return;
         }
 
         this.sendBuffer.StoreCapture(spawn, state, capturedTimeMs, combatVisuals);
-        var frame = this.sendBuffer.BuildFrameAndRecord(this.host.AppliedLootAward, appliedPickupAward,
+        var frame = this.sendBuffer.BuildFrameAndRecord(session.ClientWorld?.AppliedLootAward ?? 0, appliedPickupAward,
             forceSpawn: waitingCommand != null);
         if (frame == null)
         {
@@ -126,12 +154,25 @@ internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger l
         this.uploadTask = this.RunUploadAsync(frame);
     }
 
+    private HeroCommandMessage? RetainRequiredLoadout(HeroSpawn spawn, int generation, long nowMs)
+    {
+        if (!actions.Commands.TryGetRequiredLoadout(nowMs, generation, out var command, out var loadout))
+        {
+            return null;
+        }
+        spawn.Loadout = loadout;
+        return command;
+    }
+
     public ClientFrameBundle BuildBundle(ClientFrameRangeRequest request)
-        => this.sendBuffer.BuildBundle(request);
+        => session.CanUploadFrames
+            ? this.sendBuffer.BuildBundle(request)
+            : new ClientFrameBundle { Unavailable = true };
 
     public void SetEpoch(int epoch)
     {
-        if (epoch > this.sendBuffer.Epoch)
+        var epochExceedsSendBufferEpoch = epoch > this.sendBuffer.Epoch;
+        if (epochExceedsSendBufferEpoch)
         {
             this.animations.Clear();
         }
@@ -144,46 +185,51 @@ internal sealed class GuestFrameUploader(IGuestFrameUploaderHost host, ILogger l
         this.sendBuffer.ResetLocalHeroState();
     }
 
-    public void Clear()
+    public ValueTask DisposeAsync()
     {
+        this.hooks.Dispose();
         this.animations.Clear();
         this.sendBuffer.Clear();
+        return new ValueTask(this.uploadTask ?? Task.CompletedTask);
     }
 
     private async Task RunUploadAsync(ClientWorldFrame frame)
     {
         try
         {
-            await this.host.UploadClientFrameAsync(frame).ConfigureAwait(false);
+            await session.Server.UploadClientWorldFrame(frame).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            this.HandleUploadFailure(ex);
+            await session.GameContext;
+            this.OnUploadFailed(ex);
         }
     }
 
-    private void HandleUploadFailure(Exception ex)
+    private void OnUploadFailed(Exception ex)
     {
-        if (this.disposed)
+        if (session.IsDisposed)
         {
             return;
         }
 
-        if (ex is StreamJsonRpc.ConnectionLostException
-            or OperationCanceledException)
+        var uploadDisconnected = ex is StreamJsonRpc.ConnectionLostException
+            or OperationCanceledException;
+        if (uploadDisconnected)
         {
             this.UploadBroken = true;
             return;
         }
 
         var now = Environment.TickCount64;
-        if (now - this.lastUploadErrorLogMs < 1000)
+        var isErrorLogThrottled = now - this.lastUploadErrorLogMs < 1000;
+        if (isErrorLogThrottled)
         {
             return;
         }
 
         this.lastUploadErrorLogMs = now;
-        this.logger.Warning(
+        logger.Warning(
             "UploadClientWorldFrame failed: {Message}",
             ex.Message);
     }

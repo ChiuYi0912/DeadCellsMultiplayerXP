@@ -1,20 +1,14 @@
 namespace DeadCellsMultiplayerX;
 
-using DeadCellsMultiplayerX.Diagnostics;
-using System.Runtime.ExceptionServices;
 using dc;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
-using ModCore.Events.Interfaces.Game;
 using DeadCellsMultiplayerX.Composition;
+using DeadCellsMultiplayerX.Diagnostics;
+using DeadCellsMultiplayerX.Engine;
 using ModCore.Events.Interfaces;
+using ModCore.Events.Interfaces.Game;
 using ModCore.Mods;
 using ModCore.Modules;
 using ModCore.Utilities;
-#if DEBUG
-using dc.en;
-using HaxeProxy.Runtime;
-#endif
-
 internal sealed class ModEntry(ModInfo info) : ModBase(info), IOnAfterLoadingAssets, IOnGameExit, IDisposable
 {
     private readonly HookGroup hooks = new();
@@ -41,10 +35,7 @@ internal sealed class ModEntry(ModInfo info) : ModBase(info), IOnAfterLoadingAss
 
         Environment.SetEnvironmentVariable("DCCM_MULTIPLAYER_NO_CLIENT", "1");
 
-#if DEBUG
-        //UseCSharpHeroPostUpdate(this.Logger);
-#endif
-        ClientCompositionRoot.Start();
+        ClientCompositionRoot.Start(this.hooks);
 
         GetText.Instance.RegisterMod("DeadCellsMultiplayerX");
 
@@ -56,18 +47,11 @@ internal sealed class ModEntry(ModInfo info) : ModBase(info), IOnAfterLoadingAss
 #endif
     }
 
-#if DEBUG
-    internal static void UseCSharpHeroPostUpdate()
-    {
-        var method = typeof(Hero).GetMethod(nameof(Hero.postUpdate), System.Type.EmptyTypes);
-        HaxeProxyUtils.UseCSharpVersionCode(method!, throwOnCompiled: false);
-    }
-#endif
-
     void IOnGameExit.OnGameExit() => this.Dispose();
 
     public void Dispose()
     {
+        TaskScheduler.UnobservedTaskException -= this.TaskScheduler_UnobservedTaskException;
         this.hooks.Dispose();
         GC.SuppressFinalize(this);
     }
@@ -87,8 +71,6 @@ internal sealed class ModEntry(ModInfo info) : ModBase(info), IOnAfterLoadingAss
         catch (Exception ex)
         {
             this.Logger.Error("{ex}", ex);
-            //System.Diagnostics.Debugger.Break();
-            ExceptionDispatchInfo.Capture(ex).Throw();
             throw;
         }
     }

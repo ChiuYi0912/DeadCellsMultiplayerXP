@@ -41,7 +41,8 @@ namespace Mirror
             // if the drift time is too large, it means we are behind more time.
             // so we need to speed up the timescale.
             // note the threshold should be sendInterval * catchupThreshold.
-            if (drift > absoluteCatchupPositiveThreshold)
+            var driftExceedsAbsoluteCatchupPositiveThreshold = drift > absoluteCatchupPositiveThreshold;
+            if (driftExceedsAbsoluteCatchupPositiveThreshold)
             {
                 // localTimeline += 0.001; // too simple, this would ping pong
                 return 1 + catchupSpeed; // n% faster
@@ -50,7 +51,8 @@ namespace Mirror
             // if the drift time is too small, it means we are ahead of time.
             // so we need to slow down the timescale.
             // note the threshold should be sendInterval * catchupThreshold.
-            if (drift < absoluteCatchupNegativeThreshold)
+            var driftBelowAbsoluteCatchupNegativeThreshold = drift < absoluteCatchupNegativeThreshold;
+            if (driftBelowAbsoluteCatchupNegativeThreshold)
             {
                 // localTimeline -= 0.001; // too simple, this would ping pong
                 return 1 - slowdownSpeed; // n% slower
@@ -98,7 +100,9 @@ namespace Mirror
             // infinitely growing snapshots would make it even worse.
             // for example, run NetworkRigidbodyBenchmark while deep profiling client.
             // the client just grows and reallocates the buffer forever.
-            if (buffer.Count >= bufferLimit) return false;
+            var bufferCountAtLeastBufferLimit = buffer.Count >= bufferLimit;
+            if (bufferCountAtLeastBufferLimit)
+                return false;
 
             // SortedList does not allow duplicates.
             // we don't need to check ContainsKey (which is expensive).
@@ -163,7 +167,8 @@ namespace Mirror
             // note that the first snapshot may be a lagging packet.
             // so we would always be behind by that lag.
             // this requires catchup later.
-            if (buffer.Count == 0)
+            var bufferIsEmpty = buffer.Count == 0;
+            if (bufferIsEmpty)
                 localTimeline = snapshot.remoteTime - bufferTime;
 
             // insert into the buffer.
@@ -177,7 +182,8 @@ namespace Mirror
             if (InsertIfNotExists(buffer, bufferLimit, snapshot))
             {
                 // dynamic buffer adjustment needs delivery interval jitter
-                if (buffer.Count >= 2)
+                var hasInterpolationPair = buffer.Count >= 2;
+                if (hasInterpolationPair)
                 {
                     // note that this is not entirely accurate for scrambled inserts.
                     //
@@ -280,8 +286,9 @@ namespace Mirror
                 // is local time between these two?
                 T first = buffer.Values[i];
                 T second = buffer.Values[i + 1];
-                if (localTimeline >= first.remoteTime &&
-                    localTimeline <= second.remoteTime)
+                var isWithinSampleWindow = localTimeline >= first.remoteTime &&
+                    localTimeline <= second.remoteTime;
+                if (isWithinSampleWindow)
                 {
                     // use these two snapshots
                     from = i;
@@ -295,7 +302,8 @@ namespace Mirror
             // so pick either the first or last, depending on which is closer.
 
             // oldest snapshot ahead of local time?
-            if (buffer.Values[0].remoteTime > localTimeline)
+            var remoteTimeExceedsLocalTimeline = buffer.Values[0].remoteTime > localTimeline;
+            if (remoteTimeExceedsLocalTimeline)
             {
                 from = to = 0;
                 t = 0;

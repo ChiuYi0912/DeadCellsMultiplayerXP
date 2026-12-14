@@ -1,4 +1,4 @@
-﻿// Pool to avoid allocations (from libuv2k)
+// Pool to avoid allocations (from libuv2k)
 // API consistent with Microsoft's ObjectPool<T>.
 using System;
 using System.Collections.Generic;
@@ -36,7 +36,8 @@ namespace Mirror
         {
             // make sure we can't accidentally insert null values into the pool.
             // debugging this would be hard since it would only show on get().
-            if (item == null)
+            var itemIsMissing = item == null;
+            if (itemIsMissing)
                 throw new ArgumentNullException(nameof(item));
 
             objects.Push(item);

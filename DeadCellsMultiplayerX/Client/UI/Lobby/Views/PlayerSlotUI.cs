@@ -48,7 +48,8 @@ internal sealed class PlayerSlotUI
         }
 
         //已绑定同一玩家
-        if (!force && this.Guest?.Guid == guest.Guid)
+        var canReusePlayerSlot = !force && this.Guest?.Guid == guest.Guid;
+        if (canReusePlayerSlot)
         {
             this.Guest = guest;
             this.NameLabel?.set_text(guest.Name.AsHaxeString());
@@ -78,7 +79,8 @@ internal sealed class PlayerSlotUI
 
     public void Clear()
     {
-        if (this.Guest == null)
+        var guestIsMissing = this.Guest == null;
+        if (guestIsMissing)
         {
             return;
         }
@@ -106,7 +108,8 @@ internal sealed class PlayerSlotUI
     //空位
     private void ShowEmpty()
     {
-        if (this.emptyBox != null)
+        var hasEmptyBox = this.emptyBox != null;
+        if (hasEmptyBox)
         {
             return;
         }
@@ -155,9 +158,10 @@ internal sealed class PlayerSlotUI
             return;
         }
 
-        if (this.prevSnapshot.SkinMould != this.Guest.SkinMould
+        var didGuestAppearanceChange = this.prevSnapshot.SkinMould != this.Guest.SkinMould
             || this.prevSnapshot.Name != this.Guest.Name
-            || this.prevSnapshot.IsHost != this.Guest.IsHost)
+            || this.prevSnapshot.IsHost != this.Guest.IsHost;
+        if (didGuestAppearanceChange)
         {
             this.prevSnapshot = this.Guest.Clone();
             this.Bind(this.Guest, force: true);
@@ -272,7 +276,8 @@ internal sealed class PlayerSlotPanel : UIProcess
         for (var i = 0; i < MAX_SLOTS; i++)
         {
             var g = this.Slots[i].Guest;
-            if (g != null && !list.Any(x => x.Guid == g.Guid))
+            var shouldClear = g != null && !list.Any(x => x.Guid == g.Guid);
+            if (shouldClear)
             {
                 this.Slots[i].Clear();
             }
@@ -282,7 +287,8 @@ internal sealed class PlayerSlotPanel : UIProcess
         for (var i = 0; i < list.Count; i++)
         {
             var guest = list[i];
-            if (this.Slots[i].Guest?.Guid == guest.Guid)
+            var guestGuidMatchesGuidNow = this.Slots[i].Guest?.Guid == guest.Guid;
+            if (guestGuidMatchesGuidNow)
             {
                 this.Slots[i].Guest = guest;
                 this.Slots[i].RefreshStatus();
@@ -381,7 +387,8 @@ internal sealed class PlayerSlotPanel : UIProcess
 
     private void ShowNextName()
     {
-        if (this.nameQueue.Count == 0)
+        var nameQueueIsEmpty = this.nameQueue.Count == 0;
+        if (nameQueueIsEmpty)
         {
             this.isShowingName = false;
             return;

@@ -9,15 +9,14 @@ using dc.pow;
 using dc.pr;
 using dc.tool.mv;
 using dc.tool.skill;
-using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using DeadCellsMultiplayerX.Engine;
 using DeadCellsMultiplayerX.Server.World.Actors;
 using DeadCellsMultiplayerX.Server.World.Heroes;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using HaxeProxy.Runtime;
 
 /// <summary>Maintains native Mob threat scores and chooses eligible server Hero targets.</summary>
-internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
+internal sealed class ServerMobThreat : ServerActorComponent
 {
     private const long TargetCheckIntervalMs = 100;
     private const double FirstSightThreat = 5;
@@ -28,7 +27,7 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
     private const long UnreachableDelayMs = 800;
     private const int TauntedAffect = 85;
 
-    private readonly ServerHeroManager heroes;
+    private readonly ServerHeroRoster heroes;
     private readonly ServerEntityRegistry mobs;
     private readonly Func<Game?> gameProvider;
     private readonly Func<long> clock;
@@ -66,7 +65,7 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
         public int NestedDamage { get; set; }
     }
 
-    public ServerMobThreat(ServerHeroManager heroes, ServerEntityRegistry mobs, Func<Game?> gameProvider, Func<long> clock)
+    public ServerMobThreat(ServerHeroRoster heroes, ServerEntityRegistry mobs, Func<Game?> gameProvider, Func<long> clock)
     {
         this.heroes = heroes;
         this.mobs = mobs;
@@ -98,9 +97,10 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
             () => Hook_Taunt.playEffect -= this.Hook_Taunt_playEffect);
     }
 
-    public bool IsValidTarget(Mob mob, ServerHero hero)
+    internal static bool IsValidTarget(Mob mob, ServerHero hero)
     {
-        if (mob.destroyed || !hero.CanBeMobTarget)
+        var destroyedOrCannotBeMobTarget = mob.destroyed || !hero.CanBeMobTarget;
+        if (destroyedOrCannotBeMobTarget)
         {
             return false;
         }
@@ -109,12 +109,13 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
     }
 
     public bool TryGetTargetHero(Mob mob, Entity? entity, out ServerHero hero)
-        => this.heroes.TryGet(entity, out hero) && this.IsValidTarget(mob, hero);
+        => this.heroes.TryGet(entity, out hero) && IsValidTarget(mob, hero);
 
     public ServerHero? ResolveBossTarget(Mob mob)
     {
-        if (this.TryGetTargetHero(mob, mob.aTarget, out var target)
-            || this.TryGetTargetHero(mob, mob.nemesisTarget, out target))
+        var cannotResolveBossTarget = this.TryGetTargetHero(mob, mob.aTarget, out var target)
+            || this.TryGetTargetHero(mob, mob.nemesisTarget, out target);
+        if (cannotResolveBossTarget)
         {
             return target;
         }
@@ -129,8 +130,9 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
         var nearestDistance = double.PositiveInfinity;
         foreach (var hero in this.heroes.Heroes)
         {
-            if (!this.IsValidTarget(mob, hero) || (room != null
-                && map.getRoomAt(hero.Hero.cx, hero.Hero.cy)?.HashlinkPointer != room.HashlinkPointer))
+            var isNotValidTargetOrRoom = !IsValidTarget(mob, hero) || (room != null
+                && map.getRoomAt(hero.Hero.cx, hero.Hero.cy)?.HashlinkPointer != room.HashlinkPointer);
+            if (isNotValidTargetOrRoom)
             {
                 continue;
             }
@@ -138,8 +140,9 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
             var dx = (double)hero.Hero.cx - mob.cx;
             var dy = (double)hero.Hero.cy - mob.cy;
             var distance = (dx * dx) + (dy * dy);
-            if (distance < nearestDistance || (distance == nearestDistance
-                && string.CompareOrdinal(hero.OwnerGuid, nearest?.OwnerGuid) < 0))
+            var distanceBelowNearestDistanceOrDistance = distance < nearestDistance || (distance == nearestDistance
+                && string.CompareOrdinal(hero.OwnerGuid, nearest?.OwnerGuid) < 0);
+            if (distanceBelowNearestDistanceOrDistance)
             {
                 nearest = hero;
                 nearestDistance = distance;
@@ -178,7 +181,8 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
             orig(self, target);
             return;
         }
-        if (!this.IsInvalidTarget(self, target) && this.AllowNemesisTarget(self, target))
+        var isNotInvalidTargetAndAllowNemesisTarget = !this.IsInvalidTarget(self, target) && this.AllowNemesisTarget(self, target);
+        if (isNotInvalidTargetAndAllowNemesisTarget)
         {
             var previous = this.settingNemesis;
             this.settingNemesis = self.HashlinkPointer;
@@ -217,7 +221,8 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
         }
 
         var pointer = self.HashlinkPointer;
-        if (this.detectingThreat != pointer || this.settingNemesis == pointer
+        var detectingThreatDiffersFromPointer = this.detectingThreat != pointer;
+        if (detectingThreatDiffersFromPointer || this.settingNemesis == pointer
             || !this.TryGetTargetHero(self, source, out var target))
         {
             return;
@@ -235,7 +240,8 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
 
     private void Hook_Mob_reduceThreat(Hook_Mob.orig_reduceThreat orig, Mob self, Entity source, double loss)
     {
-        if (this.detectingThreat != self.HashlinkPointer || !this.ManagesThreat(self))
+        var shouldUseNativeThreatDetection = this.detectingThreat != self.HashlinkPointer || !this.ManagesThreat(self);
+        if (shouldUseNativeThreatDetection)
         {
             orig(self, source, loss);
         }
@@ -244,12 +250,14 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
     private void Hook_Mob_setAttackTarget(Hook_Mob.orig_setAttackTarget orig, Mob self, Entity? target)
     {
         var pointer = self.HashlinkPointer;
-        if (target != null && this.ManagesThreat(self) && self.aTarget?.HashlinkPointer != target.HashlinkPointer
-            && self.hasSkillCharging() && this.TryGetTargetHero(self, self.aTarget, out _))
+        var shouldKeepCurrentAttackTarget = target != null && this.ManagesThreat(self) && self.aTarget?.HashlinkPointer != target.HashlinkPointer
+            && self.hasSkillCharging() && this.TryGetTargetHero(self, self.aTarget, out _);
+        if (shouldKeepCurrentAttackTarget)
         {
             return;
         }
-        if (target == null || this.detectingThreat != pointer || this.settingNemesis == pointer)
+        var targetIsMissingOrSettingNemesisMatchesPointer = target == null || this.detectingThreat != pointer || this.settingNemesis == pointer;
+        if (targetIsMissingOrSettingNemesisMatchesPointer)
         {
             orig(self, target);
         }
@@ -265,7 +273,8 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
         self.nemesisTarget = null;
         var encounter = this.GetEncounter(self);
         encounter.NextSelectionAt = 0;
-        if (!self.hasSkillCharging() && self.aTarget?.HashlinkPointer == target.Hero.HashlinkPointer)
+        var isTargetFreeToChange = !self.hasSkillCharging() && self.aTarget?.HashlinkPointer == target.Hero.HashlinkPointer;
+        if (isTargetFreeToChange)
         {
             this.SetSelectedTarget(self, encounter, null, this.clock());
         }
@@ -287,28 +296,33 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
 
     private bool AllowNemesisTarget(Mob mob, Entity target)
     {
-        if (!this.ManagesThreat(mob) || !this.TryGetTargetHero(mob, target, out _))
+        var shouldKeepNativeTarget = !this.ManagesThreat(mob) || !this.TryGetTargetHero(mob, target, out _);
+        if (shouldKeepNativeTarget)
         {
             return true;
         }
 
         var encounter = this.GetEncounter(mob);
         var kind = this.applyingTaunt ? Fixation.Taunt : IsBoss(mob) ? Fixation.Script : Fixation.Pursuit;
-        if (encounter.FixationKind == Fixation.Script && kind == Fixation.Taunt
-            && encounter.FixatedTarget != 0 && mob.nemesisTarget?.HashlinkPointer == encounter.FixatedTarget)
+        var isProtectedScriptFixation = encounter.FixationKind == Fixation.Script && kind == Fixation.Taunt
+            && encounter.FixatedTarget != 0 && mob.nemesisTarget?.HashlinkPointer == encounter.FixatedTarget;
+        if (isProtectedScriptFixation)
         {
             return false;
         }
-        if (kind == Fixation.Pursuit && encounter.BlockedPursuits?.Contains(target.HashlinkPointer) == true)
+        var kindMatchesPursuit = kind == Fixation.Pursuit;
+        if (kindMatchesPursuit && encounter.BlockedPursuits?.Contains(target.HashlinkPointer) == true)
         {
-            if (target is not Hero hero || !CanFight(mob, hero))
+            var missingHeroOrCannotFight = target is not Hero hero || !CanFight(mob, hero);
+            if (missingHeroOrCannotFight)
             {
                 return false;
             }
             encounter.BlockedPursuits.Remove(target.HashlinkPointer);
         }
-        if (encounter.FixatedTarget == target.HashlinkPointer && (encounter.FixationKind == kind
-            || (kind != Fixation.Taunt && encounter.FixationKind == Fixation.Taunt)))
+        var isExistingFixation = encounter.FixatedTarget == target.HashlinkPointer && (encounter.FixationKind == kind
+            || (kind != Fixation.Taunt && encounter.FixationKind == Fixation.Taunt));
+        if (isExistingFixation)
         {
             return true;
         }
@@ -341,7 +355,8 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
         }
 
         var lifeLost = previousLife - System.Math.Max(0, mob.life);
-        if (lifeLost <= 0)
+        var lifeLostIsNonpositive = lifeLost <= 0;
+        if (lifeLostIsNonpositive)
         {
             return;
         }
@@ -349,7 +364,8 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
         // A native hit can synchronously apply another hit to the same Mob.
         for (var outer = sample.Previous; outer != null; outer = outer.Previous)
         {
-            if (outer.Mob == sample.Mob)
+            var mobMatchesExpectedMob = outer.Mob == sample.Mob;
+            if (mobMatchesExpectedMob)
             {
                 outer.NestedDamage += lifeLost;
                 break;
@@ -357,7 +373,8 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
         }
 
         var damage = lifeLost - sample.NestedDamage;
-        if (damage > 0 && !this.IsDisposed && IsLivingEnemy(mob) && this.TryGetTargetHero(mob, source, out var hero))
+        var damageIsPositive = damage > 0;
+        if (damageIsPositive && !this.IsDisposed && IsLivingEnemy(mob) && this.TryGetTargetHero(mob, source, out var hero))
         {
             var encounter = this.GetEncounter(mob);
             encounter.MaxLife = encounter.MaxLife > 0 ? encounter.MaxLife : System.Math.Max(1, previousMaxLife);
@@ -382,9 +399,11 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
             this.detectingThreat = previous;
         }
 
-        if (!this.IsDisposed && IsLivingEnemy(mob))
+        var isNotDisposedAndIsLivingEnemy = !this.IsDisposed && IsLivingEnemy(mob);
+        if (isNotDisposedAndIsLivingEnemy)
         {
-            if (previousTarget != null && mob.aTarget == null)
+            var hasPreviousTargetAndATargetIsMissing = previousTarget != null && mob.aTarget == null;
+            if (hasPreviousTargetAndATargetIsMissing)
             {
                 mob.move?.stop();
                 encounter.NextSelectionAt = 0;
@@ -396,7 +415,8 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
 
     private void SelectThreatTarget(Mob mob, ThreatEncounter encounter, long now)
     {
-        if (now < encounter.NextSelectionAt && (mob.nemesisTarget?.HashlinkPointer ?? 0) == encounter.FixatedTarget)
+        var canReuseThreatTarget = now < encounter.NextSelectionAt && (mob.nemesisTarget?.HashlinkPointer ?? 0) == encounter.FixatedTarget;
+        if (canReuseThreatTarget)
         {
             return;
         }
@@ -405,14 +425,19 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
         var hadFixation = encounter.FixatedTarget != 0;
         // Some native Mob overrides write nemesisTarget directly.
         var fixedTarget = mob.nemesisTarget;
-        if (fixedTarget != null && encounter.FixatedTarget != fixedTarget.HashlinkPointer)
+        if (fixedTarget != null)
         {
-            encounter.FixatedTarget = fixedTarget.HashlinkPointer;
-            encounter.FixationKind = IsBoss(mob) ? Fixation.Script : Fixation.Pursuit;
+            var fixatedTargetDiffersFromHashlinkPointer = encounter.FixatedTarget != fixedTarget.HashlinkPointer;
+            if (fixatedTargetDiffersFromHashlinkPointer)
+            {
+                encounter.FixatedTarget = fixedTarget.HashlinkPointer;
+                encounter.FixationKind = IsBoss(mob) ? Fixation.Script : Fixation.Pursuit;
+            }
         }
 
         var current = this.TryGetTargetHero(mob, mob.aTarget, out var active) ? active.Hero : null;
-        if (current != null && mob.hasSkillCharging())
+        var hasCurrentAndHasSkillCharging = current != null && mob.hasSkillCharging();
+        if (hasCurrentAndHasSkillCharging)
         {
             return;
         }
@@ -432,30 +457,37 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
                 return;
             }
 
-            if (encounter.FixationKind == Fixation.Pursuit)
+            var fixationKindMatchesPursuit = encounter.FixationKind == Fixation.Pursuit;
+            if (fixationKindMatchesPursuit)
             {
                 (encounter.BlockedPursuits ??= []).Add(locked.Hero.HashlinkPointer);
             }
             mob.nemesisTarget = null;
             hadFixation = true;
         }
-        else if (fixedTarget != null && !this.IsInvalidTarget(mob, fixedTarget))
+        else
         {
-            // Native scripts can fixate entities outside the roster of player Heroes.
-            return;
+            var hasFixedTargetAndIsNotInvalidTarget = fixedTarget != null && !this.IsInvalidTarget(mob, fixedTarget);
+            if (hasFixedTargetAndIsNotInvalidTarget)
+            {
+                // Native scripts can fixate entities outside the roster of player Heroes.
+                return;
+            }
         }
         encounter.FixatedTarget = 0;
 
         var currentCanFight = current != null && CanFight(mob, current);
         var keepCurrent = current != null && !hadFixation && HasChaseTime(encounter, current, currentCanFight, now);
-        if (keepCurrent && (!currentCanFight || now < encounter.NextSwitchAt))
+        var keepCurrentAndCurrentCanFight = keepCurrent && (!currentCanFight || now < encounter.NextSwitchAt);
+        if (keepCurrentAndCurrentCanFight)
         {
             return;
         }
 
         var best = this.FindThreatTarget(mob, encounter, current, keepCurrent && !hadFixation);
         this.SetSelectedTarget(mob, encounter, best ?? (keepCurrent ? current : null), now);
-        if (mob.aTarget == null && encounter.MaxLife > 0 && now - encounter.LastContactAt >= UnreachableDelayMs)
+        var shouldClearThreatScores = mob.aTarget == null && encounter.MaxLife > 0 && now - encounter.LastContactAt >= UnreachableDelayMs;
+        if (shouldClearThreatScores)
         {
             ClearThreatScores(mob);
             encounter.Discovered?.Clear();
@@ -473,22 +505,30 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
         var threats = mob.threatList;
         for (var i = 0; i < threats.length; i++)
         {
-            var entry = AffectCodec.ToObject<MobThreat>((object?)threats.getDyn(i));
-            if (entry == null || !this.TryGetTargetHero(mob, entry.e, out var candidate) || !CanFight(mob, candidate.Hero))
+            var entry = HashlinkValues.ToObject<MobThreat>((object?)threats.getDyn(i));
+            if (entry == null)
+            {
+                continue;
+            }
+
+            var notTryGetTargetHeroOrCannotFight = !this.TryGetTargetHero(mob, entry.e, out var candidate) || !CanFight(mob, candidate.Hero);
+            if (notTryGetTargetHeroOrCannotFight)
             {
                 continue;
             }
 
             encounter.BlockedPursuits?.Remove(candidate.Hero.HashlinkPointer);
             var score = entry.score;
-            if (score < minimumScore || score < bestScore)
+            var scoreBelowMinimumScoreOrScoreBelowBestScore = score < minimumScore || score < bestScore;
+            if (scoreBelowMinimumScoreOrScoreBelowBestScore)
             {
                 continue;
             }
 
             var distance = DistanceSquared(mob, candidate.Hero);
-            if (best == null || score > bestScore || distance < bestDistance || (distance == bestDistance
-                && string.CompareOrdinal(candidate.OwnerGuid, best.OwnerGuid) < 0))
+            var bestIsMissingOrDistance = best == null || score > bestScore || distance < bestDistance || (distance == bestDistance
+                && string.CompareOrdinal(candidate.OwnerGuid, best.OwnerGuid) < 0);
+            if (bestIsMissingOrDistance)
             {
                 best = candidate;
                 bestScore = score;
@@ -500,7 +540,8 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
 
     private void SetSelectedTarget(Mob mob, ThreatEncounter encounter, Hero? target, long now)
     {
-        if (mob.aTarget?.HashlinkPointer == target?.HashlinkPointer)
+        var isCurrentMobTarget = mob.aTarget?.HashlinkPointer == target?.HashlinkPointer;
+        if (isCurrentMobTarget)
         {
             return;
         }
@@ -524,7 +565,8 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
             encounter.UnreachableSince = null;
             return true;
         }
-        if (encounter.UnreachableTarget != target.HashlinkPointer)
+        var unreachableTargetDiffersFromHashlinkPointer = encounter.UnreachableTarget != target.HashlinkPointer;
+        if (unreachableTargetDiffersFromHashlinkPointer)
         {
             encounter.UnreachableTarget = target.HashlinkPointer;
             encounter.UnreachableSince = now;
@@ -545,9 +587,10 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
 
         var chaseRange = mob.threatDistanceAttack;
         var movement = mob.move;
-        if (DistanceSquared(mob, target) <= chaseRange * chaseRange
+        var canChaseTarget = DistanceSquared(mob, target) <= chaseRange * chaseRange
             && (movement is not MvWalk || mob.moveWalkSpeed > 0)
-            && movement?.canGoto(target.cx, target.cy) == true)
+            && movement?.canGoto(target.cx, target.cy) == true;
+        if (canChaseTarget)
         {
             return true;
         }
@@ -555,8 +598,9 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
         var oldSkills = mob.oldSkills;
         for (var i = 0; oldSkills != null && i < oldSkills.length; i++)
         {
-            if (AffectCodec.ToObject<OldMobSkill>((object?)oldSkills.getDyn(i)) is { destroyed: false } skill
-                && skill.getTouchingAreaFor(target) != null)
+            var hasSkillAndHasGetTouchingAreaFor = HashlinkValues.ToObject<OldMobSkill>((object?)oldSkills.getDyn(i)) is { destroyed: false } skill
+                && skill.getTouchingAreaFor(target) != null;
+            if (hasSkillAndHasGetTouchingAreaFor)
             {
                 return true;
             }
@@ -564,8 +608,9 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
         var skills = mob.skills;
         for (var i = 0; skills != null && i < skills.length; i++)
         {
-            if (AffectCodec.ToObject<MobSkill>((object?)skills.getDyn(i)) is { destroyed: false } skill
-                && skill.getTouchingAreaFor(target, default) != null)
+            var hasSkillAndHasGetTouchingAreaForNow = HashlinkValues.ToObject<MobSkill>((object?)skills.getDyn(i)) is { destroyed: false } skill
+                && skill.getTouchingAreaFor(target, default) != null;
+            if (hasSkillAndHasGetTouchingAreaForNow)
             {
                 return true;
             }
@@ -596,8 +641,9 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
         var threats = mob.threatList;
         for (var i = 0; i < threats.length; i++)
         {
-            var entry = AffectCodec.ToObject<MobThreat>((object?)threats.getDyn(i));
-            if (entry != null && entry.e?.HashlinkPointer == target.HashlinkPointer)
+            var entry = HashlinkValues.ToObject<MobThreat>((object?)threats.getDyn(i));
+            var isThreatForTarget = entry != null && entry.e?.HashlinkPointer == target.HashlinkPointer;
+            if (isThreatForTarget)
             {
                 return entry;
             }
@@ -631,7 +677,7 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
     {
         if (this.heroes.TryGet(target, out var hero))
         {
-            return !this.IsValidTarget(mob, hero);
+            return !IsValidTarget(mob, hero);
         }
 
         // Before world initialization there are no registered Ghosts to shadow game.hero.
@@ -667,17 +713,22 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
             {
                 return;
             }
-            if (entry.Native is Mob mob && IsLivingEnemy(mob)
-                && (level == null || mob._level.HashlinkPointer == level.HashlinkPointer))
+            if (entry.Native is Mob mob)
             {
-                this.RemoveTarget(mob, target);
+                var isLivingEnemyAndLevel = IsLivingEnemy(mob)
+                && (level == null || mob._level.HashlinkPointer == level.HashlinkPointer);
+                if (isLivingEnemyAndLevel)
+                {
+                    this.RemoveTarget(mob, target);
+                }
             }
         }
     }
 
     private static bool IsLivingEnemy(Mob mob)
     {
-        if (mob.destroyed || mob.life <= 0)
+        var isDead = mob.destroyed || mob.life <= 0;
+        if (isDead)
         {
             return false;
         }
@@ -697,13 +748,15 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
                 mob.move?.stop();
             }
         }
-        if (mob.nemesisTarget?.HashlinkPointer == pointer)
+        var nemesisTargetHashlinkPointerMatchesPointer = mob.nemesisTarget?.HashlinkPointer == pointer;
+        if (nemesisTargetHashlinkPointerMatchesPointer)
         {
             // Native clearNemesisTarget also clears an unrelated aTarget.
             mob.nemesisTarget = null;
         }
         mob.removeAllThreatFor(target);
-        if (!mob.destroyed && mob.aTarget?.HashlinkPointer == pointer)
+        var isLiveMobTargetingHero = !mob.destroyed && mob.aTarget?.HashlinkPointer == pointer;
+        if (isLiveMobTargetingHero)
         {
             mob.setAttackTarget(null);
         }
@@ -711,7 +764,8 @@ internal sealed class ServerMobThreat : ServerActorComponent, IServerMobThreat
 
     protected override void OnTick(long nowMs)
     {
-        if (nowMs < this.nextTargetCheckMs)
+        var nowMsBelowNextTargetCheckMs = nowMs < this.nextTargetCheckMs;
+        if (nowMsBelowNextTargetCheckMs)
         {
             return;
         }

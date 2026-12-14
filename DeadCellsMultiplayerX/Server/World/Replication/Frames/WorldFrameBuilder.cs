@@ -145,7 +145,8 @@ internal sealed class WorldFrameBuilder
     public WorldFrame? Build(double dt, long serverTimeMs)
     {
         this.accumulator += dt;
-        if (this.accumulator < SEND_INTERVAL_SECONDS)
+        var accumulatorBelowSendIntervalSeconds = this.accumulator < SEND_INTERVAL_SECONDS;
+        if (accumulatorBelowSendIntervalSeconds)
         {
             return null;
         }
@@ -171,7 +172,8 @@ internal sealed class WorldFrameBuilder
         var first = this.history[0].Sequence;
         var last = this.history[^1].Sequence;
 
-        if (request.FromSequence < first || request.ToSequence > last)
+        var fromSequenceBelowFirstOrToSequenceExceedsLast = request.FromSequence < first || request.ToSequence > last;
+        if (fromSequenceBelowFirstOrToSequenceExceedsLast)
         {
             this.ResyncServed++;
             var available = this.history
@@ -225,7 +227,8 @@ internal sealed class WorldFrameBuilder
     /// </summary>
     private List<EntityEvent> CollectEntityEvents(List<(IServerEntityEventSource Source, int Count)> pending)
     {
-        if (this.eventSources.Count == 0)
+        var eventSourcesIsEmpty = this.eventSources.Count == 0;
+        if (eventSourcesIsEmpty)
         {
             return [];
         }
@@ -281,7 +284,8 @@ internal sealed class WorldFrameBuilder
         this.Sequence = frame.Sequence;
         this.BuiltFrames++;
 
-        if (this.BuiltFrames == 1)
+        var builtFramesMatches1 = this.BuiltFrames == 1;
+        if (builtFramesMatches1)
         {
             Logger.Information(
                 "First world frame emitted: epoch={Epoch} seq={Sequence} heroes={Heroes}",
@@ -289,7 +293,8 @@ internal sealed class WorldFrameBuilder
         }
 
         this.history.Add(frame);
-        if (this.history.Count > MAX_HISTORY)
+        var isHistoryOverCapacity = this.history.Count > MAX_HISTORY;
+        if (isHistoryOverCapacity)
         {
             this.history.RemoveRange(0, this.history.Count - MAX_HISTORY);
         }

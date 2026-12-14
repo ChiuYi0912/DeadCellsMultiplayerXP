@@ -199,7 +199,8 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
             return;
         }
 
-        if (frame.Epoch != this.Epoch)
+        var frameEpochDiffersFromEpoch = frame.Epoch != this.Epoch;
+        if (frameEpochDiffersFromEpoch)
         {
             channel.Sequencer.NoteDroppedOld();
             return;
@@ -250,7 +251,8 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
 
     public bool TryGetFreshHeroState(string guid, long nowMs, long maxAgeMs, out HeroDynamic state)
     {
-        if (this.channels.TryGetValue(guid, out var channel) && nowMs - channel.LastDeliveryMs <= maxAgeMs)
+        var tryGetValueAndNowMsDifferenceAtMostMaxAgeMs = this.channels.TryGetValue(guid, out var channel) && nowMs - channel.LastDeliveryMs <= maxAgeMs;
+        if (tryGetValueAndNowMsDifferenceAtMostMaxAgeMs)
         {
             return this.TryGetHeroState(guid, out state);
         }
@@ -285,7 +287,8 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
             // static spawn has not arrived yet must not appear as a hero
             // without HeroSpawn, otherwise the client requests a full
             // resync every second until the spawn catches up.
-            if (channel.LastSpawn == null)
+            var lastSpawnIsMissing = channel.LastSpawn == null;
+            if (lastSpawnIsMissing)
             {
                 continue;
             }
@@ -367,7 +370,8 @@ internal sealed class ClientFrameCollector(Func<long> getTime)
             if (upload.Spawn != null)
             {
                 channel.LastSpawnAppliedPickupAward = frame.AppliedItemDropAward;
-                if (channel.LastSpawn == null || !upload.Spawn.SameAs(channel.LastSpawn))
+                var lastSpawnIsMissingOrNotSameAs = channel.LastSpawn == null || !upload.Spawn.SameAs(channel.LastSpawn);
+                if (lastSpawnIsMissingOrNotSameAs)
                 {
                     channel.SpawnVersion++;
                     upload.Spawn.Version = channel.SpawnVersion;

@@ -50,7 +50,8 @@ public abstract class UIProcess : Process, IEventReceiver, IDisposableObservable
         EventSystem.AddReceiver(this);
 
         var layers = Main.Class.ME?.root;
-        if (layers != null)
+        var hasLayers = layers != null;
+        if (hasLayers)
         {
             var layer = dpLayer ?? Const.Class.ROOT_DP_MENU;
             this.createRootInLayers(layers, layer);
@@ -76,7 +77,8 @@ public abstract class UIProcess : Process, IEventReceiver, IDisposableObservable
             ? dc.libs.Process.Class.CUSTOM_STAGE_HEIGHT
             : dc.hxd.Window.Class.getInstance().get_height();
 
-        if (w == this.ScreenW && h == this.ScreenH)
+        var wMatchesScreenWAndHMatchesScreenH = w == this.ScreenW && h == this.ScreenH;
+        if (wMatchesScreenWAndHMatchesScreenH)
         {
             return;
         }

@@ -24,6 +24,7 @@ internal sealed class ServerWorld : IDisposable
     private readonly CancellationToken token;
     private readonly ServerMobEntityHandler mobEntities;
     private readonly ServerLootRuntime loot;
+    private readonly LootAllocation allocation;
     private readonly ServerItemDropHandler itemDrops;
     private readonly ServerDoorEntityHandler doors;
     private readonly ServerHeroCombatVisuals combatVisuals;
@@ -38,9 +39,9 @@ internal sealed class ServerWorld : IDisposable
     public WorldFrameBuilder Frames { get; }
     public ServerActorRuntime Actors { get; }
     /// <summary>供世界初始化和成员变更使用；由 Actor 的 Hero 组件负责销毁。</summary>
-    public ServerHeroManager Heroes { get; }
+    public ServerHeroRoster Heroes { get; }
 
-    public ServerWorld(Func<long> getTime, int epoch, ServerHeroManager heroes, ServerDoorKeys doorKeys)
+    public ServerWorld(Func<long> getTime, int epoch, ServerHeroRoster heroes, ServerDoorKeys doorKeys)
     {
         this.getTime = getTime;
         this.Epoch = epoch;
@@ -53,7 +54,8 @@ internal sealed class ServerWorld : IDisposable
         entityHandlers.Register(this.mobEntities);
         entityHandlers.Register(new ServerLootEntityHandler());
         this.loot = new ServerLootRuntime(this.Entities, doorKeys);
-        this.doors = new ServerDoorEntityHandler(this.Entities, doorKeys, this.loot, this.Heroes);
+        this.allocation = new LootAllocation(this.Entities, this.loot.Pickup);
+        this.doors = new ServerDoorEntityHandler(this.Entities, doorKeys, this.loot.Pickup, this.Heroes);
         entityHandlers.Register(this.doors);
         this.itemDrops = new ServerItemDropHandler(this.Entities);
         entityHandlers.Register(this.itemDrops);
@@ -65,8 +67,8 @@ internal sealed class ServerWorld : IDisposable
         this.Actors = new(this.Heroes, this.ClientFrames, this.Entities,
             getTime, () => this.ClientFrames.Epoch, this.loot, this.itemDrops, this.doors);
         this.Frames = this.Actors.CreateFrameBuilder(this.ClientFrames, this.EntityBuilder, this.AreaAffects,
-            this.loot.CollectPendingAwards, this.loot.CollectBrokenGoldNuggets, this.itemDrops.CollectPendingAwards);
-        // Initialize before native creation registers entities and attaches modifiers.
+            this.loot.Pickup.CollectPendingAwards, this.loot.CollectBrokenGoldNuggets, this.itemDrops.CollectPendingAwards);
+        // Initialize before native creation registers entities.
         this.Frames.BeginEpoch(epoch);
         this.Actors.BeginEpoch(epoch);
         this.mobEntities.RegisterHooks();
@@ -105,7 +107,7 @@ internal sealed class ServerWorld : IDisposable
         {
             return null;
         }
-        this.loot.TickMagnets(this.Heroes, this.ClientFrames, now);
+        this.allocation.TickMagnets(this.Heroes, this.ClientFrames, now);
         if (this.IsDisposed)
         {
             return null;
@@ -113,7 +115,7 @@ internal sealed class ServerWorld : IDisposable
         var frame = this.Frames.Build(dt, now);
         if (frame != null)
         {
-            this.loot.MarkPublishedMagnets(frame);
+            this.allocation.MarkPublishedMagnets(frame);
         }
         return frame;
     }
@@ -136,8 +138,9 @@ internal sealed class ServerWorld : IDisposable
     {
         this.VerifyActive();
         var map = this.IsRunning ? level.map : null;
-        if (map == null || data.Cx < 0 || data.Cx >= map.wid
-            || data.Cy < 0 || data.Cy >= map.hei)
+        var cannotSpawnLoot = map == null || data.Cx < 0 || data.Cx >= map.wid
+            || data.Cy < 0 || data.Cy >= map.hei;
+        if (cannotSpawnLoot)
         {
             return 0;
         }
@@ -147,11 +150,15 @@ internal sealed class ServerWorld : IDisposable
     public void ReceiveClientFrame(string guid, ClientWorldFrame frame)
     {
         this.VerifyActive();
-        if (this.IsRunning && frame != null && frame.Epoch == this.Epoch)
+        if (this.IsRunning && frame != null)
         {
-            this.loot.AcknowledgeAwards(guid, frame.AppliedLootAward);
-            this.itemDrops.AcknowledgeAwards(guid, frame.AppliedItemDropAward);
-            this.ClientFrames.ReceiveClientFrame(guid, frame);
+            var frameEpochMatchesEpoch = frame.Epoch == this.Epoch;
+            if (frameEpochMatchesEpoch)
+            {
+                this.loot.Pickup.AcknowledgeAwards(guid, frame.AppliedLootAward);
+                this.itemDrops.AcknowledgeAwards(guid, frame.AppliedItemDropAward);
+                this.ClientFrames.ReceiveClientFrame(guid, frame);
+            }
         }
     }
 
@@ -163,7 +170,8 @@ internal sealed class ServerWorld : IDisposable
 
     private void VerifyGameThread()
     {
-        if (Thread.CurrentThread != this.gameThread)
+        var currentThreadDiffersFromGameThread = Thread.CurrentThread != this.gameThread;
+        if (currentThreadDiffersFromGameThread)
         {
             throw new InvalidOperationException("Server world must be accessed on the game thread.");
         }
@@ -189,7 +197,7 @@ internal sealed class ServerWorld : IDisposable
         this.Cleanup(this.Frames.Clear, "world frame history");
         this.Cleanup(this.ClientFrames.Clear, "client frames");
         this.Cleanup(this.Entities.ResetWorld, "entity registry");
-        this.Cleanup(this.AreaAffects.Clear, "area affects");
+        this.Cleanup(this.AreaAffects.Dispose, "area affects");
         this.lifetime.Dispose();
     }
 

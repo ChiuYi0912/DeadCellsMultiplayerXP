@@ -13,8 +13,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="../../DeadCellsMultiplayerX/Engine/Hooks/Shared/HookGroup.cs" Link="Hooks/HookGroup.cs" />
-    <Compile Include="../../DeadCellsMultiplayerX/Engine/Hooks/Shared/HookLease.cs" Link="Hooks/HookLease.cs" />
+    <Compile Include="../../DeadCellsMultiplayerX/Engine/HookGroup.cs" Link="Hooks/HookGroup.cs" />
   </ItemGroup>
 
   <ItemGroup>

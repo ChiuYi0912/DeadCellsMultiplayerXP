@@ -2,19 +2,18 @@ namespace DeadCellsMultiplayerX.Client.World.Mobs.Replication;
 
 using dc.en;
 using DeadCellsMultiplayerX.Client.Session.Guest;
+using DeadCellsMultiplayerX.Client.World.Animation;
 using DeadCellsMultiplayerX.Client.World.Frames;
-using DeadCellsMultiplayerX.Client.World.Mobs.Behavior;
+using DeadCellsMultiplayerX.Client.World.Mobs;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Engine.Adapters.Animation;
-using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Combat;
-using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
+using DeadCellsMultiplayerX.Gameplay.Mobs;
 
 /// <summary>Applies sampled motion, animation, affects and vitals; does not create, kill or repair mobs.</summary>
 internal sealed class ClientMobStateApplier(
-    GuestGameSession session, ClientMobModifierRegistry mobModifiers, WorldFrameHistory history)
+    GuestGameSession session, MobSkillReplay skillReplay, WorldFrameHistory history)
 {
     private readonly GuestGameSession session = session;
-    private readonly ClientMobModifierRegistry mobModifiers = mobModifiers;
+    private readonly MobSkillReplay skillReplay = skillReplay;
     private readonly WorldFrameHistory history = history;
     private readonly ClientMobAffectState affectState = new();
     private readonly Dictionary<uint, SpriteAnimationPlayer> animations = [];
@@ -35,7 +34,7 @@ internal sealed class ClientMobStateApplier(
 
     public void ApplyVitals(EntityDynamic state, Mob mob, long processedDamage)
     {
-        if (!NativeMobDamage.IsSupportedTarget(mob))
+        if (!MobDamage.IsSupportedTarget(mob))
         {
             return;
         }
@@ -44,7 +43,8 @@ internal sealed class ClientMobStateApplier(
         if (this.predictedDamage.TryGetValue(state.NetId, out var pending))
         {
             pending.RemoveAll(hit => hit.CommandId > 0 && hit.CommandId <= processedDamage);
-            if (pending.Count == 0)
+            var pendingIsEmpty = pending.Count == 0;
+            if (pendingIsEmpty)
             {
                 this.predictedDamage.Remove(state.NetId);
             }
@@ -57,7 +57,7 @@ internal sealed class ClientMobStateApplier(
         mob.life = state.Life > 0 ? (int)Math.Max(1L, state.Life - remainingDamage) : 0;
     }
 
-    public void InterpolateState(uint netId, Mob mob, long nowMs)
+    public void InterpolateState(uint netId, Mob mob)
     {
         var nowSec = this.session.SyncedTimeMs / 1000.0;
 
@@ -84,17 +84,16 @@ internal sealed class ClientMobStateApplier(
         mob.bdx = 0;
         mob.bdy = 0;
 
-        var handled = this.mobModifiers.DispatchClientUpdate(mob, nowMs);
         if (mob.destroyed)
         {
             return;
         }
-        this.SyncAnimation(netId, mob, prev.Animation, next.Animation, renderTimeSec, handled);
+        this.SyncAnimation(netId, mob, prev.Animation, next.Animation, renderTimeSec);
 
         this.affectState.SyncAffectsFromSnapshot(
             netId, mob, next.Affects ?? prev.Affects, nowSec);
 
-        if (!NativeMobDamage.IsSupportedTarget(mob))
+        if (!MobDamage.IsSupportedTarget(mob))
         {
             var serverLife = (int)Math.Round(prev.Life + ((next.Life - prev.Life) * alpha));
             mob.life = serverLife;
@@ -121,12 +120,11 @@ internal sealed class ClientMobStateApplier(
         mob.life = dynamic.Life;
         mob.maxLife = dynamic.MaxLife;
         var nowSec = this.session.SyncedTimeMs / 1000.0;
-        var handled = this.mobModifiers.DispatchClientUpdate(mob, this.session.SyncedTimeMs);
         if (mob.destroyed)
         {
             return;
         }
-        this.SyncAnimation(dynamic.NetId, mob, null, dynamic.Animation?.CurrentOnly(), nowSec, handled);
+        this.SyncAnimation(dynamic.NetId, mob, null, dynamic.Animation?.CurrentOnly(), nowSec);
 
         this.affectState.SyncAffectsFromSnapshot(
             dynamic.NetId, mob, dynamic.Affects, nowSec);
@@ -154,16 +152,17 @@ internal sealed class ClientMobStateApplier(
     }
 
     private void SyncAnimation(uint netId, Mob mob, AnimationSnapshot? previous, AnimationSnapshot? next,
-        double renderTimeSec, bool handledByModifier)
+        double renderTimeSec)
     {
         // Replacing the native cast clip discards its frame/end callbacks before the skill releases.
-        if (handledByModifier || this.mobModifiers.IsPlayingNativeAttack(mob))
+        if (this.skillReplay.IsPlayingNativeAttack(mob))
         {
             this.ReleaseAnimation(netId);
             return;
         }
 
-        if (previous == null && next == null)
+        var previousIsMissingAndNextIsMissing = previous == null && next == null;
+        if (previousIsMissingAndNextIsMissing)
         {
             return;
         }

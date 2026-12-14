@@ -5,7 +5,7 @@ using DeadCellsMultiplayerX.Contracts.MobBehavior;
 /// <summary>
 /// 服务端 mob 出站事件队列实现。
 /// </summary>
-internal sealed class ServerMobEventOutbox : IServerMobEventOutbox
+internal sealed class ServerMobEventOutbox
 {
     private readonly List<MobModifierEvent> pending = [];
 

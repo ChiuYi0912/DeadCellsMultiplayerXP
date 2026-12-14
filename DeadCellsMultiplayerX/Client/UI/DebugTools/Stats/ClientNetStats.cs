@@ -109,7 +109,8 @@ internal static class ClientNetStats
 
         var identity = $"PlayersID:{shortGuid} Level:{level} HeroStats={hero}";
 
-        if (world == null)
+        var worldIsMissing = world == null;
+        if (worldIsMissing)
         {
             return new ClientNetSnapshot(
                 HasSession: true,

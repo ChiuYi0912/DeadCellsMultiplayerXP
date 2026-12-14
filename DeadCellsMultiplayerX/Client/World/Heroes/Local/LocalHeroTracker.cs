@@ -3,7 +3,9 @@ namespace DeadCellsMultiplayerX.Client.World.Heroes.Local;
 using dc.en;
 using dc.pr;
 using DeadCellsMultiplayerX.Client.Integration.Events;
+using DeadCellsMultiplayerX.Engine;
 using DeadCellsMultiplayerX.Foundation.Lifecycle;
+using ModCore.Events;
 
 /// <summary>Owns local hero event subscriptions and coordinates observation before game-rule repair.</summary>
 internal sealed class LocalHeroTracker :
@@ -25,10 +27,22 @@ IOnLocalHeroPostUpdate
         this.State.Capture(game, game?.hero, allowLevelFallback: true);
     }
 
+    internal static void RegisterPostUpdate(HookGroup hooks)
+        => hooks.Subscribe(
+            () => Hook_Hero.postUpdate += PublishPostUpdate,
+            () => Hook_Hero.postUpdate -= PublishPostUpdate);
+
+    private static void PublishPostUpdate(Hook_Hero.orig_postUpdate orig, Hero hero)
+    {
+        orig(hero);
+        EventSystem.BroadcastEvent<IOnLocalHeroPostUpdate, Hero>(hero);
+    }
+
     void IOnLocalHeroInitDone.OnHeroInitDone(Hero hero)
     {
         var game = Game.Class.ME;
-        if (this.IsDisposed || game == null || !ReferenceEquals(hero, game.hero))
+        var cannotHeroInitDone = this.IsDisposed || game == null || !ReferenceEquals(hero, game.hero);
+        if (cannotHeroInitDone)
         {
             return;
         }
@@ -38,14 +52,16 @@ IOnLocalHeroPostUpdate
     void IOnLocalHeroPostUpdate.OnPostUpdate(Hero hero)
     {
         var game = Game.Class.ME;
-        if (this.IsDisposed || game == null || !ReferenceEquals(hero, game.hero))
+        var cannotPostUpdate = this.IsDisposed || game == null || !ReferenceEquals(hero, game.hero);
+        if (cannotPostUpdate)
         {
             return;
         }
         this.State.Capture(game, hero, allowLevelFallback: false);
 #if DEBUG
         var signature = $"{this.State.CurrentLevelId}#{this.State.SubLevelIndex}";
-        if (signature != this.lastLevelSignature)
+        var signatureDiffersFromLastLevelSignature = signature != this.lastLevelSignature;
+        if (signatureDiffersFromLastLevelSignature)
         {
             this.lastLevelSignature = signature;
             this.Logger.Information("Local level: {LevelId}#{SubLevelIndex} inSubLevel={InSubLevel}",

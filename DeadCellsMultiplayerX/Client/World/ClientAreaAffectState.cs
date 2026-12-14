@@ -5,8 +5,8 @@ using dc.pr;
 using dc.tool;
 using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
-using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Engine;
+using DeadCellsMultiplayerX.Gameplay.Levels;
 using ModCore.Utilities;
 using Serilog;
 
@@ -26,7 +26,7 @@ internal sealed class ClientAreaAffectState(GuestGameSession session) : IClientW
     /// <summary>
     /// 服务端快照接管的区域
     /// </summary>
-    private readonly Dictionary<string, LevelAreaAffect> owned = [];
+    private readonly Dictionary<AreaAffectKey, LevelAreaAffect> owned = [];
     private int lastEpoch = int.MinValue;
     private bool disposed;
 
@@ -50,7 +50,8 @@ internal sealed class ClientAreaAffectState(GuestGameSession session) : IClientW
             return;
         }
 
-        if (frame.Epoch != this.lastEpoch)
+        var frameEpochDiffersFromLastEpoch = frame.Epoch != this.lastEpoch;
+        if (frameEpochDiffersFromLastEpoch)
         {
             this.lastEpoch = frame.Epoch;
             this.RemoveAllOwned();
@@ -64,13 +65,14 @@ internal sealed class ClientAreaAffectState(GuestGameSession session) : IClientW
         }
 
         var game = GuestGameSession.Game;
-        if (game == null)
+        var gameIsMissing = game == null;
+        if (gameIsMissing)
         {
             return;
         }
 
         var nowSec = this.session.SyncedTimeMs / 1000.0;
-        HashSet<string> serverKeys = [];
+        HashSet<AreaAffectKey> serverKeys = [];
         var count = Math.Min(states.Count, MAX_ENTRIES);
 
         for (var i = 0; i < count; i++)
@@ -85,7 +87,7 @@ internal sealed class ClientAreaAffectState(GuestGameSession session) : IClientW
                 continue;
             }
 
-            var level = LevelUtils.ResolveLevel(
+            var level = GameLevels.ResolveLevel(
                 game, state.LevelId, state.SubLevelIndex);
             if (level == null)
             {
@@ -93,25 +95,28 @@ internal sealed class ClientAreaAffectState(GuestGameSession session) : IClientW
             }
 
             var age = nowSec - state.ServerTimeSec;
-            if (age < 0.0)
+            var ageBelow0 = age < 0.0;
+            if (ageBelow0)
             {
                 age = 0.0;
             }
 
             var remainingSec = state.RemainingSec - age;
-            if (remainingSec <= 0.0)
+            var cannotWorldFrame = !double.IsFinite(remainingSec) || remainingSec <= 0.0;
+            if (cannotWorldFrame)
             {
                 continue;
             }
 
-            var key = Key(level, state.Cx, state.Cy, state.A);
+            var key = new AreaAffectKey(new(state.LevelId, state.SubLevelIndex), state.Cx, state.Cy, state.A);
             serverKeys.Add(key);
 
             this.owned.TryGetValue(key, out var affect);
-            if (affect != null
+            var shouldRemove = affect != null
                 && (affect.level == null
                     || !ReferenceEquals(affect.level, level)
-                    || affect.frames <= 0.0))
+                    || affect.frames <= 0.0);
+            if (shouldRemove)
             {
                 this.owned.Remove(key);
                 affect = null;
@@ -193,9 +198,9 @@ internal sealed class ClientAreaAffectState(GuestGameSession session) : IClientW
         }
     }
 
-    private void RemoveMissingOwned(HashSet<string> serverKeys)
+    private void RemoveMissingOwned(HashSet<AreaAffectKey> serverKeys)
     {
-        List<string>? stale = null;
+        List<AreaAffectKey>? stale = null;
 
         foreach (var key in this.owned.Keys)
         {
@@ -236,7 +241,8 @@ internal sealed class ClientAreaAffectState(GuestGameSession session) : IClientW
     {
         try
         {
-            if (affect.level != null)
+            var hasLevel = affect.level != null;
+            if (hasLevel)
             {
                 affect.setDurationS(0.0);
             }
@@ -257,8 +263,9 @@ internal sealed class ClientAreaAffectState(GuestGameSession session) : IClientW
 
         for (var i = 0; i < list.length; i++)
         {
-            var affect = AffectCodec.ToObject<LevelAreaAffect>(list.getDyn(i));
-            if (affect == null || affect!.frames > 0.0)
+            var affect = HashlinkValues.ToObject<LevelAreaAffect>(list.getDyn(i));
+            var affectIsMissingOrFramesIsPositive = affect == null || affect!.frames > 0.0;
+            if (affectIsMissingOrFramesIsPositive)
             {
                 continue;
             }
@@ -292,7 +299,4 @@ internal sealed class ClientAreaAffectState(GuestGameSession session) : IClientW
 
         return result;
     }
-
-    private static string Key(Level level, int cx, int cy, int a)
-        => $"{LevelUtils.KeyOf(level)}|{cx}|{cy}|{a}";
 }

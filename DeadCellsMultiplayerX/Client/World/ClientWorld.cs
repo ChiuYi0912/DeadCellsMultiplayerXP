@@ -1,7 +1,6 @@
 namespace DeadCellsMultiplayerX.Client.World;
 
 using dc.en;
-using dc.pr;
 using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Client.UI.DebugTools;
 using DeadCellsMultiplayerX.Client.World.Doors;
@@ -12,13 +11,14 @@ using DeadCellsMultiplayerX.Client.World.Heroes.Remote;
 using DeadCellsMultiplayerX.Client.World.Heroes.Replay;
 using DeadCellsMultiplayerX.Client.World.Items;
 using DeadCellsMultiplayerX.Client.World.Loot;
-using DeadCellsMultiplayerX.Client.World.Mobs.Behavior;
+using DeadCellsMultiplayerX.Client.World.Mobs;
 using DeadCellsMultiplayerX.Client.World.Mobs.Replication;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.MobBehavior;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Foundation.Lifecycle;
+using DeadCellsMultiplayerX.Gameplay.Levels;
 using DeadCellsMultiplayerX.Networking.HeroMessages;
 
 /// <summary>
@@ -34,7 +34,7 @@ internal sealed class ClientWorld : Disposable
     private bool started;
 
     private readonly WorldFrameReceiver frameReceiver;
-    private readonly RemoteHeroManager remoteHeroes;
+    private readonly RemoteHeroes remoteHeroes;
     private readonly ClientEntityStore entityStore;
     private readonly ClientEntityReplication entityReplication;
 
@@ -56,12 +56,12 @@ internal sealed class ClientWorld : Disposable
         this.doors = new ClientDoorReplicator(session, this.entityStore);
 
         this.localHeroTracker = new LocalHeroTracker(session.CanRepairHeroTargetability);
-        this.remoteHeroes = new RemoteHeroManager(
+        this.remoteHeroes = new RemoteHeroes(
             session, this.localHeroTracker.State, localGuid,
             this.frameReceiver.History, this.frameReceiver.HeroSpawns);
-        this.MobModifiers = new ClientMobModifierRegistry(session, this.entityStore, this.remoteHeroes);
+        this.SkillReplay = new MobSkillReplay(session, this.entityStore, this.remoteHeroes);
         this.remoteMobs = new ClientMobReplicator(
-            session, this.MobModifiers, this.frameReceiver.History, this.entityStore, this.frameReceiver.RequestResync);
+            session, this.SkillReplay, this.frameReceiver.History, this.entityStore, this.frameReceiver.RequestResync);
         var receiver = new HeroMessageReceiver<HeroEventMessage, bool>(HeroMessageProtocol.Catalog,
             HeroMessageDirection.ServerToClient);
         receiver.Bind<CommandResultData>(session.AcknowledgeCommand);
@@ -123,7 +123,8 @@ internal sealed class ClientWorld : Disposable
                 continue;
             }
 
-            if (this.dispatchDepth == 0)
+            var dispatchDepthIsZero = this.dispatchDepth == 0;
+            if (dispatchDepthIsZero)
             {
                 this.components.RemoveAt(index);
             }
@@ -140,27 +141,18 @@ internal sealed class ClientWorld : Disposable
     }
 
     /// <summary>The owner must publish this world before starting network delivery.</summary>
-    public void Start()
+    public void Start(bool enteredFromPreviousLevel)
     {
         ObjectDisposedException.ThrowIf(this.IsDisposed, this);
         if (this.started)
         {
             return;
         }
-        var levels = new List<Level>();
-        var subLevels = GuestGameSession.Game?.subLevels;
-        if (subLevels != null)
+        if (enteredFromPreviousLevel)
         {
-            for (var i = 0; i < subLevels.length; i++)
-            {
-                if (subLevels.getDyn(i) is Level level)
-                {
-                    levels.Add(level);
-                }
-            }
+            this.remoteMobs.ClearLocalMobs(GameLevels.Loaded(GuestGameSession.Game));
+            ObjectDisposedException.ThrowIf(this.IsDisposed, this);
         }
-        this.remoteMobs.ClearLocalMobs(levels);
-        ObjectDisposedException.ThrowIf(this.IsDisposed, this);
 
         this.started = true;
         this.loot.Start();
@@ -174,7 +166,8 @@ internal sealed class ClientWorld : Disposable
     /// </summary>
     public void ReceiveWorldFrame(WorldFrame frame)
     {
-        if (this.started && !this.IsDisposed)
+        var startedAndIsNotDisposed = this.started && !this.IsDisposed;
+        if (startedAndIsNotDisposed)
         {
             this.frameReceiver.Receive(frame);
         }
@@ -185,7 +178,8 @@ internal sealed class ClientWorld : Disposable
     /// </summary>
     public void Tick(long nowMs)
     {
-        if (!this.started || this.IsDisposed)
+        var isInactive = !this.started || this.IsDisposed;
+        if (isInactive)
         {
             return;
         }
@@ -217,7 +211,7 @@ internal sealed class ClientWorld : Disposable
     /// <summary>
     /// 客户端 mob 修改器入口
     /// </summary>
-    internal ClientMobModifierRegistry MobModifiers { get; }
+    internal MobSkillReplay SkillReplay { get; }
 
     /// <summary>
     /// 当前是否正在应用服务端区域效果
@@ -233,7 +227,7 @@ internal sealed class ClientWorld : Disposable
     internal bool IsRemoteCombatHero(Hero hero) => this.remoteHeroes.IsCombatProxy(hero);
 
     internal bool TryGetMobAttack(Mob mob, dc.tool.skill.OldMobSkill skill, out MobModifierEvent action)
-        => this.MobModifiers.TryGetAttack(mob, skill, out action);
+        => this.SkillReplay.TryGetAttack(mob, skill, out action);
     internal void RequestGoldNugget(dc.en.inter.GoldNugget nugget) => this.loot.RequestGoldNugget(nugget);
 
     /// <summary>
@@ -263,8 +257,9 @@ internal sealed class ClientWorld : Disposable
         foreach (var record in this.entityStore.Records)
         {
             entityCount++;
-            if (record.Kind == EntityKind.Mob
-                && this.entityStore.GetByPointer(record.NativePointer) is Mob { destroyed: false })
+            var hasLiveMobReplica = record.Kind == EntityKind.Mob
+                && this.entityStore.GetByPointer(record.NativePointer) is Mob { destroyed: false };
+            if (hasLiveMobReplica)
             {
                 mobCount++;
             }
@@ -318,7 +313,8 @@ internal sealed class ClientWorld : Disposable
     private void BeginComponentDispatch()
     {
         this.VerifyGameThread();
-        if (this.dispatchDepth == 0)
+        var dispatchDepthIsZeroNow = this.dispatchDepth == 0;
+        if (dispatchDepthIsZeroNow)
         {
             // Tick 内交付的帧继承本次 Tick 开始时的组件范围。
             this.dispatchComponentCount = this.components.Count;
@@ -342,7 +338,8 @@ internal sealed class ClientWorld : Disposable
     private void EndComponentDispatch()
     {
         this.dispatchDepth--;
-        if (this.dispatchDepth == 0 && this.hasRemovedComponents)
+        var shouldRemoveAll = this.dispatchDepth == 0 && this.hasRemovedComponents;
+        if (shouldRemoveAll)
         {
             this.components.RemoveAll(static component => component == null);
             this.hasRemovedComponents = false;
@@ -351,7 +348,8 @@ internal sealed class ClientWorld : Disposable
 
     private void VerifyGameThread()
     {
-        if (Environment.CurrentManagedThreadId != this.gameThreadId)
+        var currentManagedThreadIdDiffersFromGameThreadId = Environment.CurrentManagedThreadId != this.gameThreadId;
+        if (currentManagedThreadIdDiffersFromGameThreadId)
         {
             throw new InvalidOperationException("Client world components must be accessed on the game thread.");
         }
@@ -359,7 +357,8 @@ internal sealed class ClientWorld : Disposable
 
     private void OnBaselineDelivered(int epoch)
     {
-        if (this.started && !this.IsDisposed && this.Epoch == epoch)
+        var startedAndEpochMatchesExpectedEpoch = this.started && !this.IsDisposed && this.Epoch == epoch;
+        if (startedAndEpochMatchesExpectedEpoch)
         {
             this.BaselineApplied?.Invoke(this, epoch);
         }
@@ -378,7 +377,7 @@ internal sealed class ClientWorld : Disposable
         this.DisposeSafely(this.actionReplay, "action replay");
         try
         {
-            this.MobModifiers?.Clear();
+            this.SkillReplay.ClearAttacks();
         }
         catch (Exception ex)
         {

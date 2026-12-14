@@ -54,7 +54,7 @@ public sealed record HeroParticleEffect(
 
     internal bool IsValid()
     {
-        if (this.Kind is < HeroParticleEffectKind.HitLines or > HeroParticleEffectKind.LightningBoltWhip
+        var cannotIsValid = this.Kind is < HeroParticleEffectKind.HitLines or > HeroParticleEffectKind.LightningBoltWhip
             || !IsCoordinate(this.X) || !IsCoordinate(this.Y)
             || this.Color is not (null or (>= 0 and <= 0xFFFFFF)) || this.Direction is < -1 or > 1
             || this.Angle is not (>= -32 and <= 32) || this.Radius is not (>= 0 and <= 512)
@@ -63,7 +63,8 @@ public sealed record HeroParticleEffect(
             || this.SparkCount is not (null or (>= 0 and <= 32))
             || this.DeflectCount is not (null or (>= 0 and <= 32))
             || this.SecondaryColor is not (null or (>= 0 and <= 0xFFFFFF))
-            || this.Scale is not (null or (>= 0 and <= 32)) || this.Alpha is not (null or (>= 0 and <= 1)))
+            || this.Scale is not (null or (>= 0 and <= 32)) || this.Alpha is not (null or (>= 0 and <= 1));
+        if (cannotIsValid)
         {
             return false;
         }

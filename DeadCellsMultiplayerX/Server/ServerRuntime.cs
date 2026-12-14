@@ -1,18 +1,20 @@
 namespace DeadCellsMultiplayerX.Server;
 
-using dc;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
-using DeadCellsMultiplayerX.Server.Integration.Hooks;
+using dc.libs.heaps.slib;
+using dc.pr;
+using DeadCellsMultiplayerX.Bytecode;
+using DeadCellsMultiplayerX.Engine;
 using DeadCellsMultiplayerX.Server.Session;
+using HashlinkNET.Bytecode;
+using HaxeProxy.Runtime;
 using Microsoft.VisualStudio.Threading;
 using ModCore;
 using ModCore.Events.Interfaces.Game;
-using ModCore.Utilities;
+using ModCore.Events.Interfaces.VM;
 using Serilog;
 
-internal sealed partial class ServerRuntime : Module<ServerRuntime>,
-    IServerLifecycleHookHost,
-    IServerLevelHookHost,
+internal sealed class ServerRuntime : Module<ServerRuntime>,
+    IOnModifyingHlCode,
     IOnBeforeGameInit,
     IOnGameExit,
     IDisposable
@@ -29,6 +31,15 @@ internal sealed partial class ServerRuntime : Module<ServerRuntime>,
             .GetMethod("StartGame")!
             .CreateDelegate<Func<int>>()
             ();
+    }
+
+    internal bool HasWorkerPatches { get; private set; }
+
+    void IOnModifyingHlCode.OnModifyingHlCode(HlCode code)
+    {
+        ServerBytecode.Rewrite(code);
+        this.HasWorkerPatches = true;
+        Serilog.Log.Information("Installed Worker bytecode for Entity visibility and window mode");
     }
 
     void IOnBeforeGameInit.OnBeforeGameInit() => this.Init();
@@ -50,19 +61,19 @@ internal sealed partial class ServerRuntime : Module<ServerRuntime>,
     internal string SavePath { get; } = Path.GetTempFileName();
 
     /// <summary>
-    /// 图集路径映射。
-    /// </summary>
-
-    /// <summary>
     /// 在 TitleScreen 创建会话后挂载。
     /// </summary>
-    internal void AttachSession(ServerSession newSession)
+    private void StartServerSession(Hook_TitleScreen.orig_initTitleScreen orig, TitleScreen self, SpriteLib titleLib, Ref<int> bgType)
     {
-        newSession.VerifyGameThread();
-        if (this.IsStopping || this.Session != null)
+        orig(self, titleLib, bgType);
+
+        var isStoppingOrHasSession = this.IsStopping || this.Session != null;
+        if (isStoppingOrHasSession)
         {
-            throw new InvalidOperationException("Server cannot attach another session.");
+            return;
         }
+
+        var newSession = new ServerSession();
         var worlds = new WorldCoordinator(newSession, this.SavePath);
         this.Session = newSession;
         this.Worlds = worlds;
@@ -100,22 +111,13 @@ internal sealed partial class ServerRuntime : Module<ServerRuntime>,
     {
         this.GameThread = Thread.CurrentThread;
 
-#if DEBUG
-        //ModEntry.UseCSharpHeroPostUpdate(Log);
-#endif
-        // Hook 必须在读取配置前就位，保持与原 ServerRuntime.Init 的顺序一致。
-        ServerHookBootstrap.Install(this, this.hooks);
+        // Install save isolation before Options.load reads native settings.
+        new WorkerEnvironment(this.SavePath).Configure(this.hooks, this.HasWorkerPatches);
+        this.hooks.Subscribe(
+            () => Hook_TitleScreen.initTitleScreen += this.StartServerSession,
+            () => Hook_TitleScreen.initTitleScreen -= this.StartServerSession);
 
         // 避免影响本地配置
-        var options = Options.Class.load();
-        dc.tool.File.Class.PATH = Path.GetDirectoryName(this.SavePath)!.AsHaxeString();
-        Options.Class.FILE = Path.GetFileName(Path.GetTempFileName()).AsHaxeString();
-
-        options.skipCinematics = true; // 跳过动画
-        options.disableLoreRooms = true; // 关闭剧情房
-
-        options.save();
-
         AppDomain.CurrentDomain.ProcessExit += this.OnProcessExit;
 
         Log.Information("Server hooks installed.");
@@ -125,7 +127,8 @@ internal sealed partial class ServerRuntime : Module<ServerRuntime>,
 
     private void OnProcessExit(object? sender, EventArgs e)
     {
-        if (Thread.CurrentThread == this.GameThread)
+        var currentThreadMatchesGameThread = Thread.CurrentThread == this.GameThread;
+        if (currentThreadMatchesGameThread)
         {
             this.Dispose();
             return;
@@ -143,11 +146,13 @@ internal sealed partial class ServerRuntime : Module<ServerRuntime>,
     /// </summary>
     public void Dispose()
     {
-        if (Thread.CurrentThread != this.GameThread)
+        var currentThreadDiffersFromGameThread = Thread.CurrentThread != this.GameThread;
+        if (currentThreadDiffersFromGameThread)
         {
             throw new InvalidOperationException("Server native teardown must run on the game thread.");
         }
-        if (this.shutdownTask != null)
+        var hasShutdownTask = this.shutdownTask != null;
+        if (hasShutdownTask)
         {
             return;
         }

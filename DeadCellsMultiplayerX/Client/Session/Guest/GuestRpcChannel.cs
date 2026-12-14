@@ -1,105 +1,92 @@
 namespace DeadCellsMultiplayerX.Client.Session.Guest;
 
 using System.Diagnostics;
+using DeadCellsMultiplayerX.Networking.Rpc.Contracts;
 using DeadCellsMultiplayerX.Networking.Transport;
+using Microsoft.VisualStudio.Threading;
 using Nerdbank.Streams;
 using Serilog;
-using Serilog.Events;
 using StreamJsonRpc;
 
 /// <summary>Owns one RPC endpoint, its multiplexed transport and its trace listeners.</summary>
-internal sealed class GuestRpcChannel : IDisposable, IAsyncDisposable
+internal sealed class GuestRpcChannel : IDisposable, System.IAsyncDisposable
 {
-    private readonly Lock gate = new();
     private readonly Stream stream;
+    private readonly string role;
+    private readonly SynchronizationContext gameContext;
+    private readonly CancellationToken stopToken;
+    private readonly JsonRpc rpc;
     private readonly MultiplexingStream multiplexingStream;
     private readonly TraceSource traceSource;
     private readonly ILogger logger;
-    private TaskCompletionSource? stopped;
+    private Task? shutdown;
 
-    public GuestRpcChannel(Stream stream, string role, ILogger logger)
+    public GuestRpcChannel(Stream stream, string role, SynchronizationContext gameContext,
+        ILogger logger, CancellationToken stopToken)
     {
         this.stream = stream;
+        this.role = role;
+        this.gameContext = gameContext;
+        this.stopToken = stopToken;
         this.logger = logger;
-        this.Rpc = stream.CreateJsonRpc(role, out this.multiplexingStream, out this.traceSource);
+        this.rpc = stream.CreateJsonRpc(role, out this.multiplexingStream, out this.traceSource);
     }
 
-    public JsonRpc Rpc { get; }
+    public event Action? Disconnected;
 
-    public void Dispose() => _ = this.StopAsync();
+    public bool IsOpen => !this.rpc.IsDisposed;
 
-    public ValueTask DisposeAsync() => new(this.StopAsync());
+    public TPeer Attach<TPeer>() where TPeer : class => this.rpc.Attach<TPeer>();
 
-    private Task StopAsync()
+    public void Start(IGuestRPC? target = null)
     {
-        TaskCompletionSource completion;
-        lock (this.gate)
+        if (target != null)
         {
-            if (this.stopped != null)
+            this.rpc.SynchronizationContext = this.gameContext;
+            this.rpc.AddLocalRpcTarget(typeof(IGuestRPC), target,
+                new JsonRpcTargetOptions { DisposeOnDisconnect = false });
+        }
+
+        this.rpc.Disconnected += this.OnDisconnected;
+        this.rpc.StartListening();
+    }
+
+    private void OnDisconnected(object? sender, JsonRpcDisconnectedEventArgs e)
+    {
+        var closingLocally = e.Reason == DisconnectedReason.LocallyDisposed || this.stopToken.IsCancellationRequested;
+        if (closingLocally)
+        {
+            return;
+        }
+
+        this.logger.Warning(e.Exception, "{Role} RPC disconnected: {Reason}: {Description}",
+            this.role, e.Reason, e.Description);
+        this.Disconnected?.Invoke();
+    }
+
+    public void Dispose() => _ = this.DisposeAsync().AsTask();
+
+    public async ValueTask DisposeAsync()
+    {
+        await this.gameContext;
+        await (this.shutdown ??= CloseAsync()).ConfigureAwait(false);
+
+        async Task CloseAsync()
+        {
+            this.rpc.Disconnected -= this.OnDisconnected;
+            this.Disconnected = null;
+            var muxClose = this.multiplexingStream.DisposeAsync().AsTask();
+            this.rpc.Dispose();
+            this.stream.Dispose();
+
+            var pending = Task.WhenAll(muxClose, this.multiplexingStream.Completion, this.rpc.DispatchCompletion);
+            await pending.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            this.traceSource.Close();
+
+            if (pending.Exception is { } error)
             {
-                return this.stopped.Task;
+                this.logger.Debug(error, "{Role} RPC shutdown completed with errors", this.role);
             }
-            completion = this.stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        }
-
-        _ = this.FinishStopAsync().ContinueWith(
-            task =>
-            {
-                completion.TrySetResult();
-                if (task.IsFaulted)
-                {
-                    this.logger.Warning(task.Exception, "Guest RPC shutdown failed");
-                }
-            },
-            CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
-
-        return completion.Task;
-    }
-
-    private async Task FinishStopAsync()
-    {
-        var muxStop = this.StopMuxAsync();
-        try
-        {
-            await this.CloseAsync(this.Rpc.Dispose, "close").ConfigureAwait(false);
-            await this.CloseAsync(this.stream.Dispose, "input close").ConfigureAwait(false);
-            await this.ObserveShutdownAsync(muxStop, "mux close").ConfigureAwait(false);
-            await this.ObserveShutdownAsync(this.multiplexingStream.Completion,
-                "transport shutdown", LogEventLevel.Debug).ConfigureAwait(false);
-            await this.ObserveShutdownAsync(this.Rpc.DispatchCompletion,
-                "dispatch shutdown").ConfigureAwait(false);
-        }
-        finally
-        {
-            await this.CloseAsync(this.traceSource.Close, "trace close").ConfigureAwait(false);
         }
     }
-
-    // An async boundary also captures a synchronous failure from DisposeAsync.
-    private async Task StopMuxAsync()
-        => await this.multiplexingStream.DisposeAsync().ConfigureAwait(false);
-
-    private Task CloseAsync(Action close, string operation)
-        => this.ObserveShutdownAsync(Task.CompletedTask.ContinueWith(
-            _ => close(),
-            CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default), operation);
-
-    private Task ObserveShutdownAsync(
-        Task task, string operation, LogEventLevel level = LogEventLevel.Warning)
-        => task.ContinueWith(
-            completed =>
-            {
-                if (completed.IsFaulted)
-                {
-                    this.logger.Write(level, completed.Exception,
-                        "Guest RPC {Operation} failed", operation);
-                }
-            },
-            CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
 }

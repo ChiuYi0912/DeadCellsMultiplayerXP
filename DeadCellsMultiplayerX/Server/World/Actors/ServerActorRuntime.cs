@@ -22,13 +22,13 @@ internal sealed class ServerActorRuntime : Disposable
     private readonly List<ServerActorComponent> components = [];
     private readonly ServerActorComponent[] tickOrder = [];
 
-    public ServerActorRuntime(ServerHeroManager heroes, ClientFrameCollector frames, ServerEntityRegistry entities,
+    public ServerActorRuntime(ServerHeroRoster heroes, ClientFrameCollector frames, ServerEntityRegistry entities,
         Func<long> getTime, Func<int> getEpoch, ServerLootRuntime loot, ServerItemDropHandler itemDrops,
         ServerDoorEntityHandler doors)
     {
         var threat = new ServerMobThreat(heroes, entities, () => Game.Class.ME, getTime);
         this.components.Add(threat);
-        var aggro = new ServerAggroManager(heroes, threat, () => Game.Class.ME);
+        var aggro = new MobTargeting(heroes, threat, () => Game.Class.ME);
         this.components.Add(aggro);
         this.mobs = new ServerMobRuntime(entities, getEpoch, getTime, heroes, aggro);
         this.heroes = new ServerHeroComponent(heroes, frames, entities, getTime, aggro, loot, itemDrops, doors,

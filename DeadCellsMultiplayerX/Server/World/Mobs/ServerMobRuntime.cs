@@ -3,43 +3,37 @@ namespace DeadCellsMultiplayerX.Server.World.Mobs;
 using dc;
 using dc.en;
 using dc.en.mob.boss;
-using dc.libs;
 using dc.pr;
-using dc.tool._Cooldown;
 using dc.tool.skill;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.EntityEvents;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
-using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Behavior;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using DeadCellsMultiplayerX.Contracts.MobBehavior;
+using DeadCellsMultiplayerX.Engine;
+using DeadCellsMultiplayerX.Gameplay.Levels;
+using DeadCellsMultiplayerX.Gameplay.Mobs;
+using DeadCellsMultiplayerX.Server.Integration.Events;
 using DeadCellsMultiplayerX.Server.World.Actors;
 using DeadCellsMultiplayerX.Server.World.Heroes;
 using DeadCellsMultiplayerX.Server.World.Mobs.Behavior;
 using DeadCellsMultiplayerX.Server.World.Mobs.Combat;
-using DeadCellsMultiplayerX.Server.World.Mobs.Hooks;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
 using DeadCellsMultiplayerX.Server.World.Replication.Frames;
 using HaxeProxy.Runtime;
+using ModCore.Events;
 
-/// <summary>
-/// 服务端 mob 运行时：把 Hook 的 Mob 生命周期、AI、伤害与技能事件
-/// 收敛为单一入口，Hook 路由只负责适配原版签名。
-/// </summary>
-internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEventSource, IServerMobHookHost
+internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEventSource
 {
-    private const int AI_LOCK_ID = 54525952;
-    private const double INFINITE_FRAMES = double.MaxValue;
-
-    private readonly ServerMobModifierRegistry modifiers;
+    private readonly Func<int> getEpoch;
     private readonly ServerEntityRegistry entities;
     private readonly ServerMobEventOutbox events;
     private readonly ServerMobAttackRouter attacks;
-    private readonly ServerAggroManager aggro;
+    private readonly MobTargeting aggro;
     private readonly Func<long> clock;
     private readonly HookGroup hooks = new();
 
     public ServerMobRuntime(ServerEntityRegistry entities, Func<int> getEpoch, Func<long> clock,
-        ServerHeroManager heroes, ServerAggroManager aggro)
+        ServerHeroRoster heroes, MobTargeting aggro)
     {
         this.entities = entities;
         this.aggro = aggro;
@@ -47,18 +41,13 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
         this.events = new ServerMobEventOutbox();
         this.attacks = new ServerMobAttackRouter(events: this.events);
         this.InfectionRespawner = new ServerMobInfectionRespawner(entities, heroes, clock, this.RemoveMob);
-        this.modifiers = new ServerMobModifierRegistry(entities, getEpoch, clock, heroes, aggro, this.attacks, this.events);
-        new ServerMobHooks(this).RegisterHooks(this.hooks);
+        this.getEpoch = getEpoch;
+        this.RegisterNativeEvents(this.hooks);
         this.InfectionRespawner.RegisterHooks(this.hooks);
-        this.hooks.Add(new DeathEventReceiver(this.modifiers, entities, aggro, clock));
+        this.hooks.Add(new ServerMobDeath(entities, aggro));
     }
 
     internal ServerMobInfectionRespawner InfectionRespawner { get; }
-
-    void IServerMobHookHost.RegisterMob(Mob mob, dc.level.Mob? descriptor, Level level)
-        => this.entities.Register(mob, descriptor, level);
-    void IServerMobHookHost.UnregisterMob(Mob mob)
-        => this.RemoveMob(mob, EntityDespawnReason.Removed);
 
     private void RemoveMob(Mob mob, EntityDespawnReason reason)
     {
@@ -78,36 +67,26 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
             return false;
         }
 
-        if (result.SkillInterrupted && this.attacks.IsCurrent(action)
-            && this.entities.TryGetMob(action.NetId, out var source) && !source.destroyed)
+        if (result.SkillInterrupted && this.attacks.IsCurrent(action))
         {
-            var skill = NativeMobSkill.Find(source, action.SkillId);
-            if (skill != null && skill.chargeF > 0)
+            var tryGetMobAndNotDestroyed = this.entities.TryGetMob(action.NetId, out var source) && !source.destroyed;
+            if (tryGetMobAndNotDestroyed)
             {
-                skill.interrupt();
+                var skill = MobSkills.Find(source, action.SkillId);
+                if (skill != null)
+                {
+                    var chargeFIsPositive = skill.chargeF > 0;
+                    if (chargeFIsPositive)
+                    {
+                        skill.interrupt();
+                    }
+                }
             }
         }
         return true;
     }
 
-    public void TryAttach(Mob mob)
-    {
-        if (!this.IsDisposed)
-        {
-            this.modifiers.TryAttach(mob, this.clock());
-        }
-    }
-
-    public void Detach(Mob mob) => this.modifiers.Detach(mob);
-
-    protected override void OnTick(long nowMs)
-    {
-        this.modifiers.Tick(nowMs);
-        if (!this.IsDisposed)
-        {
-            this.attacks.ExpireResults(nowMs);
-        }
-    }
+    protected override void OnTick(long nowMs) => this.attacks.ExpireResults(nowMs);
 
     protected override void OnBeginEpoch(int epoch) => this.Clear();
 
@@ -123,142 +102,55 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
 
     private void Clear()
     {
-        try
-        {
-            this.modifiers.Clear();
-        }
-        finally
-        {
-            this.InfectionRespawner.Clear();
-            this.events.Clear();
-            this.attacks.Clear();
-        }
+        this.InfectionRespawner.Clear();
+        this.events.Clear();
+        this.attacks.Clear();
     }
 
-    public void OnPreUpdate(Mob mob, Action original)
+    private void RecordSkillStart(
+        Mob mob, OldMobSkill skill, Entity? target, int? data)
     {
-        if (!this.IsDisposed)
-        {
-            this.modifiers.DispatchPreUpdate(mob, this.clock());
-        }
-        this.aggro.RunAsMobHero(mob, original);
-    }
-
-    /// <summary>
-    /// 返回 true 表示修改器已接管本帧，调用方不得再执行原版逻辑。
-    /// </summary>
-    public bool OnFixedUpdate(Mob mob, Action original)
-    {
-        if (this.IsDisposed)
-        {
-            original();
-            return false;
-        }
-
-        var tick = this.clock();
-        if (this.modifiers.DispatchFixedUpdateHandled(mob, tick))
-        {
-            return true;
-        }
-
-        this.modifiers.DispatchFixedUpdate(mob, tick);
-        this.aggro.RunMobWithViewport(mob, original);
-        return false;
-    }
-
-    public void OnPostUpdate(Mob mob, Action original)
-    {
-        this.aggro.RunAsMobHero(mob, original);
-        if (!this.IsDisposed)
-        {
-            this.modifiers.DispatchPostUpdate(mob, this.clock());
-        }
-    }
-
-    void IServerMobHookHost.RunBossUpdate(Mob mob, Action original)
-        => this.aggro.RunBossUpdate(mob, original);
-
-    void IServerMobHookHost.RunBossAttack(Mob mob, Action original)
-        => this.aggro.RunBossAttack(mob, original);
-
-    bool IServerMobHookHost.PrepareImpale(Mob mob, OldMobSkill skill, Func<Entity?, bool> original)
-        => this.aggro.PrepareImpale(mob, skill, original);
-
-    void IServerMobHookHost.UpdateImpale(OldMobSkill skill, Action original)
-        => this.aggro.UpdateImpale(skill, original);
-
-    HlAction IServerMobHookHost.BindImpaleDelay(Delayer delayer, HlAction callback)
-        => this.aggro.BindImpaleDelay(delayer, callback);
-
-    /// <summary>
-    /// 返回 true 表示修改器已接管 AI 行为。
-    /// </summary>
-    public bool OnBehaviourAi(Mob mob) => !this.IsDisposed && this.modifiers.DispatchBehaviourAi(mob, this.clock());
-
-    /// <summary>
-    /// 是否把原版 AI 锁定；修改器要求锁定时写入无限冷却。
-    /// </summary>
-    public bool OnAiLocked(Mob mob, Func<bool> original)
-    {
-        if (this.IsDisposed)
-        {
-            return original();
-        }
-
-        var handled = this.modifiers.DispatchAiLocked(mob, this.clock());
-
-        if (handled is null or false)
-        {
-            return original();
-        }
-
-        var cd = mob.cd;
-        CdInst inst = cd.fastCheck.get(AI_LOCK_ID);
-
-        if (inst == null)
-        {
-            inst = new CdInst(AI_LOCK_ID, INFINITE_FRAMES);
-            cd.fastCheck.set(AI_LOCK_ID, inst);
-            cd.cdList.push(inst);
-        }
-        else
-        {
-            inst.frames = INFINITE_FRAMES;
-        }
-
-        return true;
-    }
-
-    /// <summary>
-    /// 技能准备成功后通知修改器。
-    /// </summary>
-    public void OnSkillPrepare(OldSkill skill, Entity? target, int? data)
-    {
-        if (this.IsDisposed || skill?.owner is not Mob mob)
+        if (this.IsDisposed || mob.destroyed || mob.life <= 0 || skill.destroyed || !this.entities.TryGetNetId(mob, out var netId))
         {
             return;
         }
 
-        this.modifiers.DispatchSkillPrepare(
-            mob, skill, target, data, this.clock());
-    }
-
-    /// <summary>
-    /// 技能执行时通知修改器。
-    /// </summary>
-    public void OnSkillExecute(OldMobSkill skill)
-    {
-        if (this.IsDisposed || skill?.owner is not Mob mob)
+        var level = GameLevels.KeyOf(mob._level);
+        if (!level.IsValid)
         {
             return;
         }
 
-        this.modifiers.DispatchSkillExecute(mob, skill, this.clock());
+        var targetGuid = string.Empty;
+        var hasTarget = target != null;
+        if (hasTarget)
+        {
+            if (!this.aggro.TryGetTargetHero(mob, target, out var combatant))
+            {
+                return;
+            }
+            targetGuid = combatant.OwnerGuid;
+        }
+
+        this.attacks.SubmitSkill(new MobModifierEvent
+        {
+            Epoch = this.getEpoch(),
+            NetId = netId,
+            EntityKind = EntityKind.Mob,
+            Kind = MobModifierEventKind.ActionStarted,
+            SkillId = skill.id.ToString(),
+            TargetGuid = targetGuid,
+            SkillRatio = data,
+            ServerTimeMs = this.clock(),
+            LevelId = level.LevelId,
+            SubLevelIndex = level.SubLevelIndex,
+        });
     }
 
-    public void OnSkillInterrupted(Mob mob, OldMobSkill skill)
+    private void OnSkillInterrupted(Mob mob, OldMobSkill skill)
     {
-        if (mob is MamaTick)
+        var mobNow = mob is MamaTick;
+        if (mobNow)
         {
             this.aggro.ForgetImpale(skill);
         }
@@ -266,5 +158,148 @@ internal sealed class ServerMobRuntime : ServerActorComponent, IServerEntityEven
         {
             this.attacks.End(id, skill.id.ToString(), this.clock());
         }
+    }
+
+    private void RegisterNativeEvents(HookGroup group)
+    {
+        group.Subscribe(
+            () => Hook_Level.attachMob += this.Hook_Level_attachMob,
+            () => Hook_Level.attachMob -= this.Hook_Level_attachMob);
+        group.Subscribe(
+            () => Hook__Mob.create += this.Hook__Mob_create,
+            () => Hook__Mob.create -= this.Hook__Mob_create);
+        group.Subscribe(
+            () => Hook_Mob.preUpdate += this.Hook_Mob_preUpdate,
+            () => Hook_Mob.preUpdate -= this.Hook_Mob_preUpdate);
+        group.Subscribe(
+            () => Hook_Mob.fixedUpdate += this.Hook_Mob_fixedUpdate,
+            () => Hook_Mob.fixedUpdate -= this.Hook_Mob_fixedUpdate);
+        group.Subscribe(
+            () => Hook_Mob.postUpdate += this.Hook_Mob_postUpdate,
+            () => Hook_Mob.postUpdate -= this.Hook_Mob_postUpdate);
+        group.Subscribe(
+            () => Hook_OldSkill.prepare += this.Hook_OldSkill_prepare,
+            () => Hook_OldSkill.prepare -= this.Hook_OldSkill_prepare);
+        group.Subscribe(
+            () => Hook_OldMobSkill.update += this.Hook_OldMobSkill_update,
+            () => Hook_OldMobSkill.update -= this.Hook_OldMobSkill_update);
+        group.Subscribe(
+            () => Hook_OldMobSkill.execute += this.Hook_OldMobSkill_execute,
+            () => Hook_OldMobSkill.execute -= this.Hook_OldMobSkill_execute);
+        group.Subscribe(
+            () => Hook_OldSkill.interrupt += this.Hook_OldSkill_interrupt,
+            () => Hook_OldSkill.interrupt -= this.Hook_OldSkill_interrupt);
+        group.Subscribe(
+            () => Hook_Entity.dispose += this.Hook_Entity_dispose,
+            () => Hook_Entity.dispose -= this.Hook_Entity_dispose);
+        new BossTargeting(this.aggro).RegisterHooks(group);
+    }
+
+    private Mob? Hook__Mob_create(Hook__Mob.orig_create orig, String k, Level level, int cx, int cy,
+        int dmgTier, Ref<int> lifeTier)
+    {
+        var mob = orig(k, level, cx, cy, dmgTier, lifeTier);
+        if (mob != null && !this.IsDisposed)
+        {
+            this.entities.Register(mob, null, level);
+            if (!this.IsDisposed)
+            {
+                int? safeLifeTier = lifeTier.IsNull ? 0 : lifeTier.value;
+                EventSystem.BroadcastEvent<IOnCreateMob, IOnCreateMob.Data>(
+                    new(mob, k, cx, cy, dmgTier, safeLifeTier));
+            }
+        }
+        return mob;
+    }
+
+    private Mob? Hook_Level_attachMob(Hook_Level.orig_attachMob orig, Level self, dc.level.Mob descriptor)
+    {
+        var mob = orig(self, descriptor);
+        if (mob != null && !this.IsDisposed)
+        {
+            this.entities.Register(mob, descriptor, self);
+            if (!this.IsDisposed)
+            {
+                EventSystem.BroadcastEvent<IOnAttachMob, IOnAttachMob.Data>(new(descriptor, mob));
+            }
+        }
+        return mob;
+    }
+
+    private void Hook_Mob_preUpdate(Hook_Mob.orig_preUpdate orig, Mob self)
+        => this.aggro.RunAsMobHero(self, () => orig(self));
+
+    private void Hook_Mob_fixedUpdate(Hook_Mob.orig_fixedUpdate orig, Mob self)
+        => this.aggro.RunMobWithViewport(self, () => orig(self));
+
+    private void Hook_Mob_postUpdate(Hook_Mob.orig_postUpdate orig, Mob self)
+        => this.aggro.RunAsMobHero(self, () => orig(self));
+
+    private bool Hook_OldSkill_prepare(Hook_OldSkill.orig_prepare orig, OldSkill self, int? data)
+    {
+        if (self is not OldMobSkill skill || skill.owner is not Mob owner)
+        {
+            return orig(self, data);
+        }
+
+        return owner is MamaTick mamaTick && BossTargeting.IsMamaTickImpale(mamaTick, skill)
+            ? this.aggro.PrepareImpale(owner, skill, Prepare)
+            : Prepare(null);
+
+        bool Prepare(Entity? bossTarget)
+        {
+            var target = bossTarget ?? owner.aTarget;
+            var prepared = orig(self, data);
+            var isPreparedForOriginalOwner = prepared && self.owner?.HashlinkPointer == owner.HashlinkPointer;
+            if (isPreparedForOriginalOwner)
+            {
+                this.RecordSkillStart(owner, skill, target, data);
+            }
+            return prepared;
+        }
+    }
+
+    private void Hook_OldMobSkill_update(Hook_OldMobSkill.orig_update orig, OldMobSkill self)
+    {
+        var shouldUpdateImpale = self.owner is MamaTick mamaTick && BossTargeting.IsMamaTickImpale(mamaTick, self);
+        if (shouldUpdateImpale)
+        {
+            this.aggro.UpdateImpale(self, () => orig(self));
+            return;
+        }
+        orig(self);
+    }
+
+    private void Hook_OldMobSkill_execute(Hook_OldMobSkill.orig_execute orig, OldMobSkill self, double? ratio)
+    {
+        var chargeMaxFIsNonpositive = self.chargeMaxF <= 0;
+        if (chargeMaxFIsNonpositive && self.owner is Mob mob)
+        {
+            this.RecordSkillStart(mob, self, mob.aTarget, self.data);
+        }
+        orig(self, ratio);
+    }
+
+    private void Hook_OldSkill_interrupt(Hook_OldSkill.orig_interrupt orig, OldSkill self)
+    {
+        var charging = self.chargeF > 0;
+        orig(self);
+        if (charging && self is OldMobSkill skill && skill.owner is Mob mob)
+        {
+            var chargeFIsNonpositive = skill.chargeF <= 0;
+            if (chargeFIsNonpositive)
+            {
+                this.OnSkillInterrupted(mob, skill);
+            }
+        }
+    }
+
+    private void Hook_Entity_dispose(Hook_Entity.orig_dispose orig, Entity self)
+    {
+        if (!this.IsDisposed && self is Mob mob)
+        {
+            this.RemoveMob(mob, EntityDespawnReason.Removed);
+        }
+        orig(self);
     }
 }

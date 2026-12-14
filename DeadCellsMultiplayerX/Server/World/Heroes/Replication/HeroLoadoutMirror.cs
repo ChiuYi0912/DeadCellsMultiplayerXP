@@ -36,7 +36,8 @@ internal sealed class HeroLoadoutMirror
             var current = value.Get(key)?.Def;
             var matchesGrant = current != null && current.PermanentId == expected.PermanentId
                 && current.ItemId == expected.ItemId && current.Kind == expected.Kind;
-            if (acknowledgedAward >= awardId || matchesGrant)
+            var shouldRemove = acknowledgedAward >= awardId || matchesGrant;
+            if (shouldRemove)
             {
                 this.pendingPickups.Remove(key);
                 releasedPickup = true;
@@ -55,7 +56,8 @@ internal sealed class HeroLoadoutMirror
 
     public PlayerLoadout MergePickedUpEquipment(PlayerLoadout uploaded)
     {
-        if (this.pendingPickups.Count == 0)
+        var pendingPickupsIsEmpty = this.pendingPickups.Count == 0;
+        if (pendingPickupsIsEmpty)
         {
             return uploaded;
         }

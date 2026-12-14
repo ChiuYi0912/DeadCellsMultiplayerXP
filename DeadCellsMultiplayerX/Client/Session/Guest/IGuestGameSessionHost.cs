@@ -6,7 +6,16 @@ using DeadCellsMultiplayerX.Contracts.Lobby;
 internal interface IGuestGameSessionHost
 {
     string LocalGuid { get; }
+
     LobbyInfo LobbyInfo { get; }
+
     SynchronizationContext GameContext { get; }
+
+    bool IsDisposed { get; }
+
+    CancellationToken StopToken { get; }
+
     void RequestStop(bool returnToMenu);
+
+    void SetSave(byte[] Data);
 }

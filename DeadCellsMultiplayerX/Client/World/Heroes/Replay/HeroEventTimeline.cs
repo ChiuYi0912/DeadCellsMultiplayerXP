@@ -23,14 +23,16 @@ internal sealed class HeroEventTimeline
         while (this.pending.Count > 0)
         {
             var first = this.pending.First();
-            if (first.Key > nowMs)
+            var keyExceedsNowMs = first.Key > nowMs;
+            if (keyExceedsNowMs)
             {
                 break;
             }
 
             var message = first.Value[0];
             first.Value.RemoveAt(0);
-            if (first.Value.Count == 0)
+            var firstValueIsEmpty = first.Value.Count == 0;
+            if (firstValueIsEmpty)
             {
                 _ = this.pending.Remove(first.Key);
             }
@@ -46,7 +48,8 @@ internal sealed class HeroEventTimeline
         foreach (var (time, events) in this.pending.ToArray())
         {
             _ = events.RemoveAll(message => string.Equals(message.CasterGuid, guid, StringComparison.Ordinal));
-            if (events.Count == 0)
+            var eventsIsEmpty = events.Count == 0;
+            if (eventsIsEmpty)
             {
                 _ = this.pending.Remove(time);
             }

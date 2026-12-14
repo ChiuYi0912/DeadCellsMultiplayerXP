@@ -1,17 +1,22 @@
 namespace DeadCellsMultiplayerX.Composition;
 
 using DeadCellsMultiplayerX.Client.Session;
+using DeadCellsMultiplayerX.Client.UI;
+using DeadCellsMultiplayerX.Client.World.Heroes.Local;
+using DeadCellsMultiplayerX.Client.World.Heroes.Remote;
+using DeadCellsMultiplayerX.Engine;
 using DeadCellsMultiplayerX.Foundation.Processes;
+using DeadCellsMultiplayerX.Gameplay.Mobs;
 
-/// <summary>
-/// 客户端进程的组合入口。
-/// 只负责创建 ServerWorkerProcessLauncher 并注入 ClientRuntime；不承载客户端业务逻辑。
-/// </summary>
+/// <summary>Connects the lobby and native game entry points for the client process.</summary>
 internal static class ClientCompositionRoot
 {
-    public static void Start()
+    public static void Start(HookGroup hooks)
     {
-        IServerProcessLauncher launcher = new ServerWorkerProcessLauncher();
-        new ClientRuntime().Init(launcher);
+        var client = new ClientRuntime(new ServerWorkerProcessLauncher());
+        MobDeath.Register(hooks);
+        new LobbyTitleScreen(client).RegisterHooks(hooks);
+        LocalHeroTracker.RegisterPostUpdate(hooks);
+        RemoteHeroAppearance.RegisterGlowSupport(hooks);
     }
 }

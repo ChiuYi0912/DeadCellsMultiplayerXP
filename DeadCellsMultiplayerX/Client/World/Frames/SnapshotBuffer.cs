@@ -22,10 +22,12 @@ public sealed class SnapshotBuffer<T>(double interpolationDelaySeconds)
     /// </summary>
     public void AddSnapshot(double time, T state)
     {
-        if (this.buffer.Count > 0 && time <= this.buffer[^1].time)
+        var bufferCountIsPositiveAndTimeAtMostTime = this.buffer.Count > 0 && time <= this.buffer[^1].time;
+        if (bufferCountIsPositiveAndTimeAtMostTime)
         {
             var insertionIndex = this.buffer.FindIndex(entry => entry.time >= time);
-            if (this.buffer[insertionIndex].time == time)
+            var timeMatchesExpectedTime = this.buffer[insertionIndex].time == time;
+            if (timeMatchesExpectedTime)
             {
                 return; // duplicate timestamp, ignore
             }
@@ -52,12 +54,14 @@ public sealed class SnapshotBuffer<T>(double interpolationDelaySeconds)
         }
 
         var overflow = this.buffer.Count - removeCount - maxCount;
-        if (overflow > 0)
+        var overflowIsPositive = overflow > 0;
+        if (overflowIsPositive)
         {
             removeCount += overflow;
         }
 
-        if (removeCount > 0)
+        var removeCountIsPositive = removeCount > 0;
+        if (removeCountIsPositive)
         {
             this.buffer.RemoveRange(0, removeCount);
         }
@@ -73,7 +77,8 @@ public sealed class SnapshotBuffer<T>(double interpolationDelaySeconds)
     /// </summary>
     public bool TryGetInterpolation(double localTimeSeconds, out T previous, out T next, out double alpha)
     {
-        if (this.buffer.Count == 0)
+        var bufferIsEmpty = this.buffer.Count == 0;
+        if (bufferIsEmpty)
         {
             previous = default!;
             next = default!;
@@ -83,7 +88,8 @@ public sealed class SnapshotBuffer<T>(double interpolationDelaySeconds)
 
         var renderTime = localTimeSeconds - this.delaySeconds;
 
-        if (renderTime <= this.buffer[0].time)
+        var renderTimeAtMostTime = renderTime <= this.buffer[0].time;
+        if (renderTimeAtMostTime)
         {
             previous = next = this.buffer[0].state;
             alpha = 0;
@@ -95,7 +101,8 @@ public sealed class SnapshotBuffer<T>(double interpolationDelaySeconds)
             var (timeA, stateA) = this.buffer[i];
             var (timeB, stateB) = this.buffer[i + 1];
 
-            if (renderTime >= timeA && renderTime <= timeB)
+            var isWithinSampleWindow = renderTime >= timeA && renderTime <= timeB;
+            if (isWithinSampleWindow)
             {
                 this.PruneBefore(i);
                 previous = stateA;
@@ -115,7 +122,8 @@ public sealed class SnapshotBuffer<T>(double interpolationDelaySeconds)
 
     private void PruneBefore(int keepFromIndex)
     {
-        if (keepFromIndex > 0)
+        var keepFromIndexIsPositive = keepFromIndex > 0;
+        if (keepFromIndexIsPositive)
         {
             this.buffer.RemoveRange(0, keepFromIndex);
         }

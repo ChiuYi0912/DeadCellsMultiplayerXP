@@ -2,7 +2,7 @@ namespace DeadCellsMultiplayerX.Client.World.Heroes.Local;
 
 using dc.en;
 using dc.pr;
-using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Gameplay.Levels;
 
 /// <summary>Read-only local hero observations. Capturing never changes native game state.</summary>
 internal sealed class LocalHeroState
@@ -21,7 +21,7 @@ internal sealed class LocalHeroState
         this.InCinematic = game?.hasCinematic() ?? false;
 
         var level = hero?._level ?? (allowLevelFallback ? game?.curLevel : null);
-        var key = LevelUtils.KeyOfActiveLevel(game, level);
+        var key = GameLevels.KeyOfActiveLevel(game, level);
         if (!key.IsValid)
         {
             this.CurrentLevelId = string.Empty;

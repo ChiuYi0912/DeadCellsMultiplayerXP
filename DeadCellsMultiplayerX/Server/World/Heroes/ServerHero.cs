@@ -6,9 +6,9 @@ using dc.en.hero;
 using dc.pr;
 using dc.tool.skill;
 using DeadCellsMultiplayerX.Contracts.Entities;
-using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
-using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
-using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Engine;
+using DeadCellsMultiplayerX.Gameplay.Heroes;
+using DeadCellsMultiplayerX.Gameplay.Levels;
 using DeadCellsMultiplayerX.Server.World.Heroes.Replication;
 using DeadCellsMultiplayerX.Simulation.Actions;
 
@@ -56,13 +56,15 @@ internal sealed class ServerHero : IDisposable
 
     internal bool TryFinishAction(long actionId)
     {
-        if (actionId <= 0 || actionId <= this.highestCompletedAction - this.completedActions.Length)
+        var cannotFinishAction = actionId <= 0 || actionId <= this.highestCompletedAction - this.completedActions.Length;
+        if (cannotFinishAction)
         {
             return false;
         }
 
         var index = (int)(actionId % this.completedActions.Length);
-        if (this.completedActions[index] >= actionId)
+        var completedActionsEntryAtLeastActionId = this.completedActions[index] >= actionId;
+        if (completedActionsEntryAtLeastActionId)
         {
             return false;
         }
@@ -78,7 +80,7 @@ internal sealed class ServerHero : IDisposable
 
     public bool MatchesLevel(Level level)
         => this.IsAlive && ReferenceEquals(this.Hero._level, level)
-            && LevelUtils.Matches(level, this.LevelKey);
+            && GameLevels.Matches(level, this.LevelKey);
 
     /// <summary>Replace the native body on a sub-level change while retaining command identity.</summary>
     internal void ChangeLevel(Game game, Level level, int cx, int cy)
@@ -117,7 +119,7 @@ internal sealed class ServerHero : IDisposable
     public void SyncLevel()
     {
         this.Level = this.Hero._level;
-        this.LevelKey = LevelUtils.KeyOf(this.Level);
+        this.LevelKey = GameLevels.KeyOf(this.Level);
     }
 
     private void SetCombatEnabled(bool enabled)
@@ -132,7 +134,8 @@ internal sealed class ServerHero : IDisposable
             this.Hero.visible = true;
             this.Hero.spr.visible = true;
         }
-        if (this.Hero._targetable != enabled)
+        var targetableDiffersFromEnabled = this.Hero._targetable != enabled;
+        if (targetableDiffersFromEnabled)
         {
             _ = this.Hero.set_targetable(enabled);
         }
@@ -151,7 +154,7 @@ internal sealed class ServerHero : IDisposable
         }
         for (var i = 0; i < team.members.length; i++)
         {
-            if (ReferenceEquals(AffectCodec.ToObject<Entity>(team.members.getDyn(i)), this.Hero))
+            if (ReferenceEquals(HashlinkValues.ToObject<Entity>(team.members.getDyn(i)), this.Hero))
             {
                 return;
             }
@@ -213,7 +216,7 @@ internal sealed class ServerHero : IDisposable
             }
             finally
             {
-                HeroProxyFactory.DisposeServer(this.Hero);
+                Retire(this.Hero);
             }
         }
     }
@@ -236,7 +239,7 @@ internal sealed class ServerHero : IDisposable
             _ = level.savedEntities?.remove(hero);
 
             var inventory = new HeroInventory(hero);
-            var levelKey = LevelUtils.KeyOf(level);
+            var levelKey = GameLevels.KeyOf(level);
             ObjectDisposedException.ThrowIf(this.disposed, this);
             this.Hero = hero;
             this.Inventory = inventory;
@@ -248,7 +251,7 @@ internal sealed class ServerHero : IDisposable
         {
             try
             {
-                HeroProxyFactory.DisposeServer(hero);
+                Retire(hero);
             }
             catch (Exception cleanupError)
             {
@@ -256,5 +259,32 @@ internal sealed class ServerHero : IDisposable
             }
             throw;
         }
+    }
+
+    private static void Retire(Beheaded hero)
+    {
+        HeroPowers.DestroyOwnedBy(hero);
+        if (hero._team != null)
+        {
+            if (hero._targetable)
+            {
+                _ = hero.set_targetable(false);
+            }
+
+            hero._team.removeMember(hero);
+        }
+
+        // wakeup may have failed before the hero joined a level.
+        var hasLevel = hero._level != null;
+        if (hasLevel)
+        {
+            if (!hero.destroyed)
+            {
+                hero.destroy();
+            }
+            hero.dispose();
+            _ = hero.set_level(null);
+        }
+        hero._team = null;
     }
 }

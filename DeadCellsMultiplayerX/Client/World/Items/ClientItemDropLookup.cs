@@ -21,7 +21,8 @@ internal sealed class ClientItemDropLookup(ClientEntityStore store) : IClientIte
 
     public bool TryGetNetId(ItemDrop drop, out uint netId)
     {
-        if (store.TryGetNetId(drop, out netId) && store.GetRecord(netId)?.Kind == EntityKind.ItemDrop && !drop.destroyed)
+        var isRegisteredItemDrop = store.TryGetNetId(drop, out netId) && store.GetRecord(netId)?.Kind == EntityKind.ItemDrop && !drop.destroyed;
+        if (isRegisteredItemDrop)
         {
             return true;
         }

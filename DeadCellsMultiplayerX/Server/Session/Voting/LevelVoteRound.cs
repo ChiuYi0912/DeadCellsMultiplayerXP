@@ -37,7 +37,8 @@ internal sealed class LevelVoteRound(int epoch, IEnumerable<string> participants
     public bool TryChoose(out string levelId)
     {
         levelId = string.Empty;
-        if (this.IsEmpty || this.votes.Count != this.participants.Count)
+        var cannotChoose = this.IsEmpty || this.votes.Count != this.participants.Count;
+        if (cannotChoose)
         {
             return false;
         }

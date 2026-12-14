@@ -77,7 +77,8 @@ public class PosVector
         get => (this.Packed & DIR_MASK) != 0 ? -1 : 1;
         set
         {
-            if (value < 0)
+            var valueIsNegative = value < 0;
+            if (valueIsNegative)
             {
                 this.Packed |= DIR_MASK;
             }
@@ -124,13 +125,18 @@ public class PosVector
     private static int QuantVel(double v)
     {
         var q = (long)(v * VEL_SCALE);
-        if (q > 32767)
+        var qExceeds32767 = q > 32767;
+        if (qExceeds32767)
         {
             q = 32767;
         }
-        else if (q < -32768)
+        else
         {
-            q = -32768;
+            var qBelow32768 = q < -32768;
+            if (qBelow32768)
+            {
+                q = -32768;
+            }
         }
 
         return (int)q;

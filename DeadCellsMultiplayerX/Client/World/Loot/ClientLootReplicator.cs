@@ -11,39 +11,44 @@ using DeadCellsMultiplayerX.Client.World.Frames;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Loot;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Engine.Adapters.Loot;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
-using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Engine;
+using DeadCellsMultiplayerX.Gameplay.Levels;
+using DeadCellsMultiplayerX.Gameplay.Loot;
 using HaxeProxy.Runtime;
 using MessagePack;
 using ModCore.Utilities;
-using NativePickup = dc.en.Loot;
 using NativeGoldNugget = dc.en.inter.GoldNugget;
+using NativePickup = dc.en.Loot;
 
-internal sealed partial class ClientLootReplicator
+internal sealed class ClientLootReplicator
 (GuestGameSession session, ClientEntityStore store, WorldFrameHistory history)
 : IClientEntityKindHandler, IDisposable
 {
     private const long RetryMs = 750;
     private readonly HookGroup hooks = new();
-    private readonly GuestGameSession session = session;
-    private readonly ClientEntityStore store = store;
-    private readonly WorldFrameHistory history = history;
+    private readonly ClientLootMagnet magnet = new(session.LocalGuid, store, history);
     private readonly HashSet<GoldNuggetPosition> removedGoldNuggets = [];
     private readonly Dictionary<GoldNuggetPosition, long> nextGoldRequest = [];
-    private (nint Loot, nint Hero)? confirmedPickup;
     private int awardEpoch = -1;
     public long AppliedAward { get; private set; }
 
     public EntityKind Kind => EntityKind.Loot;
 
-    public void Start() => this.RegisterMagnetHooks();
+    public void Start() => this.magnet.RegisterHooks(this.hooks);
+
+    public void Tick(long nowMs) => this.magnet.Tick(nowMs);
 
     public bool TryCreate(EntitySpawn spawn, [NotNullWhen(true)] out HaxeProxyBase? native)
     {
         native = null;
-        var level = LevelUtils.ResolveLevel(GuestGameSession.Game, spawn.LevelId, spawn.SubLevelIndex);
-        if (level == null || spawn.EntityData is not { Length: > 0 })
+        var level = GameLevels.ResolveLevel(GuestGameSession.Game, spawn.LevelId, spawn.SubLevelIndex);
+        if (level == null)
+        {
+            return false;
+        }
+
+        var entityDataDoesNotMatch = spawn.EntityData is not { Length: > 0 };
+        if (entityDataDoesNotMatch)
         {
             return false;
         }
@@ -52,14 +57,14 @@ internal sealed partial class ClientLootReplicator
         {
             return false;
         }
-        var entity = NativeLoot.Create(level, data);
+        var entity = LootSpawns.Create(level, data);
         if (entity == null)
         {
             return false;
         }
-        if (entity is NativePickup pickup && NativeLoot.IsResource(pickup))
+        if (entity is NativePickup pickup && LootRules.IsResource(pickup))
         {
-            NativeLoot.DisableEntityPickup(pickup);
+            LootRules.DisableEntityPickup(pickup);
             pickup.lifeTimer = 0;
         }
         native = entity;
@@ -68,15 +73,15 @@ internal sealed partial class ClientLootReplicator
 
     public void OnCreated(EntitySpawn spawn, HaxeProxyBase native)
     {
-        if (native is NativePickup loot && NativeLoot.IsResource(loot))
+        if (native is NativePickup loot && LootRules.IsResource(loot))
         {
-            this.visuals.Add(spawn.NetId, new LootVisual(loot is GenericCell cell ? cell.scale : 1));
+            this.magnet.Track(spawn.NetId, loot);
         }
     }
 
     public void Despawn(uint netId, HaxeProxyBase? native, EntityDespawnReason reason)
     {
-        this.visuals.Remove(netId);
+        this.magnet.Forget(netId);
         if (native is Entity { destroyed: false } entity)
         {
             entity.destroy();
@@ -91,8 +96,8 @@ internal sealed partial class ClientLootReplicator
             {
                 continue;
             }
-            var level = LevelUtils.ResolveLevel(GuestGameSession.Game, source.LevelId, source.SubLevelIndex);
-            var nugget = level == null ? null : NativeLoot.FindGoldNugget(level, source.Cx, source.Cy);
+            var level = GameLevels.ResolveLevel(GuestGameSession.Game, source.LevelId, source.SubLevelIndex);
+            var nugget = level == null ? null : LootRules.FindGoldNugget(level, source.Cx, source.Cy);
             if (nugget != null)
             {
                 nugget.destroy();
@@ -100,48 +105,33 @@ internal sealed partial class ClientLootReplicator
                 this.nextGoldRequest.Remove(source);
             }
         }
-        foreach (var state in frame.Entities)
-        {
-            var pos = state.Pos;
-            if (state.Kind != EntityKind.Loot || pos == null)
-            {
-                continue;
-            }
-            if (this.visuals.ContainsKey(state.NetId) && this.store.Get(state.NetId) is Entity { destroyed: true })
-            {
-                tryRecreate(state.NetId);
-            }
-            if (this.store.Get(state.NetId) is Entity { destroyed: false } entity)
-            {
-                if (entity is NativePickup loot && this.visuals.TryGetValue(state.NetId, out var visual))
-                {
-                    this.SyncMagnetState(loot, visual, state.LootMagnet, pos);
-                }
-                else
-                {
-                    SetPose(entity, pos);
-                }
-            }
-        }
-
+        this.magnet.ReadFrame(frame, tryRecreate);
         this.GrantPendingLootAwards(frame);
     }
 
     private void GrantPendingLootAwards(WorldFrame frame)
     {
-        if (frame.Epoch != this.awardEpoch)
+        var frameEpochDiffersFromAwardEpoch = frame.Epoch != this.awardEpoch;
+        if (frameEpochDiffersFromAwardEpoch)
         {
             this.awardEpoch = frame.Epoch;
             this.AppliedAward = 0;
         }
-        if (frame.LootAwards is not { Count: > 0 } || GuestGameSession.Game?.hero is not { destroyed: false } hero)
+        var lootAwardsDoesNotMatch = frame.LootAwards is not { Count: > 0 };
+        if (lootAwardsDoesNotMatch || GuestGameSession.Game?.hero is not { destroyed: false } hero)
         {
             return;
         }
         foreach (var award in frame.LootAwards)
         {
-            if (award == null || award.Id <= this.AppliedAward
-                || !string.Equals(award.WinnerGuid, this.session.LocalGuid, StringComparison.Ordinal))
+            if (award == null)
+            {
+                continue;
+            }
+
+            var idAtMostAppliedAwardOrNotWinnerGuidMatchesLocalGuid = award.Id <= this.AppliedAward
+                || !string.Equals(award.WinnerGuid, session.LocalGuid, StringComparison.Ordinal);
+            if (idAtMostAppliedAwardOrNotWinnerGuidMatchesLocalGuid)
             {
                 continue;
             }
@@ -158,23 +148,26 @@ internal sealed partial class ClientLootReplicator
     private bool TryPickUpNativeLoot(Hero hero, LootPickedUpData pickup)
     {
         var level = hero._level;
-        if (level == null
-            || this.store.Get(pickup.NetId) is not NativePickup { destroyed: false, initDone: true } loot
+        var levelIsMissingNow = level == null;
+        if (levelIsMissingNow
+            || store.Get(pickup.NetId) is not NativePickup { destroyed: false, initDone: true } loot
             || !ReferenceEquals(loot._level, level))
         {
             return false;
         }
 
-        if (loot is PreciousItem && pickup.KeyDelta > 0)
+        var lootAndKeyDeltaIsPositive = loot is PreciousItem && pickup.KeyDelta > 0;
+        if (lootAndKeyDeltaIsPositive)
         {
-            this.PlayConfirmedPickup(loot, hero);
+            this.magnet.PlayConfirmedPickup(loot, hero);
             return true;
         }
 
         var isCell = pickup.Gold <= 0 && pickup.Cells > 0;
         var isCombo = pickup.Gold <= 0 && !isCell;
         var amount = isCell ? pickup.Cells : isCombo ? pickup.ComboGold : pickup.Gold;
-        if (amount <= 0)
+        var amountIsNonpositive = amount <= 0;
+        if (amountIsNonpositive)
         {
             return false;
         }
@@ -196,64 +189,61 @@ internal sealed partial class ClientLootReplicator
                 return false;
         }
 
-        this.PlayConfirmedPickup(loot, hero);
+        this.magnet.PlayConfirmedPickup(loot, hero);
         return true;
-    }
-
-    private void PlayConfirmedPickup(NativePickup loot, Hero hero)
-    {
-        var previous = this.confirmedPickup;
-        this.confirmedPickup = (loot.HashlinkPointer, hero.HashlinkPointer);
-        try
-        {
-            loot.pickUp(hero);
-        }
-        finally
-        {
-            this.confirmedPickup = previous;
-        }
     }
 
     private static void GrantLootFromReceipt(Hero hero, LootPickedUpData pickup)
     {
-        if (pickup.Gold > 0)
+        var goldIsPositive = pickup.Gold > 0;
+        if (goldIsPositive)
         {
             hero.addMoney(pickup.Gold, default);
         }
-        else if (pickup.Cells > 0)
+        else
         {
-            hero.addCells(pickup.Cells, default);
-        }
-        else if (pickup.ComboGold > 0)
-        {
-            hero.addGoldCombo(pickup.ComboGold);
-        }
-        if (pickup.KeyId != null && pickup.KeyDelta > 0)
-        {
-            var key = pickup.KeyId.AsHaxeString();
-            for (var count = 0; count < pickup.KeyDelta; count++)
+            var cellsIsPositive = pickup.Cells > 0;
+            if (cellsIsPositive)
             {
-                hero.inventory.add(InventItem.Class.fromItem(key, null));
+                hero.addCells(pickup.Cells, default);
             }
-            hero.hudUpdateKeyStock();
+            else
+            {
+                var comboGoldIsPositive = pickup.ComboGold > 0;
+                if (comboGoldIsPositive)
+                {
+                    hero.addGoldCombo(pickup.ComboGold);
+                }
+            }
+        }
+        if (pickup.KeyId != null)
+        {
+            var keyDeltaIsPositiveNow = pickup.KeyDelta > 0;
+            if (keyDeltaIsPositiveNow)
+            {
+                var key = pickup.KeyId.AsHaxeString();
+                for (var count = 0; count < pickup.KeyDelta; count++)
+                {
+                    hero.inventory.add(InventItem.Class.fromItem(key, null));
+                }
+                hero.hudUpdateKeyStock();
+            }
         }
     }
-
-    private bool TryGetLoot(Entity entity, out uint netId)
-        => this.store.TryGetNetId(entity, out netId) && this.visuals.ContainsKey(netId);
 
     public void RequestGoldNugget(NativeGoldNugget nugget)
     {
         var hero = GuestGameSession.Game?.hero;
-        if (hero == null || !NativeLoot.IsInPickupRange(nugget, hero))
+        if (hero == null || !LootRules.IsInPickupRange(nugget, hero))
         {
             return;
         }
-        var level = LevelUtils.KeyOf(nugget._level);
+        var level = GameLevels.KeyOf(nugget._level);
         var source = new GoldNuggetPosition(level.LevelId, level.SubLevelIndex, nugget.cx, nugget.cy);
-        var now = this.session.SyncedTimeMs;
-        if (!this.removedGoldNuggets.Contains(source) && this.nextGoldRequest.GetValueOrDefault(source) <= now
-            && this.session.RecordHeroCommand(hero, new GoldNuggetRequestData { Cx = source.Cx, Cy = source.Cy }))
+        var now = session.SyncedTimeMs;
+        var queuedGoldNuggetRequest = !this.removedGoldNuggets.Contains(source) && this.nextGoldRequest.GetValueOrDefault(source) <= now
+            && session.RecordHeroCommand(hero, new GoldNuggetRequestData { Cx = source.Cx, Cy = source.Cy });
+        if (queuedGoldNuggetRequest)
         {
             this.nextGoldRequest[source] = now + RetryMs;
         }
@@ -263,7 +253,7 @@ internal sealed partial class ClientLootReplicator
     {
         this.removedGoldNuggets.Clear();
         this.nextGoldRequest.Clear();
-        this.visuals.Clear();
+        this.magnet.Reset();
     }
 
     public void Dispose() => this.hooks.Dispose();

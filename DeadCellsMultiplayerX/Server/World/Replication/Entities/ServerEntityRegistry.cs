@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 using dc.pr;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Gameplay.Levels;
 using EntityMob = dc.en.Mob;
 
 /// <summary>
@@ -40,7 +40,8 @@ internal sealed class ServerEntityRegistry
         {
             if (this.byId.TryGetValue(existing, out var entry))
             {
-                if (descriptor != null)
+                var hasDescriptor = descriptor != null;
+                if (hasDescriptor)
                 {
                     entry.Descriptor = descriptor;
                 }

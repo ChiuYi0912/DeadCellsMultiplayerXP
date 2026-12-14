@@ -9,9 +9,8 @@ using DeadCellsMultiplayerX.Contracts.Loadout;
 using DeadCellsMultiplayerX.Contracts.Loot;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Diagnostics;
-using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
-using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Gameplay.Heroes;
+using DeadCellsMultiplayerX.Gameplay.Levels;
 using DeadCellsMultiplayerX.Networking.HeroMessages;
 using DeadCellsMultiplayerX.Server.World.Doors;
 using DeadCellsMultiplayerX.Server.World.Heroes.Combat;
@@ -26,7 +25,7 @@ internal sealed class ServerHeroMessages : IDisposable
 {
     private static readonly ILogger Logger = Log.ForContext<ServerHeroMessages>();
     private readonly ServerActorState actors;
-    private readonly ServerHeroManager heroes;
+    private readonly ServerHeroRoster heroes;
     private readonly SpawnSynchronizer spawns;
     private readonly ClientFrameCollector frames;
     private readonly ServerHeroCombat combat;
@@ -39,7 +38,7 @@ internal sealed class ServerHeroMessages : IDisposable
     private readonly HeroMessageReceiver<Context, ExecutionResult> receiver;
     private bool disposed;
 
-    public ServerHeroMessages(ServerActorState actors, ServerHeroManager heroes, SpawnSynchronizer spawns,
+    public ServerHeroMessages(ServerActorState actors, ServerHeroRoster heroes, SpawnSynchronizer spawns,
         ClientFrameCollector frames, ServerHeroCombat combat, ServerMobKillReports mobKills, Func<ServerHero, MobAttackResultData, bool> reportMobAttack,
         Func<long> clock, ServerLootRuntime loot, ServerItemDropHandler itemDrops, ServerDoorEntityHandler doors)
     {
@@ -80,7 +79,8 @@ internal sealed class ServerHeroMessages : IDisposable
 
     public void SettleMobKills(int epoch, long nowMs)
     {
-        if (!this.disposed && this.actors.Epoch == epoch)
+        var isCurrentActorEpoch = !this.disposed && this.actors.Epoch == epoch;
+        if (isCurrentActorEpoch)
         {
             this.mobKills.Tick(nowMs);
         }
@@ -88,8 +88,14 @@ internal sealed class ServerHeroMessages : IDisposable
 
     public void Handle(string senderGuid, HeroCommandMessage? command)
     {
-        if (this.disposed || command == null || string.IsNullOrWhiteSpace(senderGuid)
-            || command.CommandId <= 0 || this.actors.Epoch < 0 || command.Epoch != this.actors.Epoch)
+        if (this.disposed || command == null)
+        {
+            return;
+        }
+
+        var hasInvalidCommandSenderOrEpoch = string.IsNullOrWhiteSpace(senderGuid)
+            || command.CommandId <= 0 || this.actors.Epoch < 0 || command.Epoch != this.actors.Epoch;
+        if (hasInvalidCommandSenderOrEpoch)
         {
             return;
         }
@@ -133,7 +139,8 @@ internal sealed class ServerHeroMessages : IDisposable
                 senderGuid, command.CommandId, command.TypeId);
             result = new ExecutionResult(HeroRejection.ExecutionException);
         }
-        if (this.disposed || command.Epoch != this.actors.Epoch || !this.heroes.TryGet(senderGuid, out var current) || !ReferenceEquals(actor, current))
+        var cannotHandleNow = this.disposed || command.Epoch != this.actors.Epoch || !this.heroes.TryGet(senderGuid, out var current) || !ReferenceEquals(actor, current);
+        if (cannotHandleNow)
         {
             return;
         }
@@ -141,7 +148,8 @@ internal sealed class ServerHeroMessages : IDisposable
         {
             attack.ReplayResult = result.Rejection;
         }
-        if (command.TypeId == HeroMessageIds.MobDamageReport)
+        var typeIdMatchesMobDamageReport = command.TypeId == HeroMessageIds.MobDamageReport;
+        if (typeIdMatchesMobDamageReport)
         {
             actor.LastMobDamageCommand = command.CommandId;
         }
@@ -165,12 +173,14 @@ internal sealed class ServerHeroMessages : IDisposable
     private HeroRejection Prepare(string guid, HeroCommandMessage command, ServerHero actor, long now, out Context? context)
     {
         context = null;
-        if (command.Payload == null || command.Payload.Length == 0)
+        var payloadIsMissingOrPayloadIsEmpty = command.Payload == null || command.Payload.Length == 0;
+        if (payloadIsMissingOrPayloadIsEmpty)
         {
             return HeroRejection.InvalidRequest;
         }
         var game = this.game;
-        if (game == null)
+        var gameIsMissing = game == null;
+        if (gameIsMissing)
         {
             return HeroRejection.GameUnavailable;
         }
@@ -178,18 +188,20 @@ internal sealed class ServerHeroMessages : IDisposable
         {
             return HeroRejection.NoClientState;
         }
-        if ((state.IsDead || state.Life <= 0)
+        var stateAndTypeIdMatchesRange = (state.IsDead || state.Life <= 0)
             && command.TypeId is not (HeroMessageIds.MobAttackResult or HeroMessageIds.HeroActionCancelled
-                or HeroMessageIds.MobKillReport or HeroMessageIds.MobDamageReport))
+                or HeroMessageIds.MobKillReport or HeroMessageIds.MobDamageReport);
+        if (stateAndTypeIdMatchesRange)
         {
             return HeroRejection.HeroDead;
         }
-        if (command.LevelId != state.LevelId || command.SubLevelIndex != state.SubLevelIndex
-            || command.HeroGeneration != state.HeroGeneration)
+        var isCommandFromOldHeroState = command.LevelId != state.LevelId || command.SubLevelIndex != state.SubLevelIndex
+            || command.HeroGeneration != state.HeroGeneration;
+        if (isCommandFromOldHeroState)
         {
             return HeroRejection.LevelMismatch;
         }
-        var level = LevelUtils.ResolveLevel(game, state.LevelId, state.SubLevelIndex);
+        var level = GameLevels.ResolveLevel(game, state.LevelId, state.SubLevelIndex);
         if (level == null)
         {
             return HeroRejection.LevelUnavailable;
@@ -258,12 +270,18 @@ internal sealed class ServerHeroMessages : IDisposable
     {
         var pose = context.Command.ReleasePose;
         var map = context.Level.map;
-        if (pose == null || map == null || context.Command.ActionId <= 0
+        if (pose == null)
+        {
+            return false;
+        }
+
+        var mapIsMissingOrNotTryFinishAction = map == null || context.Command.ActionId <= 0
             || (uint)pose.CX >= (uint)map.wid || (uint)pose.CY >= (uint)map.hei
             || pose.Dir is not (-1 or 1) || !double.IsFinite(pose.XR) || !double.IsFinite(pose.YR)
             || Math.Abs(pose.XR) > 2 || Math.Abs(pose.YR) > 2
             || !double.IsFinite(pose.DX) || !double.IsFinite(pose.DY)
-            || !context.Actor.TryFinishAction(context.Command.ActionId))
+            || !context.Actor.TryFinishAction(context.Command.ActionId);
+        if (mapIsMissingOrNotTryFinishAction)
         {
             return false;
         }
@@ -275,7 +293,8 @@ internal sealed class ServerHeroMessages : IDisposable
     private ExecutionResult ExecuteWeapon(Context context, WeaponExecuteData data)
     {
         var rejection = ResolveItem(context, EquipmentCategory.Weapon, data.Slot, data.ItemPermanentId, out var item);
-        if (rejection != HeroRejection.None)
+        var wasRejected = rejection != HeroRejection.None;
+        if (wasRejected)
         {
             return new ExecutionResult(rejection);
         }
@@ -290,14 +309,15 @@ internal sealed class ServerHeroMessages : IDisposable
                 Slot = data.Slot,
                 Item = item!,
                 Cycle = data.Cycle,
-                State = HeroSyncNative.CaptureExecutionState(context.Actor.Hero),
+                State = HeroActions.CaptureExecutionState(context.Actor.Hero),
             })));
     }
 
     private ExecutionResult ExecuteSkill(Context context, SkillUseData data)
     {
         var rejection = ResolveItem(context, EquipmentCategory.Active, data.Slot, data.ItemPermanentId, out _);
-        if (rejection != HeroRejection.None)
+        var wasCommitRejected = rejection != HeroRejection.None;
+        if (wasCommitRejected)
         {
             return new ExecutionResult(rejection);
         }
@@ -312,7 +332,8 @@ internal sealed class ServerHeroMessages : IDisposable
     private ExecutionResult ReleaseBow(Context context, BowReleaseData data)
     {
         var rejection = ResolveItem(context, EquipmentCategory.Weapon, data.Slot, data.ItemPermanentId, out var item);
-        if (rejection != HeroRejection.None)
+        var wasExecutionRejected = rejection != HeroRejection.None;
+        if (wasExecutionRejected)
         {
             return new ExecutionResult(rejection);
         }
@@ -328,20 +349,22 @@ internal sealed class ServerHeroMessages : IDisposable
                 Item = item!,
                 Cycle = data.Cycle,
                 ChargeFrames = data.ChargeFrames,
-                State = HeroSyncNative.CaptureExecutionState(context.Actor.Hero),
+                State = HeroActions.CaptureExecutionState(context.Actor.Hero),
             })));
     }
 
     private ExecutionResult ExecuteShield(Context context, ShieldControlData data)
     {
         var rejection = ResolveItem(context, EquipmentCategory.Weapon, data.Slot, data.ItemPermanentId, out _);
-        if (rejection != HeroRejection.None)
+        var wasPickupRejected = rejection != HeroRejection.None;
+        if (wasPickupRejected)
         {
             return new ExecutionResult(rejection);
         }
-        if (!Enum.IsDefined(data.Phase)
-            || HeroSyncNative.ResolveWeapon(context.Actor.Hero, data.Slot, data.ItemPermanentId, out var weapon) != HeroRejection.None
-            || weapon is not dc.tool.weap.BaseShield)
+        var cannotExecuteShield = !Enum.IsDefined(data.Phase)
+            || HeroActions.ResolveWeapon(context.Actor.Hero, data.Slot, data.ItemPermanentId, out var weapon) != HeroRejection.None
+            || weapon is not dc.tool.weap.BaseShield;
+        if (cannotExecuteShield)
         {
             return new ExecutionResult(HeroRejection.InvalidRequest);
         }
@@ -352,7 +375,8 @@ internal sealed class ServerHeroMessages : IDisposable
         int permanentId, out ItemRef? item)
     {
         item = null;
-        if (slot is < 0 or > 1)
+        var slotOutsideRange = slot is < 0 or > 1;
+        if (slotOutsideRange)
         {
             return HeroRejection.InvalidSlot;
         }
@@ -366,8 +390,9 @@ internal sealed class ServerHeroMessages : IDisposable
 
     private void PublishWeaponRelease<TData>(Context context, TData data) where TData : class
     {
-        if (!this.disposed && this.actors.Epoch == context.Command.Epoch && context.Actor.MatchesLevel(context.Level)
-            && context.Actor.HeroGeneration == context.Command.HeroGeneration)
+        var matchesCurrentWorld = !this.disposed && this.actors.Epoch == context.Command.Epoch && context.Actor.MatchesLevel(context.Level)
+            && context.Actor.HeroGeneration == context.Command.HeroGeneration;
+        if (matchesCurrentWorld)
         {
             this.actors.RecordEvent(this.actors.CreateEvent(context.Actor.OwnerGuid, context.Command.CommandId,
                 this.clock(), context.Command.LevelId, context.Command.SubLevelIndex, context.Command.HeroGeneration, data));

@@ -198,7 +198,8 @@ internal sealed class WorldFrameReceiver : IDisposable
 
     public void Start()
     {
-        if (this.disposed || this.started)
+        var disposedOrStarted = this.disposed || this.started;
+        if (disposedOrStarted)
         {
             return;
         }
@@ -225,12 +226,14 @@ internal sealed class WorldFrameReceiver : IDisposable
             return;
         }
 
-        if (this.Epoch != previousEpoch)
+        var epochDiffersFromPreviousEpoch = this.Epoch != previousEpoch;
+        if (epochDiffersFromPreviousEpoch)
         {
             this.RequestResync(previousEpoch < 0 ? "initial" : "epoch changed");
         }
 
-        if (this.disposed || frame.Epoch != this.Epoch)
+        var disposedOrFrameEpochDiffersFromEpoch = this.disposed || frame.Epoch != this.Epoch;
+        if (disposedOrFrameEpochDiffersFromEpoch)
         {
             return;
         }
@@ -239,7 +242,8 @@ internal sealed class WorldFrameReceiver : IDisposable
         // 用最新服务端时间校正本地时钟
         this.session.ObserveServerTime((long)frame.ServerTimeMs);
 
-        if (this.disposed || this.generation != current)
+        var disposedOrGenerationDiffersFromCurrent = this.disposed || this.generation != current;
+        if (disposedOrGenerationDiffersFromCurrent)
         {
             return;
         }
@@ -252,7 +256,8 @@ internal sealed class WorldFrameReceiver : IDisposable
     /// </summary>
     public void Tick(long nowMs)
     {
-        if (!this.started || this.disposed)
+        var isInactive = !this.started || this.disposed;
+        if (isInactive)
         {
             return;
         }
@@ -282,19 +287,22 @@ internal sealed class WorldFrameReceiver : IDisposable
     /// </summary>
     public void RequestResync(string reason)
     {
-        if (!this.started || this.disposed)
+        var becameInactive = !this.started || this.disposed;
+        if (becameInactive)
         {
             return;
         }
         // 已有请求在途 不重复发送
-        if (this.resyncTask != null && !this.resyncTask.IsCompleted)
+        var hasResyncTaskAndNotResyncTaskIsCompleted = this.resyncTask != null && !this.resyncTask.IsCompleted;
+        if (hasResyncTaskAndNotResyncTaskIsCompleted)
         {
             return;
         }
 
         // 限制重同步频率
         var now = Environment.TickCount64;
-        if (now - this.lastResyncRequestLocalMs < RESYNC_RETRY_MS)
+        var nowDifferenceBelowResyncRetryMs = now - this.lastResyncRequestLocalMs < RESYNC_RETRY_MS;
+        if (nowDifferenceBelowResyncRetryMs)
         {
             return;
         }
@@ -304,7 +312,8 @@ internal sealed class WorldFrameReceiver : IDisposable
         this.DiscardResyncRequest();
 
         // 正常同步原因记 Information 缺口或溢出记 Warning
-        if (reason is "initial" or "epoch changed" or "baseline retry" or "debug")
+        var reasonMatchesRange = reason is "initial" or "epoch changed" or "baseline retry" or "debug";
+        if (reasonMatchesRange)
         {
             Logger.Information(
                 "Request world resync: epoch={Epoch} reason={Reason}", this.Epoch, reason);
@@ -319,7 +328,8 @@ internal sealed class WorldFrameReceiver : IDisposable
         {
             var current = this.generation;
             var request = this.session.Server.RequestWorldResync(this.Epoch);
-            if (this.disposed || current != this.generation)
+            var disposedOrCurrentDiffersFromGeneration = this.disposed || current != this.generation;
+            if (disposedOrCurrentDiffersFromGeneration)
             {
                 _ = ObserveDiscardedResyncAsync(request);
             }
@@ -373,7 +383,8 @@ internal sealed class WorldFrameReceiver : IDisposable
         BaselineDelivered = null;
 
 #if DEBUG
-        if (WorldFrameDebug.Receiver == this)
+        var receiverMatchesInstance = WorldFrameDebug.Receiver == this;
+        if (receiverMatchesInstance)
         {
             WorldFrameDebug.Receiver = null;
         }
@@ -391,8 +402,9 @@ internal sealed class WorldFrameReceiver : IDisposable
         }
 
         // 迟到的重同步响应不应把已前进的时间线回退
-        if (this.sequencer.HasBaseline && resync.Epoch == this.Epoch
-            && resync.Sequence < this.sequencer.LastDelivered)
+        var hasBaselineAndSequenceBelowLastDelivered = this.sequencer.HasBaseline && resync.Epoch == this.Epoch
+            && resync.Sequence < this.sequencer.LastDelivered;
+        if (hasBaselineAndSequenceBelowLastDelivered)
         {
             this.sequencer.NoteDroppedOld();
             return;
@@ -407,7 +419,8 @@ internal sealed class WorldFrameReceiver : IDisposable
 
         this.session.ObserveServerTime((long)resync.ServerTimeMs);
 
-        if (this.disposed || current != this.generation)
+        var disposedOrCurrentDiffersFromGenerationNow = this.disposed || current != this.generation;
+        if (disposedOrCurrentDiffersFromGenerationNow)
         {
             return;
         }
@@ -438,8 +451,9 @@ internal sealed class WorldFrameReceiver : IDisposable
 
         this.sequencer.DeliverDirectly(baseline);
 
-        if (this.disposed || current != this.generation || this.Epoch != resync.Epoch
-            || !this.session.CanAcceptWorldFramesForEpoch(resync.Epoch))
+        var isResyncStale = this.disposed || current != this.generation || this.Epoch != resync.Epoch
+            || !this.session.CanAcceptWorldFramesForEpoch(resync.Epoch);
+        if (isResyncStale)
         {
             return;
         }
@@ -454,17 +468,20 @@ internal sealed class WorldFrameReceiver : IDisposable
     /// </summary>
     private bool ObserveEpoch(int epoch)
     {
-        if (epoch < 0 || epoch <= this.minimumEpochExclusive || epoch < this.Epoch
-            || !this.session.CanAcceptWorldFramesForEpoch(epoch))
+        var isEpochUnavailable = epoch < 0 || epoch <= this.minimumEpochExclusive || epoch < this.Epoch
+            || !this.session.CanAcceptWorldFramesForEpoch(epoch);
+        if (isEpochUnavailable)
         {
             this.sequencer.NoteDroppedOld();
             return false;
         }
 
-        if (epoch > this.Epoch)
+        var epochExceedsEpoch = epoch > this.Epoch;
+        if (epochExceedsEpoch)
         {
             // 首次确定 epoch 时保留 Start 已发出的基线请求。
-            if (this.Epoch >= 0)
+            var epochIsNonnegative = this.Epoch >= 0;
+            if (epochIsNonnegative)
             {
                 this.Reset();
             }
@@ -559,8 +576,14 @@ internal sealed class WorldFrameReceiver : IDisposable
     /// </summary>
     private void DeliverFrame(WorldFrame frame)
     {
-        if (this.disposed || frame == null || frame.Epoch != this.Epoch
-            || !this.session.CanAcceptWorldFramesForEpoch(frame.Epoch))
+        if (this.disposed || frame == null)
+        {
+            return;
+        }
+
+        var cannotApplyFrameForEpoch = frame.Epoch != this.Epoch
+            || !this.session.CanAcceptWorldFramesForEpoch(frame.Epoch);
+        if (cannotApplyFrameForEpoch)
         {
             return;
         }
@@ -581,13 +604,15 @@ internal sealed class WorldFrameReceiver : IDisposable
 
         // 校验静态数据后通知实体做存在性对账
         this.ValidateSpawns(frame);
-        if (this.disposed || this.generation != current || !this.session.CanAcceptWorldFramesForEpoch(frame.Epoch))
+        var isFrameNoLongerCurrent = this.disposed || this.generation != current || !this.session.CanAcceptWorldFramesForEpoch(frame.Epoch);
+        if (isFrameNoLongerCurrent)
         {
             return;
         }
         this.onFrameDelivered?.Invoke(frame);
 
-        if (!this.disposed && this.generation == current)
+        var isDeliveryStillCurrent = !this.disposed && this.generation == current;
+        if (isDeliveryStillCurrent)
         {
             this.stats.NoteApplied(Environment.TickCount64);
         }
@@ -619,7 +644,8 @@ internal sealed class WorldFrameReceiver : IDisposable
                 return;
             }
 
-            if (spawn.Version != hero.SpawnVersion)
+            var versionDiffersFromSpawnVersion = spawn.Version != hero.SpawnVersion;
+            if (versionDiffersFromSpawnVersion)
             {
                 Logger.Debug(
                     "Spawn version pending: guid={Guid} local={Local} remote={Remote}",

@@ -14,12 +14,14 @@ internal sealed class ServerDoorKeys
     {
         var ownerKey = (actor.OwnerGuid, key.ToString());
         var count = this.counts.GetValueOrDefault(ownerKey);
-        if (count <= 0)
+        var countIsNonpositive = count <= 0;
+        if (countIsNonpositive)
         {
             return false;
         }
 
-        if (count == 1)
+        var countMatches1 = count == 1;
+        if (countMatches1)
         {
             this.counts.Remove(ownerKey);
         }

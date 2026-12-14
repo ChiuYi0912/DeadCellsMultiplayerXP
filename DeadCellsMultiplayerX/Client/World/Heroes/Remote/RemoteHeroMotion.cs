@@ -36,14 +36,16 @@ internal sealed class RemoteHeroMotion(RemoteHero owner)
         var errY = snapY - actualY;
 
         // 瞬移
-        if ((errX * errX) + (errY * errY) > TeleportDistanceSq)
+        var errXExceedsTeleportDistanceSq = (errX * errX) + (errY * errY) > TeleportDistanceSq;
+        if (errXExceedsTeleportDistanceSq)
         {
             this.SetPosition(snapX, snapY);
             this.owner.dx = netDx;
             this.owner.dy = netDy;
             this.owner.bdx = 0;
             this.owner.bdy = 0;
-            if (this.owner.dir != next.DIR)
+            var dirDiffersFromDIR = this.owner.dir != next.DIR;
+            if (dirDiffersFromDIR)
             {
                 this.owner.dir = next.DIR;
             }
@@ -52,7 +54,8 @@ internal sealed class RemoteHeroMotion(RemoteHero owner)
         }
 
         // 朝向
-        if (this.owner.dir != targetDir)
+        var dirDiffersFromTargetDir = this.owner.dir != targetDir;
+        if (dirDiffersFromTargetDir)
         {
             this.owner.dir = targetDir;
         }
@@ -78,7 +81,8 @@ internal sealed class RemoteHeroMotion(RemoteHero owner)
         this.owner.dy = pos.DY;
         this.owner.bdx = 0;
         this.owner.bdy = 0;
-        if (this.owner.dir != pos.DIR)
+        var dirDiffersFromDIRNow = this.owner.dir != pos.DIR;
+        if (dirDiffersFromDIRNow)
         {
             this.owner.dir = pos.DIR;
         }

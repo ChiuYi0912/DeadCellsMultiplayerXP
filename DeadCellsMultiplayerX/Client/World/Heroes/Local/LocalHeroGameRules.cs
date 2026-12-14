@@ -8,14 +8,16 @@ internal static class LocalHeroGameRules
 {
     public static void RepairTeamAndTargetability(Game game, Hero hero, Func<Hero, bool> canRepairTargetability)
     {
-        if (hero.destroyed || !ReferenceEquals(hero, game.hero))
+        var destroyedOrNotHeroMatchesHero = hero.destroyed || !ReferenceEquals(hero, game.hero);
+        if (destroyedOrNotHeroMatchesHero)
         {
             return;
         }
         var team = game.curLevel?.teamHero;
         if (team != null)
         {
-            if (hero._team != team)
+            var teamDiffersFromExpectedTeam = hero._team != team;
+            if (teamDiffersFromExpectedTeam)
             {
                 hero._team = team;
             }
@@ -37,8 +39,9 @@ internal static class LocalHeroGameRules
                 team.addMember(hero);
             }
         }
-        if (!hero._targetable && hero.life > 0 && !game.hasCinematic() && !game.paused
-            && canRepairTargetability(hero))
+        var canRestoreHeroTargetability = !hero._targetable && hero.life > 0 && !game.hasCinematic() && !game.paused
+            && canRepairTargetability(hero);
+        if (canRestoreHeroTargetability)
         {
             hero.set_targetable(true);
         }

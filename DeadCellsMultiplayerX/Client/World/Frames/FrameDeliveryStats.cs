@@ -22,7 +22,8 @@ internal sealed class FrameDeliveryStats
     {
         this.LastFrameAppliedAtMs = nowMs;
 
-        if (this.rateWindowStartMs < 0)
+        var rateWindowStartMsIsNegative = this.rateWindowStartMs < 0;
+        if (rateWindowStartMsIsNegative)
         {
             this.rateWindowStartMs = nowMs;
             this.rateFrames = 0;
@@ -30,7 +31,8 @@ internal sealed class FrameDeliveryStats
 
         this.rateFrames++;
         var elapsed = nowMs - this.rateWindowStartMs;
-        if (elapsed < 1000)
+        var elapsedBelow1000 = elapsed < 1000;
+        if (elapsedBelow1000)
         {
             return;
         }

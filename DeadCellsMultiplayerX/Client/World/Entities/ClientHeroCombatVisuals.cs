@@ -5,12 +5,12 @@ using dc;
 using dc.h2d;
 using dc.libs.heaps.slib;
 using DeadCellsMultiplayerX.Client.Session.Guest;
+using DeadCellsMultiplayerX.Client.World.Animation;
 using DeadCellsMultiplayerX.Client.World.Frames;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Engine.Adapters.Animation;
-using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Gameplay.Levels;
 using DeadCellsMultiplayerX.Networking.Time;
 using Hashlink.Virtuals;
 using HaxeProxy.Runtime;
@@ -50,14 +50,15 @@ internal sealed class ClientHeroCombatVisuals(string localGuid, WorldFrameHistor
             return false;
         }
 
-        var level = LevelUtils.ResolveLevel(GuestGameSession.Game, spawn.LevelId, spawn.SubLevelIndex);
+        var level = GameLevels.ResolveLevel(GuestGameSession.Game, spawn.LevelId, spawn.SubLevelIndex);
         var scroller = level?.scroller;
         if (scroller == null)
         {
             return false;
         }
         HSprite? parent = null;
-        if (appearance.ParentNetId != 0)
+        var parentNetIdIsNonzero = appearance.ParentNetId != 0;
+        if (parentNetIdIsNonzero)
         {
             var record = store.GetRecord(appearance.ParentNetId);
             if (record?.Kind != this.Kind || record.LevelKey != new LevelKey(spawn.LevelId, spawn.SubLevelIndex)
@@ -78,8 +79,9 @@ internal sealed class ClientHeroCombatVisuals(string localGuid, WorldFrameHistor
             _ => FindCachedAtlas(appearance.Atlas.AsHaxeString(), markUsed: true),
         };
         var group = appearance.Group.AsHaxeString();
-        if (library?.groups?.get(group) is not LibGroup clip || clip.frames == null
-            || appearance.Frame >= clip.frames.length || clip.frames.getDyn(appearance.Frame) is not FrameData)
+        var cannotCreateNow = library?.groups?.get(group) is not LibGroup clip || clip.frames == null
+            || appearance.Frame >= clip.frames.length || clip.frames.getDyn(appearance.Frame) is not FrameData;
+        if (cannotCreateNow)
         {
             return false;
         }
@@ -106,7 +108,8 @@ internal sealed class ClientHeroCombatVisuals(string localGuid, WorldFrameHistor
         }
         var cached = entry.ToVirtual<virtual_lib_used_>();
         var library = cached.lib;
-        if (library == null || library.isDestroyed())
+        var libraryIsMissingOrIsDestroyed = library == null || library.isDestroyed();
+        if (libraryIsMissingOrIsDestroyed)
         {
             return null;
         }
@@ -140,9 +143,13 @@ internal sealed class ClientHeroCombatVisuals(string localGuid, WorldFrameHistor
             {
                 tryRecreate(state.NetId);
             }
-            else if (visual.FirstFrameMs < 0)
+            else
             {
-                visual.FirstFrameMs = this.frameTimeMs;
+                var firstFrameMsIsNegative = visual.FirstFrameMs < 0;
+                if (firstFrameMsIsNegative)
+                {
+                    visual.FirstFrameMs = this.frameTimeMs;
+                }
             }
         }
     }
@@ -152,7 +159,8 @@ internal sealed class ClientHeroCombatVisuals(string localGuid, WorldFrameHistor
         var nowSec = nowMs / 1000.0;
         foreach (var (id, visual) in this.sprites)
         {
-            if (nowMs >= visual.RemoveAtMs)
+            var nowMsAtLeastRemoveAtMs = nowMs >= visual.RemoveAtMs;
+            if (nowMsAtLeastRemoveAtMs)
             {
                 this.RemoveSprite(id, visual);
                 continue;
@@ -185,7 +193,8 @@ internal sealed class ClientHeroCombatVisuals(string localGuid, WorldFrameHistor
     {
         if (this.sprites.TryGetValue(netId, out var visual) && ReferenceEquals(visual.Sprite, native))
         {
-            if (!visual.Sprite.destroyed && reason is EntityDespawnReason.Removed or EntityDespawnReason.Reconciled)
+            var notDestroyedAndReasonMatchesRange = !visual.Sprite.destroyed && reason is EntityDespawnReason.Removed or EntityDespawnReason.Reconciled;
+            if (notDestroyedAndReasonMatchesRange)
             {
                 visual.RemoveAtMs = this.frameTimeMs + SnapshotTiming.INTERPOLATION_DELAY_MS;
             }
@@ -224,7 +233,8 @@ internal sealed class ClientHeroCombatVisuals(string localGuid, WorldFrameHistor
     {
         var sprite = visual.Sprite;
         var previous = visual.Style;
-        if (previous?.Blend != style.Blend)
+        var previousBlendDiffersFromBlend = previous?.Blend != style.Blend;
+        if (previousBlendDiffersFromBlend)
         {
             sprite.blendMode = style.Blend switch
             {
@@ -241,7 +251,8 @@ internal sealed class ClientHeroCombatVisuals(string localGuid, WorldFrameHistor
             color.y = ((style.Tint >> 8) & 0xFF) / 255.0;
             color.z = (style.Tint & 0xFF) / 255.0;
         }
-        if (previous?.PivotMode != style.PivotMode || previous.PivotX != style.PivotX || previous.PivotY != style.PivotY)
+        var didSpritePivotChange = previous?.PivotMode != style.PivotMode || previous.PivotX != style.PivotX || previous.PivotY != style.PivotY;
+        if (didSpritePivotChange)
         {
             var pivot = sprite.pivot ?? new SpritePivot();
             pivot.isUndefined = style.PivotMode == HeroEffectPivotMode.AtlasDefault;

@@ -6,7 +6,7 @@ using DeadCellsMultiplayerX.Contracts.MobBehavior;
 using DeadCellsMultiplayerX.Server.World.Mobs.Behavior;
 
 /// <summary>Publishes native Mob actions and correlates results from the players they reached.</summary>
-internal sealed class ServerMobAttackRouter(IServerMobEventOutbox events) : IServerMobAttackRouter
+internal sealed class ServerMobAttackRouter(ServerMobEventOutbox events)
 {
     private const long RESULT_WINDOW_MS = 30_000;
 
@@ -23,13 +23,15 @@ internal sealed class ServerMobAttackRouter(IServerMobEventOutbox events) : ISer
 
     public void SubmitSkill(MobModifierEvent evt)
     {
-        if (evt.NetId == 0)
+        var netIdIsZero = evt.NetId == 0;
+        if (netIdIsZero)
         {
             return;
         }
 
         evt.ActionId = ++this.nextActionId;
-        if (evt.Kind == MobModifierEventKind.ActionStarted)
+        var kindMatchesActionStarted = evt.Kind == MobModifierEventKind.ActionStarted;
+        if (kindMatchesActionStarted)
         {
             this.active[evt.NetId] = evt.ActionId;
             this.history.Add(evt.ActionId, new Attack(evt));
@@ -43,7 +45,8 @@ internal sealed class ServerMobAttackRouter(IServerMobEventOutbox events) : ISer
         while (this.recorded.TryPeek(out var id))
         {
             var started = this.history[id].Started;
-            if (nowMs - started.ServerTimeMs <= RESULT_WINDOW_MS)
+            var nowMsDifferenceAtMostResultWindowMs = nowMs - started.ServerTimeMs <= RESULT_WINDOW_MS;
+            if (nowMsDifferenceAtMostResultWindowMs)
             {
                 return;
             }
@@ -75,10 +78,11 @@ internal sealed class ServerMobAttackRouter(IServerMobEventOutbox events) : ISer
         if (this.history.TryGetValue(result.MobActionId, out var attack))
         {
             var started = attack.Started;
-            if (started.NetId == result.MobNetId && level == new LevelKey(started.LevelId, started.SubLevelIndex)
+            var netIdMatchesMobNetIdAndResult = started.NetId == result.MobNetId && level == new LevelKey(started.LevelId, started.SubLevelIndex)
                 && nowMs - started.ServerTimeMs <= RESULT_WINDOW_MS && result.HitIndex is > 0 and <= 256
                 && result.HitIndex > attack.PlayerHits.GetValueOrDefault(guid) && Enum.IsDefined(result.Result)
-                && (!result.SkillInterrupted || result.Result == MobAttackResultKind.Parried))
+                && (!result.SkillInterrupted || result.Result == MobAttackResultKind.Parried);
+            if (netIdMatchesMobNetIdAndResult)
             {
                 attack.PlayerHits[guid] = result.HitIndex;
                 action = started;
@@ -91,8 +95,13 @@ internal sealed class ServerMobAttackRouter(IServerMobEventOutbox events) : ISer
 
     public void End(uint netId, string skillId, long nowMs)
     {
-        if (!this.active.TryGetValue(netId, out var id) || !this.history.TryGetValue(id, out var attack)
-            || attack.Started.SkillId != skillId)
+        if (!this.active.TryGetValue(netId, out var id) || !this.history.TryGetValue(id, out var attack))
+        {
+            return;
+        }
+
+        var skillIdDiffersFromExpectedSkillId = attack.Started.SkillId != skillId;
+        if (skillIdDiffersFromExpectedSkillId)
         {
             return;
         }

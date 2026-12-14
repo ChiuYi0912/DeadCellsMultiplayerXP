@@ -20,7 +20,8 @@ internal sealed class HeroCommandQueue
 
     public bool TryEnqueue(HeroCommandMessage command, PlayerLoadout? requiredLoadout)
     {
-        if (command.Epoch != this.epoch || this.pending.Count >= MAX_PENDING)
+        var cannotEnqueue = command.Epoch != this.epoch || this.pending.Count >= MAX_PENDING;
+        if (cannotEnqueue)
         {
             return false;
         }
@@ -37,7 +38,8 @@ internal sealed class HeroCommandQueue
     {
         this.Prune(nowMs);
 
-        if (this.pending.Count == 0)
+        var pendingIsEmpty = this.pending.Count == 0;
+        if (pendingIsEmpty)
         {
             return [];
         }
@@ -46,16 +48,19 @@ internal sealed class HeroCommandQueue
         var includesLoadout = false;
         foreach (var entry in this.pending.Values)
         {
-            if (entry.RequiredLoadout != null)
+            var hasRequiredLoadout = entry.RequiredLoadout != null;
+            if (hasRequiredLoadout)
             {
-                if (includesLoadout || !entry.Command.RequiredLoadoutFrame.HasValue)
+                var includesLoadoutOrLacksValue = includesLoadout || !entry.Command.RequiredLoadoutFrame.HasValue;
+                if (includesLoadoutOrLacksValue)
                 {
                     break;
                 }
                 includesLoadout = true;
             }
             result.Add(entry.Command);
-            if (result.Count == maxCount)
+            var resultCountMatchesMaxCount = result.Count == maxCount;
+            if (resultCountMatchesMaxCount)
             {
                 break;
             }
@@ -69,11 +74,15 @@ internal sealed class HeroCommandQueue
         this.Prune(nowMs);
         foreach (var entry in this.pending.Values)
         {
-            if (entry.RequiredLoadout != null && entry.Command.HeroGeneration == generation)
+            if (entry.RequiredLoadout != null)
             {
-                command = entry.Command;
-                loadout = entry.RequiredLoadout;
-                return true;
+                var heroGenerationMatchesGeneration = entry.Command.HeroGeneration == generation;
+                if (heroGenerationMatchesGeneration)
+                {
+                    command = entry.Command;
+                    loadout = entry.RequiredLoadout;
+                    return true;
+                }
             }
         }
         command = null!;
@@ -85,7 +94,8 @@ internal sealed class HeroCommandQueue
     {
         foreach (var command in commands)
         {
-            if (command.Epoch == this.epoch)
+            var commandEpochMatchesEpoch = command.Epoch == this.epoch;
+            if (commandEpochMatchesEpoch)
             {
                 this.pending.Remove(command.CommandId);
             }
@@ -94,9 +104,10 @@ internal sealed class HeroCommandQueue
 
     public bool Acknowledge(HeroEventMessage message, CommandResultData result, string localGuid)
     {
-        if (result.Accepted != (result.Rejection == HeroRejection.None)
+        var cannotAcknowledge = result.Accepted != (result.Rejection == HeroRejection.None)
             || message.Epoch != this.epoch || message.CommandId <= 0
-            || !string.Equals(message.CasterGuid, localGuid, StringComparison.Ordinal))
+            || !string.Equals(message.CasterGuid, localGuid, StringComparison.Ordinal);
+        if (cannotAcknowledge)
         {
             return false;
         }
@@ -105,7 +116,8 @@ internal sealed class HeroCommandQueue
 
     public bool ObserveEpoch(int value)
     {
-        if (value <= this.epoch)
+        var valueAtMostEpoch = value <= this.epoch;
+        if (valueAtMostEpoch)
         {
             return false;
         }
@@ -128,11 +140,13 @@ internal sealed class HeroCommandQueue
         List<long>? expired = null;
         foreach (var (id, entry) in this.pending)
         {
-            if (entry.ExpiresAtMs > nowMs)
+            var expiresAtMsExceedsNowMs = entry.ExpiresAtMs > nowMs;
+            if (expiresAtMsExceedsNowMs)
             {
                 break;
             }
-            if (entry.Command.TypeId is not (HeroMessageIds.MobKillReport or HeroMessageIds.MobDamageReport))
+            var typeIdMatchesRange = entry.Command.TypeId is not (HeroMessageIds.MobKillReport or HeroMessageIds.MobDamageReport);
+            if (typeIdMatchesRange)
             {
                 (expired ??= []).Add(id);
             }

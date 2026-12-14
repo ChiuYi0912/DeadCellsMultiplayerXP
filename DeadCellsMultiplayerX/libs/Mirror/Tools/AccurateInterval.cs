@@ -35,7 +35,8 @@ namespace Mirror
         public static bool Elapsed(double time, double interval, ref double lastTime)
         {
             // enough time elapsed?
-            if (time < lastTime + interval)
+            var timeBelowLastTime = time < lastTime + interval;
+            if (timeBelowLastTime)
                 return false;
 
             // naive implementation:

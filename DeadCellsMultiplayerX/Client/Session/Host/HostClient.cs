@@ -119,8 +119,9 @@ internal sealed class HostClient(
             gConnect.Init();
 
             //第一个玩家为 Owner (通常为 房主)
-            if (string.IsNullOrEmpty(this.LobbyInfo.Owner) ||
-                !this.LobbyInfo.Guests.ContainsKey(this.LobbyInfo.Owner))
+            var ownerIsBlankOrNotContainsOwner = string.IsNullOrEmpty(this.LobbyInfo.Owner) ||
+                !this.LobbyInfo.Guests.ContainsKey(this.LobbyInfo.Owner);
+            if (ownerIsBlankOrNotContainsOwner)
             {
                 this.LobbyInfo.Owner = gConnect.GuestInfo.Guid;
                 gConnect.GuestInfo.IsHost = true;

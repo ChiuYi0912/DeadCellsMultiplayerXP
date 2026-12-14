@@ -1,21 +1,13 @@
 namespace DeadCellsMultiplayerX.Client.Session.Guest;
 
 using DeadCellsMultiplayerX.Networking.Time;
-using Serilog;
 using Microsoft.VisualStudio.Threading;
 
-/// <summary>
-/// Owns the guest's NTP sampling and server-time offset using the session host.
-/// </summary>
-internal sealed class GuestClockSync(IGuestClockSyncHost host, ILogger logger)
+internal sealed class GuestClockSync(GuestGameSession session)
 {
     private const long NTP_INTERVAL_MS = 500;
 
     private readonly ClientTimeSystem timeSystem = new();
-    private readonly IGuestClockSyncHost host = host;
-    private readonly ILogger logger = logger
-            ?? throw new ArgumentNullException(nameof(logger));
-
     private Task? ntpTask;
     private long lastNtpRequestMs;
     private long lastServerFrameTimeMs = long.MinValue;
@@ -33,18 +25,21 @@ internal sealed class GuestClockSync(IGuestClockSyncHost host, ILogger logger)
     /// <summary>Called once per game frame.</summary>
     public void Tick()
     {
-        if (!this.host.CanRequestServerTime || this.timeSystem.Ready)
+        var isNotConnectedOrReady = !session.IsConnected || this.timeSystem.Ready;
+        if (isNotConnectedOrReady)
         {
             return;
         }
 
         var now = ClientTimeSystem.NowMs();
-        if (now - this.lastNtpRequestMs < NTP_INTERVAL_MS)
+        var isSampleIntervalPending = now - this.lastNtpRequestMs < NTP_INTERVAL_MS;
+        if (isSampleIntervalPending)
         {
             return;
         }
 
-        if (this.ntpTask != null && !this.ntpTask.IsCompleted)
+        var hasNtpTaskAndNotNtpTaskIsCompleted = this.ntpTask != null && !this.ntpTask.IsCompleted;
+        if (hasNtpTaskAndNotNtpTaskIsCompleted)
         {
             return;
         }
@@ -56,7 +51,8 @@ internal sealed class GuestClockSync(IGuestClockSyncHost host, ILogger logger)
     /// <summary>Called for every received world frame.</summary>
     public void ObserveServerTime(long serverTimeMs)
     {
-        if (this.host.IsDisposed || serverTimeMs <= this.lastServerFrameTimeMs)
+        var isStaleClockSample = session.IsDisposed || serverTimeMs <= this.lastServerFrameTimeMs;
+        if (isStaleClockSample)
         {
             return;
         }
@@ -67,25 +63,14 @@ internal sealed class GuestClockSync(IGuestClockSyncHost host, ILogger logger)
 
     private async Task SampleAsync()
     {
-        try
-        {
-            var t0 = ClientTimeSystem.NowMs();
-            var serverTime = await this.host.RequestServerTimeAsync().ConfigureAwait(false);
-            var t1 = ClientTimeSystem.NowMs();
+        var t0 = ClientTimeSystem.NowMs();
+        var serverTime = await session.Server.GetTimeStamp().ConfigureAwait(false);
+        var t1 = ClientTimeSystem.NowMs();
 
-            await this.host.GameContext;
-            if (!this.host.IsDisposed)
-            {
-                this.timeSystem.AddSample(t0, t1, serverTime);
-            }
-        }
-        catch (Exception) when (this.host.IsDisposed)
+        await session.GameContext;
+        if (!session.IsDisposed)
         {
-            // Session is shutting down; ignore the in-flight sample.
-        }
-        catch (Exception ex)
-        {
-            this.logger.Error(ex, "NTP sample failed");
+            this.timeSystem.AddSample(t0, t1, serverTime);
         }
     }
 }

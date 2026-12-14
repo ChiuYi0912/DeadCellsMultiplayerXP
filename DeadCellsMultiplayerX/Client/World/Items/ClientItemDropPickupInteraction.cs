@@ -8,8 +8,8 @@ using dc.tool;
 using dc.ui;
 using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Contracts.Entities;
-using DeadCellsMultiplayerX.Engine.Adapters.Items;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using DeadCellsMultiplayerX.Engine;
+using DeadCellsMultiplayerX.Gameplay.Items;
 using HaxeProxy.Runtime;
 using Process = dc.libs.Process;
 
@@ -47,8 +47,9 @@ internal sealed class ClientItemDropPickupInteraction(
 
     private void Hook_ItemDrop_onActivate(Hook_ItemDrop.orig_onActivate orig, ItemDrop self, Hero by, bool lp)
     {
-        if (!drops.TryGetNetId(self, out _)
-            || (ReferenceEquals(by, GuestGameSession.Game?.hero) && lp == self.longPressPickup))
+        var canUseNativePickup = !drops.TryGetNetId(self, out _)
+            || (ReferenceEquals(by, GuestGameSession.Game?.hero) && lp == self.longPressPickup);
+        if (canUseNativePickup)
         {
             orig(self, by, lp);
         }
@@ -69,26 +70,34 @@ internal sealed class ClientItemDropPickupInteraction(
     private void RequestPickupOrOpenMenu(Hero hero, ItemDrop drop, InventItem item, uint netId)
     {
         var game = session.CanRecordActions ? GuestGameSession.Game : null;
-        if (game == null || !ReferenceEquals(hero, game.hero)
+        if (game == null)
+        {
+            return;
+        }
+
+        var shouldSkipPickupRequest = !ReferenceEquals(hero, game.hero)
             || this.activeMenu is { Native.destroyed: false }
-            || !NativeItemDrop.IsInPickupRange(drop, hero)
-            || this.nextPickupRequestAtMs.GetValueOrDefault(netId) > session.SyncedTimeMs)
+            || !EquipmentDrops.IsInPickupRange(drop, hero)
+            || this.nextPickupRequestAtMs.GetValueOrDefault(netId) > session.SyncedTimeMs;
+        if (shouldSkipPickupRequest)
         {
             return;
         }
 
         var inventory = hero.inventory;
         var weapon = item.kind is InventItemKind.Weapon;
-        if (weapon && (NativeItemDrop.IsPairedWeapon(item) || inventory.hasDualWeapon()))
+        var weaponAndEquipmentDrops = weapon && (EquipmentDrops.IsPairedWeapon(item) || inventory.hasDualWeapon());
+        if (weaponAndEquipmentDrops)
         {
             return;
         }
 
         var count = weapon ? inventory.nbWeapons : inventory.nbActives;
-        var requiredReplacement = NativeItemDrop.FindRequiredReplacement(inventory, item);
+        var requiredReplacement = EquipmentDrops.FindRequiredReplacement(inventory, item);
         if (requiredReplacement != null)
         {
-            if ((uint)requiredReplacement.posID < (uint)count)
+            var posIDBelowCount = (uint)requiredReplacement.posID < (uint)count;
+            if (posIDBelowCount)
             {
                 var single = new ReplaceSingleItem(drop, item, requiredReplacement, IgnoreMenuCompletion, Ref<bool>.In(false));
                 this.activeMenu = new(single, drop, hero, game, netId);
@@ -99,7 +108,8 @@ internal sealed class ClientItemDropPickupInteraction(
         for (var slot = 0; slot < count; slot++)
         {
             var current = weapon ? inventory.getEquippedWeaponOn(slot) : inventory.getActiveOn(slot);
-            if (current == null)
+            var currentIsMissing = current == null;
+            if (currentIsMissing)
             {
                 this.RequestPickup(hero, drop, netId, slot, null);
                 return;
@@ -171,20 +181,22 @@ internal sealed class ClientItemDropPickupInteraction(
 
     private void RequestPickup(Hero hero, ItemDrop drop, uint netId, int slot, int? expectedSlotItemId)
     {
-        if (!drops.TryGetNetId(drop, out var currentId) || currentId != netId || drop.pickLocked
-            || !NativeItemDrop.IsInPickupRange(drop, hero) || !drop.item.isUsefulFor(hero))
+        var cannotRequestPickup = !drops.TryGetNetId(drop, out var currentId) || currentId != netId || drop.pickLocked
+            || !EquipmentDrops.IsInPickupRange(drop, hero) || !drop.item.isUsefulFor(hero);
+        if (cannotRequestPickup)
         {
             return;
         }
 
         var now = session.SyncedTimeMs;
-        if (this.nextPickupRequestAtMs.GetValueOrDefault(netId) <= now && session.RecordHeroCommand(hero, new ItemDropPickupData
+        var queuedItemPickupRequest = this.nextPickupRequestAtMs.GetValueOrDefault(netId) <= now && session.RecordHeroCommand(hero, new ItemDropPickupData
         {
             NetId = netId,
             LongPress = drop.longPressPickup,
             Slot = slot,
             ExpectedSlotItemId = expectedSlotItemId,
-        }))
+        });
+        if (queuedItemPickupRequest)
         {
             this.nextPickupRequestAtMs[netId] = now + PickupRetryIntervalMs;
         }
@@ -192,7 +204,8 @@ internal sealed class ClientItemDropPickupInteraction(
 
     public void ForgetClosedMenu()
     {
-        if (this.activeMenu is { Native.destroyed: true })
+        var activeMenuHasMatchingValue = this.activeMenu is { Native.destroyed: true };
+        if (activeMenuHasMatchingValue)
         {
             this.activeMenu = null;
         }
@@ -200,7 +213,8 @@ internal sealed class ClientItemDropPickupInteraction(
 
     public void OnDropDespawned(uint netId)
     {
-        if (this.activeMenu?.NetId == netId)
+        var activeMenuNetIdMatchesNetId = this.activeMenu?.NetId == netId;
+        if (activeMenuNetIdMatchesNetId)
         {
             this.ClosePickupMenu();
         }

@@ -35,15 +35,17 @@ internal sealed class ServerHeroCombatVisuals(ServerEntityRegistry entities) : I
     {
         var state = upload.Dynamic;
         var level = LevelKey.Make(state.LevelId, state.SubLevelIndex);
-        if (!level.IsValid || level.LevelId.Length > 128 || state.HeroGeneration < 0
+        var isVisualUploadInvalid = !level.IsValid || level.LevelId.Length > 128 || state.HeroGeneration < 0
             || upload.ClientTime < nowMs - MAX_SNAPSHOT_AGE_MS || upload.ClientTime > nowMs + 200
-            || upload.CombatVisuals is { Count: > HeroCombatVisualSample.MaxPerHero })
+            || upload.CombatVisuals is { Count: > HeroCombatVisualSample.MaxPerHero };
+        if (isVisualUploadInvalid)
         {
             return;
         }
 
-        if (this.owners.TryGetValue(guid, out var owner)
-            && (owner.Level != level || owner.Generation != state.HeroGeneration))
+        var shouldRemoveOwner = this.owners.TryGetValue(guid, out var owner)
+            && (owner.Level != level || owner.Generation != state.HeroGeneration);
+        if (shouldRemoveOwner)
         {
             this.RemoveOwner(guid, EntityDespawnReason.LevelUnloaded);
             owner = null;
@@ -52,7 +54,8 @@ internal sealed class ServerHeroCombatVisuals(ServerEntityRegistry entities) : I
         var samples = upload.CombatVisuals;
         if (owner == null)
         {
-            if (samples is not { Count: > 0 })
+            var samplesDoesNotMatch = samples is not { Count: > 0 };
+            if (samplesDoesNotMatch)
             {
                 return;
             }
@@ -70,7 +73,8 @@ internal sealed class ServerHeroCombatVisuals(ServerEntityRegistry entities) : I
             }
             // The sender walks parents first. A parent must belong to this owner and the current upload.
             uint parentNetId = 0;
-            if (sample.ParentLocalId != 0 && !seen.TryGetValue(sample.ParentLocalId, out parentNetId))
+            var parentLocalIdIsNonzeroAndNotTryGetValue = sample.ParentLocalId != 0 && !seen.TryGetValue(sample.ParentLocalId, out parentNetId);
+            if (parentLocalIdIsNonzeroAndNotTryGetValue)
             {
                 continue;
             }
@@ -79,11 +83,15 @@ internal sealed class ServerHeroCombatVisuals(ServerEntityRegistry entities) : I
             {
                 owner.PendingRemoval.Remove(sample.LocalId, out visual);
             }
-            if (visual != null && (visual.Sample.Atlas != sample.Atlas || visual.Sample.Layer != sample.Layer
-                || visual.ParentNetId != parentNetId))
+            if (visual != null)
             {
-                entities.Remove(visual, EntityDespawnReason.Removed);
-                visual = null;
+                var needsNewVisualEntity = (visual.Sample.Atlas != sample.Atlas || visual.Sample.Layer != sample.Layer
+                || visual.ParentNetId != parentNetId);
+                if (needsNewVisualEntity)
+                {
+                    entities.Remove(visual, EntityDespawnReason.Removed);
+                    visual = null;
+                }
             }
             visual ??= new Visual(guid, level, sample, parentNetId);
             var netId = entities.TryGetNetId(visual, out var existingId)
@@ -109,9 +117,10 @@ internal sealed class ServerHeroCombatVisuals(ServerEntityRegistry entities) : I
             if (!seen.ContainsKey(id))
             {
                 // A short-lived projectile can be created and removed between two world frames.
-                if (owner.PendingRemoval.Count < HeroCombatVisualSample.MaxPerHero
+                var canDelayVisualRemoval = owner.PendingRemoval.Count < HeroCombatVisualSample.MaxPerHero
                     && entities.TryGetNetId(visual, out var netId) && entities.TryGet(netId, out var entry)
-                    && !entry.SpawnBroadcast)
+                    && !entry.SpawnBroadcast;
+                if (canDelayVisualRemoval)
                 {
                     owner.PendingRemoval.Add(id, visual);
                 }
@@ -128,7 +137,8 @@ internal sealed class ServerHeroCombatVisuals(ServerEntityRegistry entities) : I
     {
         foreach (var (guid, owner) in this.owners)
         {
-            if (nowMs - owner.LastCaptureMs > MAX_SNAPSHOT_AGE_MS)
+            var nowMsDifferenceExceedsMaxSnapshotAgeMs = nowMs - owner.LastCaptureMs > MAX_SNAPSHOT_AGE_MS;
+            if (nowMsDifferenceExceedsMaxSnapshotAgeMs)
             {
                 this.RemoveOwner(guid);
                 continue;
@@ -136,14 +146,16 @@ internal sealed class ServerHeroCombatVisuals(ServerEntityRegistry entities) : I
 
             foreach (var (id, visual) in owner.PendingRemoval)
             {
-                if (entities.TryGetNetId(visual, out var netId) && entities.TryGet(netId, out var entry)
-                    && entry.SpawnBroadcast)
+                var shouldRemoveNow = entities.TryGetNetId(visual, out var netId) && entities.TryGet(netId, out var entry)
+                    && entry.SpawnBroadcast;
+                if (shouldRemoveNow)
                 {
                     entities.Remove(visual, EntityDespawnReason.Removed);
                     owner.PendingRemoval.Remove(id);
                 }
             }
-            if (owner.Visuals.Count == 0 && owner.PendingRemoval.Count == 0)
+            var isVisualOwnerEmpty = owner.Visuals.Count == 0 && owner.PendingRemoval.Count == 0;
+            if (isVisualOwnerEmpty)
             {
                 this.owners.Remove(guid);
             }

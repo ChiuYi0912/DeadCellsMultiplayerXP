@@ -15,7 +15,8 @@ public sealed class CommandLedger
 
     public bool TryBegin(long commandId)
     {
-        if (commandId <= this.highestStarted)
+        var commandIdAtMostHighestStarted = commandId <= this.highestStarted;
+        if (commandIdAtMostHighestStarted)
         {
             return false;
         }

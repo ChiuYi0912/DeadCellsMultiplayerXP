@@ -34,13 +34,15 @@ internal sealed class ClientFrameSendBuffer
     public void RecordVisualEffect(LevelKey level, int generation, HeroVisualEffectSample sample)
     {
         var isContinuous = sample.Effect.Particle?.IsContinuous == true;
-        if (isContinuous && this.visualEffects.Count(entry => entry.Sample.Effect.Particle?.IsContinuous == true)
-            >= HeroParticleEffect.MaxContinuousPerUpload)
+        var isContinuousEffectLimitReached = isContinuous && this.visualEffects.Count(entry => entry.Sample.Effect.Particle?.IsContinuous == true)
+            >= HeroParticleEffect.MaxContinuousPerUpload;
+        if (isContinuousEffectLimitReached)
         {
             return;
         }
 
-        if (this.visualEffects.Count == HeroVisualEffectData.MaxEffectsPerUpload)
+        var isEffectBufferFull = this.visualEffects.Count == HeroVisualEffectData.MaxEffectsPerUpload;
+        if (isEffectBufferFull)
         {
             if (isContinuous)
             {
@@ -89,10 +91,11 @@ internal sealed class ClientFrameSendBuffer
 
         // 静态数据在首次、变化时附带,并定期重发作为关键帧
         this.framesSinceSpawn++;
-        if (this.capturedSpawn != null
+        var shouldIncludeSpawn = this.capturedSpawn != null
             && (forceSpawn || this.lastSpawn == null
                 || !this.capturedSpawn.SameAs(this.lastSpawn)
-                || this.framesSinceSpawn >= SPAWN_REFRESH_FRAMES))
+                || this.framesSinceSpawn >= SPAWN_REFRESH_FRAMES);
+        if (shouldIncludeSpawn)
         {
             upload.Spawn = this.capturedSpawn;
             this.lastSpawn = this.capturedSpawn;
@@ -111,14 +114,16 @@ internal sealed class ClientFrameSendBuffer
         };
 
         this.history.Add(result);
-        if (this.history.Count == 1)
+        var isFirstHistoryFrame = this.history.Count == 1;
+        if (isFirstHistoryFrame)
         {
             this.firstSequence = sequence;
         }
 
         this.lastSequence = sequence;
 
-        if (this.history.Count > MAX_HISTORY)
+        var isHistoryOverCapacity = this.history.Count > MAX_HISTORY;
+        if (isHistoryOverCapacity)
         {
             this.history.RemoveRange(0, this.history.Count - MAX_HISTORY);
             this.firstSequence = this.history[0].Sequence;
@@ -142,9 +147,10 @@ internal sealed class ClientFrameSendBuffer
             return bundle;
         }
 
-        if (this.history.Count == 0
+        var isRangeOutsideHistory = this.history.Count == 0
             || request.FromSequence < this.firstSequence
-            || request.ToSequence > this.lastSequence)
+            || request.ToSequence > this.lastSequence;
+        if (isRangeOutsideHistory)
         {
             bundle.Unavailable = true;
         }
@@ -154,7 +160,8 @@ internal sealed class ClientFrameSendBuffer
         for (var seq = start; seq <= end; seq++)
         {
             var index = (int)(seq - this.firstSequence);
-            if (index >= 0 && index < this.history.Count)
+            var isHistoryIndexValid = index >= 0 && index < this.history.Count;
+            if (isHistoryIndexValid)
             {
                 bundle.Frames.Add(this.history[index]);
             }
@@ -169,7 +176,8 @@ internal sealed class ClientFrameSendBuffer
     /// <param name="epoch"></param>
     public void SetEpoch(int epoch)
     {
-        if (epoch <= this.Epoch)
+        var isOldOrDuplicateEpoch = epoch <= this.Epoch;
+        if (isOldOrDuplicateEpoch)
         {
             return;
         }
@@ -212,8 +220,9 @@ internal sealed class ClientFrameSendBuffer
         var level = LevelKey.Make(state.LevelId, state.SubLevelIndex);
         foreach (var (key, generation, sample) in this.visualEffects)
         {
-            if (key == level && generation == state.HeroGeneration
-                && sample.TimeMs >= this.capturedTimeMs - HeroVisualEffectData.MaxAgeMs)
+            var isEffectCurrent = key == level && generation == state.HeroGeneration
+                && sample.TimeMs >= this.capturedTimeMs - HeroVisualEffectData.MaxAgeMs;
+            if (isEffectCurrent)
             {
                 (effects ??= []).Add(sample);
             }

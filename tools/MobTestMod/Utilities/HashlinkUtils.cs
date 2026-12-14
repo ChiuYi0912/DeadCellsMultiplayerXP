@@ -14,7 +14,8 @@ public static class HashlinkUtils
     {
         var type = (HashlinkObjectType)self.HashlinkObj.Type;
 
-        if (stopAtTypeName is null)
+        var stopAtTypeNameIsMissing = stopAtTypeName is null;
+        if (stopAtTypeNameIsMissing)
             type = type.Super;
         else
             while (type is not null && type.Name != stopAtTypeName)

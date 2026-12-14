@@ -50,7 +50,8 @@ internal sealed class ServerActorState
 
     internal void RecordVisualEffect(string guid, HeroVisualEffectSample sample, HeroDynamic state)
     {
-        if (this.pendingEvents.Count < 256)
+        var pendingEventsCountBelow256 = this.pendingEvents.Count < 256;
+        if (pendingEventsCountBelow256)
         {
             this.RecordEvent(this.CreateEvent(guid, 0, sample.TimeMs, state.LevelId,
                 state.SubLevelIndex, state.HeroGeneration, sample.Effect));

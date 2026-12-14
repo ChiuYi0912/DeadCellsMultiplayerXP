@@ -2,8 +2,10 @@ namespace DeadCellsMultiplayerX.Client.World.Heroes.Remote;
 
 using dc;
 using dc.libs.heaps.slib;
+using dc.shader;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Engine.Serialization;
+using DeadCellsMultiplayerX.Engine;
+using DeadCellsMultiplayerX.Gameplay.Serialization;
 using Hashlink.Virtuals;
 using ModCore.Utilities;
 
@@ -12,6 +14,24 @@ internal sealed class RemoteHeroAppearance(RemoteHero owner)
 {
     private readonly RemoteHero owner = owner;
     private HeroSpawn? appliedSpawn;
+
+    internal static void RegisterGlowSupport(HookGroup hooks)
+        => hooks.Subscribe(
+            () => Hook_GlowKey.applyGlowData += EnsureGlowSlot,
+            () => Hook_GlowKey.applyGlowData -= EnsureGlowSlot);
+
+    private static void EnsureGlowSlot(Hook_GlowKey.orig_applyGlowData orig, GlowKey key, int index,
+        virtual_animationIntensity_animationScale_animationSpeed_animationTextureMask_inner_key_outer_power_ data)
+    {
+        var needsMoreGlowColors = key.colorsCount__ <= index;
+        if (needsMoreGlowColors)
+        {
+            key.colorsCount__ = index + 1;
+            key.constModified = true;
+        }
+
+        orig(key, index, data);
+    }
 
     public void Invalidate() => this.appliedSpawn = null;
 
@@ -23,7 +43,8 @@ internal sealed class RemoteHeroAppearance(RemoteHero owner)
             return false;
         }
 
-        if (this.appliedSpawn != null && spawn.HasSameAppearance(this.appliedSpawn))
+        var hasAppliedSpawnAndHasSameAppearance = this.appliedSpawn != null && spawn.HasSameAppearance(this.appliedSpawn);
+        if (hasAppliedSpawnAndHasSameAppearance)
         {
             this.appliedSpawn = spawn;
             return false;

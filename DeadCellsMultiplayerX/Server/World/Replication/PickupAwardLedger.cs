@@ -27,7 +27,8 @@ internal sealed class PickupAwardLedger<TReward> where TReward : class
 
     public void Acknowledge(string player, long appliedAward)
     {
-        if (appliedAward <= 0 || !this.pendingByPlayer.TryGetValue(player, out var pending)
+        var appliedAwardIsNonpositive = appliedAward <= 0;
+        if (appliedAwardIsNonpositive || !this.pendingByPlayer.TryGetValue(player, out var pending)
             || appliedAward > pending[^1].Id)
         {
             return;
@@ -35,7 +36,8 @@ internal sealed class PickupAwardLedger<TReward> where TReward : class
 
         pending.RemoveAll(award => award.Id <= appliedAward);
 
-        if (pending.Count == 0)
+        var pendingIsEmpty = pending.Count == 0;
+        if (pendingIsEmpty)
         {
             this.pendingByPlayer.Remove(player);
         }

@@ -130,7 +130,8 @@ internal sealed class ServerSession : IEventReceiver, IOnFrameUpdate,
         {
             return false;
         }
-        if (string.IsNullOrWhiteSpace(guestGuid) || this.guests.ContainsKey(guestGuid))
+        var guestGuidIsBlankOrContainsGuestGuid = string.IsNullOrWhiteSpace(guestGuid) || this.guests.ContainsKey(guestGuid);
+        if (guestGuidIsBlankOrContainsGuestGuid)
         {
             this.Logger.Warning("Duplicate or empty guest GUID rejected: {Guid}", guestGuid);
             return false;
@@ -163,7 +164,8 @@ internal sealed class ServerSession : IEventReceiver, IOnFrameUpdate,
     public void RemoveGuest(ServerGuestConnection guest)
     {
         this.VerifyGameThread();
-        if (!this.guests.TryGetValue(guest.ConnectionGuid, out var current) || !ReferenceEquals(current, guest))
+        var isGuestAlreadyReplaced = !this.guests.TryGetValue(guest.ConnectionGuid, out var current) || !ReferenceEquals(current, guest);
+        if (isGuestAlreadyReplaced)
         {
             return;
         }
@@ -226,7 +228,7 @@ internal sealed class ServerSession : IEventReceiver, IOnFrameUpdate,
             {
                 foreach (var guest in this.guests.Values.ToArray())
                 {
-                    guest.PushWorldFrame(frame);
+                    _ = guest.PushWorldFrameAsync(frame);
                 }
             }
         }

@@ -11,11 +11,11 @@ using DeadCellsMultiplayerX.Client.World.Entities;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Engine.Adapters.Doors;
-using DeadCellsMultiplayerX.Engine.Adapters.Loot;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
-using DeadCellsMultiplayerX.Engine.Serialization;
-using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Engine;
+using DeadCellsMultiplayerX.Gameplay.Doors;
+using DeadCellsMultiplayerX.Gameplay.Levels;
+using DeadCellsMultiplayerX.Gameplay.Loot;
+using DeadCellsMultiplayerX.Gameplay.Serialization;
 using HaxeProxy.Runtime;
 
 internal sealed class ClientDoorReplicator(GuestGameSession session, ClientEntityStore store) : IClientEntityKindHandler, IDisposable
@@ -37,8 +37,14 @@ internal sealed class ClientDoorReplicator(GuestGameSession session, ClientEntit
     public bool TryCreate(EntitySpawn spawn, [NotNullWhen(true)] out HaxeProxyBase? native)
     {
         native = null;
-        var level = LevelUtils.ResolveLevel(GuestGameSession.Game, spawn.LevelId, spawn.SubLevelIndex);
-        if (level == null || spawn.EntityData.Length == 0)
+        var level = GameLevels.ResolveLevel(GuestGameSession.Game, spawn.LevelId, spawn.SubLevelIndex);
+        if (level == null)
+        {
+            return false;
+        }
+
+        var entityDataIsEmpty = spawn.EntityData.Length == 0;
+        if (entityDataIsEmpty)
         {
             return false;
         }
@@ -50,7 +56,7 @@ internal sealed class ClientDoorReplicator(GuestGameSession session, ClientEntit
         }
 
         this.TakeOver(level);
-        if (!NativeDoor.Deserialize(level, door))
+        if (!DoorReplication.Attach(level, door))
         {
             return false;
         }
@@ -67,32 +73,27 @@ internal sealed class ClientDoorReplicator(GuestGameSession session, ClientEntit
         this.doors.Remove(netId);
         if (native is Door door && !door.destroyed)
         {
-            NativeDoor.Destroy(door);
+            DoorReplication.Destroy(door);
         }
     }
 
     public void OnWorldFrame(WorldFrame frame, Func<uint, bool> tryRecreate)
     {
         var game = GuestGameSession.Game;
-        var levels = game?.subLevels;
-        if (levels != null)
+        foreach (var level in GameLevels.Loaded(game))
         {
-            for (var i = 0; i < levels.length; i++)
-            {
-                if (levels.getDyn(i) is Level level)
-                {
-                    this.TakeOver(level);
-                }
-            }
+            this.TakeOver(level);
         }
 
         foreach (var entity in frame.Entities)
         {
-            if (entity.Kind != this.Kind || entity.Door is not DoorState state)
+            var kindDiffersFromExpectedKind = entity.Kind != this.Kind;
+            if (kindDiffersFromExpectedKind || entity.Door is not DoorState state)
             {
                 continue;
             }
-            if (store.Get(entity.NetId) is Door { destroyed: true })
+            var getHasMatchingDestroyed = store.Get(entity.NetId) is Door { destroyed: true };
+            if (getHasMatchingDestroyed)
             {
                 tryRecreate(entity.NetId);
             }
@@ -107,10 +108,11 @@ internal sealed class ClientDoorReplicator(GuestGameSession session, ClientEntit
                 foreach (var trigger in entity.ConsumedDoorTriggers)
                 {
                     var applied = tracked.AppliedTriggers ??= [];
-                    if (!applied.Contains(trigger) && NativeDoorTrigger.Resolve(doorLevel, trigger) is { } source)
+                    if (!applied.Contains(trigger) && DoorTriggers.Resolve(doorLevel, trigger) is { } source)
                     {
-                        NativeDoorTrigger.MarkConsumed(source);
-                        if (source is PressurePlate && !state.Closed)
+                        DoorTriggers.MarkConsumed(source);
+                        var sourceAndNotClosed = source is PressurePlate && !state.Closed;
+                        if (sourceAndNotClosed)
                         {
                             door.applyPermanentlyOpen();
                         }
@@ -123,28 +125,31 @@ internal sealed class ClientDoorReplicator(GuestGameSession session, ClientEntit
             var pending = tracked.Pending;
             if (pending.HasValue)
             {
-                if (state == pending.Value.State || nowMs >= pending.Value.ExpiresAt
+                var stateMatchesExpectedStateOrHasHeroEvents = state == pending.Value.State || nowMs >= pending.Value.ExpiresAt
                 || frame.HeroEvents.Any(message => message.CommandId == pending.Value.CommandId
                     && message.TypeId == HeroMessageIds.CommandResult
-                    && message.CasterGuid == session.LocalGuid))
+                    && message.CasterGuid == session.LocalGuid);
+                if (stateMatchesExpectedStateOrHasHeroEvents)
                 {
                     tracked.Pending = null;
                 }
             }
 
-            var current = NativeDoor.Capture(door);
+            var current = DoorReplication.Capture(door);
             this.Observe(entity.NetId, door, tracked, current, game?.hero, nowMs);
-            if (tracked.Pending != null || tracked.BeforeReport != null)
+            var hasPendingOrHasBeforeReport = tracked.Pending != null || tracked.BeforeReport != null;
+            if (hasPendingOrHasBeforeReport)
             {
                 continue;
             }
 
-            if (tracked.Observed == null || current != state)
+            var observedIsMissingOrCurrentDiffersFromState = tracked.Observed == null || current != state;
+            if (observedIsMissingOrCurrentDiffersFromState)
             {
-                NativeDoor.Apply(door, state, animate: tracked.Observed != null);
+                DoorReplication.RestoreState(door, state, animate: tracked.Observed != null);
             }
 
-            tracked.Observed = NativeDoor.Capture(door);
+            tracked.Observed = DoorReplication.Capture(door);
         }
     }
 
@@ -159,10 +164,11 @@ internal sealed class ClientDoorReplicator(GuestGameSession session, ClientEntit
 
         foreach (var (netId, tracked) in this.doors)
         {
-            if (tracked.Observed != null && store.Get(netId) is Door door && !door.destroyed
+            var hasObserved = tracked.Observed != null;
+            if (hasObserved && store.Get(netId) is Door door && !door.destroyed
                 && door._level?.HashlinkPointer == heroLevel.HashlinkPointer)
             {
-                this.Observe(netId, door, tracked, NativeDoor.Capture(door), hero, nowMs);
+                this.Observe(netId, door, tracked, DoorReplication.Capture(door), hero, nowMs);
             }
         }
     }
@@ -181,18 +187,19 @@ internal sealed class ClientDoorReplicator(GuestGameSession session, ClientEntit
             return;
         }
 
-        if (!session.IsLocalHero(NativeDoorTrigger.GetHero(by)))
+        if (!session.IsLocalHero(DoorTriggers.GetHero(by)))
         {
             return;
         }
 
-        var before = NativeDoor.Capture(door);
+        var before = DoorReplication.Capture(door);
         orig(door, source, by);
-        if (before != NativeDoor.Capture(door))
+        var beforeDiffersFromCapture = before != DoorReplication.Capture(door);
+        if (beforeDiffersFromCapture)
         {
             tracked.Observed ??= before;
             tracked.BeforeReport ??= before;
-            if (NativeDoorTrigger.GetOneShotKey(source) is DoorTriggerKey trigger)
+            if (DoorTriggers.GetOneShotKey(source) is DoorTriggerKey trigger)
             {
                 tracked.ConsumedTrigger = trigger;
             }
@@ -212,16 +219,19 @@ internal sealed class ClientDoorReplicator(GuestGameSession session, ClientEntit
         {
             return;
         }
-        if (previous != current)
+        var previousDiffersFromCurrent = previous != current;
+        if (previousDiffersFromCurrent)
         {
             tracked.BeforeReport ??= previous;
             tracked.Observed = current;
         }
-        if (tracked.Pending != null || tracked.BeforeReport is not DoorState before)
+        var hasPendingNow = tracked.Pending != null;
+        if (hasPendingNow || tracked.BeforeReport is not DoorState before)
         {
             return;
         }
-        if (before == current && tracked.ConsumedTrigger == null)
+        var isDoorStateAlreadyCurrent = before == current && tracked.ConsumedTrigger == null;
+        if (isDoorStateAlreadyCurrent)
         {
             tracked.BeforeReport = null;
             return;
@@ -245,23 +255,18 @@ internal sealed class ClientDoorReplicator(GuestGameSession session, ClientEntit
     private void TakeOver(Level level)
     {
         var entities = level.entities;
-        if (level.map == null || entities == null || !this.initializedLevels.Add(level.HashlinkPointer))
+        var cannotTakeOver = level.map == null || entities == null || !this.initializedLevels.Add(level.HashlinkPointer);
+        if (cannotTakeOver)
         {
             return;
         }
 
-        var localDoors = NativeDoor.GetDoors(level).Where(door => !store.IsReplicated(door)).ToArray();
-        var localKeys = new List<Entity>();
-        for (var i = 0; i < entities.length; i++)
-        {
-            if (entities.getDyn(i) is Entity entity && !entity.destroyed && !store.IsReplicated(entity) && NativeLoot.IsDoorKey(entity))
-            {
-                localKeys.Add(entity);
-            }
-        }
+        var localDoors = DoorReplication.GetDoors(level).Where(door => !store.IsReplicated(door)).ToArray();
+        var localKeys = level.Active<dc.en.loot.PreciousItem>()
+            .Where(item => !store.IsReplicated(item) && LootRules.IsDoorKey(item)).ToArray();
         foreach (var door in localDoors)
         {
-            NativeDoor.Destroy(door);
+            DoorReplication.Destroy(door);
         }
         foreach (var key in localKeys)
         {

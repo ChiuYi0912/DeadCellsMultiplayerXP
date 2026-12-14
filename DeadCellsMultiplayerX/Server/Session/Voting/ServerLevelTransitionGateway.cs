@@ -36,7 +36,8 @@ internal sealed class ServerLevelTransitionGateway(ServerSession session, WorldC
         }
 
         this.round ??= new(world.Epoch, participants);
-        if (this.round.Epoch != vote.Epoch)
+        var roundEpochDiffersFromVoteEpoch = this.round.Epoch != vote.Epoch;
+        if (roundEpochDiffersFromVoteEpoch)
         {
 
             throw new InvalidOperationException("Vote round outlived its world.");
@@ -80,7 +81,8 @@ internal sealed class ServerLevelTransitionGateway(ServerSession session, WorldC
         session.VerifyGameThread();
         ObjectDisposedException.ThrowIf(session.IsDisposed, session);
         cancellationToken.ThrowIfCancellationRequested();
-        if (this.committing || this.round != null)
+        var committingOrHasRound = this.committing || this.round != null;
+        if (committingOrHasRound)
         {
 
             throw new InvalidOperationException("Cannot force a level while voting or transitioning.");

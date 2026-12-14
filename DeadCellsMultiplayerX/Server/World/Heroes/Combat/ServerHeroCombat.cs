@@ -10,15 +10,15 @@ using dc.tool.skill;
 using dc.tool.weap;
 using DeadCellsMultiplayerX.Contracts.Actions;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
-using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
-using DeadCellsMultiplayerX.Engine.Adapters.Items;
-using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Combat;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using DeadCellsMultiplayerX.Engine;
+using DeadCellsMultiplayerX.Gameplay.Heroes;
+using DeadCellsMultiplayerX.Gameplay.Items;
+using DeadCellsMultiplayerX.Gameplay.Mobs;
 using DeadCellsMultiplayerX.Server.World.Mobs.Combat;
 using HaxeProxy.Runtime;
 using ModCore.Utilities;
 
-internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggro)
+internal sealed class ServerHeroCombat(Func<long> clock, MobTargeting aggro)
 {
     private const int MAX_BOW_HOLD_FRAMES = 600;
     private const long BOW_TIMEOUT_MS = 12_000;
@@ -81,13 +81,15 @@ internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggr
         ServerMobKillReports.Attack? attack, Action publishRelease)
     {
         var hero = actor.Hero;
-        var rejection = HeroSyncNative.ResolveWeapon(hero, data.Slot, data.ItemPermanentId, out var weapon);
-        if (rejection != HeroRejection.None || weapon == null)
+        var rejection = HeroActions.ResolveWeapon(hero, data.Slot, data.ItemPermanentId, out var weapon);
+        var wasRejected = rejection != HeroRejection.None;
+        if (wasRejected || weapon == null)
         {
             return rejection;
         }
 
-        if (ItemCodec.GetItemId(weapon.item) == "MoneyShooter")
+        var getItemIdMatchesMoneyShooter = ItemCodec.GetItemId(weapon.item) == "MoneyShooter";
+        if (getItemIdMatchesMoneyShooter)
         {
             return HeroRejection.ResourceAuthorityUnavailable;
         }
@@ -103,8 +105,9 @@ internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggr
     public HeroRejection ReleaseSkill(ServerHero actor, SkillUseData data, ServerMobKillReports.Attack? attack)
     {
         var hero = actor.Hero;
-        var rejection = HeroSyncNative.ResolveSkill(hero, data.Slot, data.ItemPermanentId, out var skill);
-        if (rejection != HeroRejection.None)
+        var rejection = HeroActions.ResolveSkill(hero, data.Slot, data.ItemPermanentId, out var skill);
+        var wasCommitRejected = rejection != HeroRejection.None;
+        if (wasCommitRejected)
         {
             return rejection;
         }
@@ -136,7 +139,8 @@ internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggr
         }
         finally
         {
-            if (!prepared && (!this.activeSkills.TryGetValue(nativeSkill, out var current) || ReferenceEquals(current, attack)))
+            var shouldRemove = !prepared && (!this.activeSkills.TryGetValue(nativeSkill, out var current) || ReferenceEquals(current, attack));
+            if (shouldRemove)
             {
                 this.activeSkills.Remove(nativeSkill);
                 if (previous != null)
@@ -159,8 +163,9 @@ internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggr
     public HeroRejection ReleaseBow(ServerHero actor, BowReleaseData data, long nowMs,
         ServerMobKillReports.Attack? attack, Action publishRelease)
     {
-        var rejection = HeroSyncNative.ResolveWeapon(actor.Hero, data.Slot, data.ItemPermanentId, out var weapon);
-        if (rejection != HeroRejection.None)
+        var rejection = HeroActions.ResolveWeapon(actor.Hero, data.Slot, data.ItemPermanentId, out var weapon);
+        var wasExecutionRejected = rejection != HeroRejection.None;
+        if (wasExecutionRejected)
         {
             return rejection;
         }
@@ -168,9 +173,10 @@ internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggr
         {
             return HeroRejection.UnsupportedKind;
         }
-        if (!double.IsFinite(data.ChargeFrames) || data.ChargeFrames < 0
+        var cannotReleaseBow = !double.IsFinite(data.ChargeFrames) || data.ChargeFrames < 0
             || bow.get_curSkillInf()?.dynamicCharge is not (1 or 2 or 3)
-            || this.pendingBows.ContainsKey(bow))
+            || this.pendingBows.ContainsKey(bow);
+        if (cannotReleaseBow)
         {
             return HeroRejection.InvalidRequest;
         }
@@ -195,21 +201,24 @@ internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggr
     {
         foreach (var (weapon, cue) in this.releaseCues)
         {
-            if (weapon.destroyed || nowMs >= cue.Deadline)
+            var shouldRemoveNow = weapon.destroyed || nowMs >= cue.Deadline;
+            if (shouldRemoveNow)
             {
                 this.releaseCues.Remove(weapon);
                 cue.Attack?.Interrupt();
             }
         }
-        if (this.pendingBows.Count == 0)
+        var pendingBowsIsEmpty = this.pendingBows.Count == 0;
+        if (pendingBowsIsEmpty)
         {
             return;
         }
 
         foreach (var (bow, release) in this.pendingBows.ToArray())
         {
-            if (bow.destroyed || !release.Actor.IsAlive || !ReferenceEquals(bow.owner, release.Actor.Hero)
-                || !bow.isCharging())
+            var isBowReleaseInvalid = bow.destroyed || !release.Actor.IsAlive || !ReferenceEquals(bow.owner, release.Actor.Hero)
+                || !bow.isCharging();
+            if (isBowReleaseInvalid)
             {
                 this.pendingBows.Remove(bow);
                 release.Attack?.Interrupt();
@@ -217,7 +226,8 @@ internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggr
             }
 
             var timedOut = nowMs >= release.Deadline || !release.Actor.CombatEnabled;
-            if (timedOut || bow.bowChargeF >= release.HoldFrames)
+            var shouldReleaseBowCharge = timedOut || bow.bowChargeF >= release.HoldFrames;
+            if (shouldReleaseBowCharge)
             {
                 this.pendingBows.Remove(bow);
                 using var heroContext = HeroContextScope.Enter(release.Actor.Level?.game, release.Actor.Hero);
@@ -256,8 +266,9 @@ internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggr
         }
         finally
         {
-            if (!prepared && this.releaseCues.TryGetValue(weapon, out var current)
-                && ReferenceEquals(current, cue))
+            var shouldRemove3 = !prepared && this.releaseCues.TryGetValue(weapon, out var current)
+                && ReferenceEquals(current, cue);
+            if (shouldRemove3)
             {
                 if (previous != null)
                 {
@@ -285,7 +296,8 @@ internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggr
 
     private bool PrepareNativeWeapon(Hero hero, Weapon weapon, int slot)
     {
-        if (this.preparingWeapon != null)
+        var hasPreparingWeapon = this.preparingWeapon != null;
+        if (hasPreparingWeapon)
         {
             return false;
         }
@@ -293,7 +305,8 @@ internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggr
         var manager = hero.weaponsManager;
         // The owner confirmed this input; the server Hero never polls the physical button-up.
         weapon.requireRelease = false;
-        if (!manager.canUseWeapon(weapon, hero, slot, Ref<bool>.In(true), null) || !weapon.tryToUse())
+        var cannotUseWeaponOrNotTryToUse = !manager.canUseWeapon(weapon, hero, slot, Ref<bool>.In(true), null) || !weapon.tryToUse();
+        if (cannotUseWeaponOrNotTryToUse)
         {
             return false;
         }
@@ -316,8 +329,9 @@ internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggr
     private bool Hook_OldSkill_prepare(Hook_OldSkill.orig_prepare orig, OldSkill skill, int? data)
     {
         var prepared = orig(skill, data);
-        if (prepared && this.preparingWeapon != null && skill is WeaponSkill weaponSkill
-            && ReferenceEquals(weaponSkill.weapon, this.preparingWeapon))
+        var preparedAndWeaponMatchesPreparingWeapon = prepared && this.preparingWeapon != null && skill is WeaponSkill weaponSkill
+            && ReferenceEquals(weaponSkill.weapon, this.preparingWeapon);
+        if (preparedAndWeaponMatchesPreparingWeapon)
         {
             this.weaponPrepared = true;
         }
@@ -348,7 +362,7 @@ internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggr
             orig(target, hit);
             return;
         }
-        if (!NativeMobDamage.IsDirectHeroAttack(mob, hit))
+        if (!MobDamage.IsDirectHeroAttack(mob, hit))
         {
             aggro.MeasureMobDamage(mob, hit.source, () => orig(target, hit));
             return;
@@ -360,7 +374,8 @@ internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggr
         {
             this.releasedSkills.TryGetValue(skill, out action);
         }
-        if (action == null || clock() >= action.ExpiresAtMs || !ReferenceEquals(action.Actor.Hero, hit.source))
+        var actionIsMissingOrNotHeroMatchesSource = action == null || clock() >= action.ExpiresAtMs || !ReferenceEquals(action.Actor.Hero, hit.source);
+        if (actionIsMissingOrNotHeroMatchesSource)
         {
             aggro.MeasureMobDamage(mob, hit.source, () => orig(target, hit));
             return;
@@ -391,7 +406,8 @@ internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggr
     {
         var charging = self.chargeF > 0;
         orig(self);
-        if (charging && self.chargeF <= 0)
+        var shouldRemove4 = charging && self.chargeF <= 0;
+        if (shouldRemove4)
         {
             if (this.activeSkills.Remove(self, out var attack))
             {
@@ -415,12 +431,17 @@ internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggr
     private void Hook_Entity_init(Hook_Entity.orig_init orig, Entity entity)
     {
         var attack = this.executingAttack;
-        if (attack != null && entity is Bullet or Grenade or AnathemaProjectile or Active)
+        if (attack != null)
         {
-            this.emitters.AddOrUpdate(entity, attack);
-            if (entity is not Active)
+            var entityMatchesRange = entity is Bullet or Grenade or AnathemaProjectile or Active;
+            if (entityMatchesRange)
             {
-                attack.TrackProjectile(entity);
+                this.emitters.AddOrUpdate(entity, attack);
+                var entityDoesNotMatch = entity is not Active;
+                if (entityDoesNotMatch)
+                {
+                    attack.TrackProjectile(entity);
+                }
             }
         }
         orig(entity);
@@ -440,7 +461,8 @@ internal sealed class ServerHeroCombat(Func<long> clock, ServerAggroManager aggr
 
     private void RunWithAttack(ServerMobKillReports.Attack? attack, Action execute)
     {
-        if (attack == null)
+        var attackIsMissing = attack == null;
+        if (attackIsMissing)
         {
             execute();
             return;

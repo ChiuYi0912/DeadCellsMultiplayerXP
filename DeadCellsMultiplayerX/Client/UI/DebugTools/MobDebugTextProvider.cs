@@ -32,7 +32,8 @@ internal sealed class MobDebugTextProvider(GuestGameSession session)
             return;
         }
 
-        if (mobEvt.Kind == MobModifierEventKind.MobDied)
+        var kindMatchesMobDied = mobEvt.Kind == MobModifierEventKind.MobDied;
+        if (kindMatchesMobDied)
         {
             this.states.Remove(mobEvt.NetId);
             return;
@@ -85,7 +86,8 @@ internal sealed class MobDebugTextProvider(GuestGameSession session)
             return "-";
         }
 
-        if (guid == session.LocalGuid)
+        var guidMatchesLocalGuid = guid == session.LocalGuid;
+        if (guidMatchesLocalGuid)
         {
             return "me";
         }

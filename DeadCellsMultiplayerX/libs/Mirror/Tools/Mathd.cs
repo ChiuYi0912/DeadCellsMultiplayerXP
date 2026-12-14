@@ -10,8 +10,12 @@ namespace Mirror
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static double Clamp(double value, double min, double max)
         {
-            if (value < min) return min;
-            if (value > max) return max;
+            var valueBelowMin = value < min;
+            if (valueBelowMin)
+                return min;
+            var valueExceedsMax = value > max;
+            if (valueExceedsMax)
+                return max;
             return value;
         }
 

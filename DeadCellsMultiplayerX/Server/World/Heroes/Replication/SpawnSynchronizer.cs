@@ -8,7 +8,8 @@ internal sealed class SpawnSynchronizer(ClientFrameCollector frames)
 
     public void Sync(ServerHero hero)
     {
-        if (!hero.IsAlive || hero.HoldsEquipment)
+        var shouldKeepExistingEquipment = !hero.IsAlive || hero.HoldsEquipment;
+        if (shouldKeepExistingEquipment)
         {
             return;
         }
@@ -21,18 +22,22 @@ internal sealed class SpawnSynchronizer(ClientFrameCollector frames)
         // 动作解析需要最新的装备快照；即使 spawn 已应用也要刷新镜像。
         var releasedPickup = hero.Loadout.SyncLoadout(spawn.Loadout, appliedPickupAward);
 
-        if (spawn.Loadout != null
-            && (hero.Hero.brutalityTier != spawn.Loadout.BrutalityTier
-                || hero.Hero.survivalTier != spawn.Loadout.SurvivalTier
-                || hero.Hero.tacticTier != spawn.Loadout.TacticTier))
+        if (spawn.Loadout != null)
         {
-            hero.SetTiers(
-                spawn.Loadout.BrutalityTier,
-                spawn.Loadout.SurvivalTier,
-                spawn.Loadout.TacticTier);
+            var didStatTiersChange = (hero.Hero.brutalityTier != spawn.Loadout.BrutalityTier
+                || hero.Hero.survivalTier != spawn.Loadout.SurvivalTier
+                || hero.Hero.tacticTier != spawn.Loadout.TacticTier);
+            if (didStatTiersChange)
+            {
+                hero.SetTiers(
+                    spawn.Loadout.BrutalityTier,
+                    spawn.Loadout.SurvivalTier,
+                    spawn.Loadout.TacticTier);
+            }
         }
 
-        if (!hero.NeedsSpawn(spawn.Version) && !releasedPickup)
+        var shouldReuseExistingSpawn = !hero.NeedsSpawn(spawn.Version) && !releasedPickup;
+        if (shouldReuseExistingSpawn)
         {
             return;
         }

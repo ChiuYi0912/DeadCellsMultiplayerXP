@@ -2,7 +2,6 @@ namespace DeadCellsMultiplayerX.Networking.HeroMessages;
 
 using System.Globalization;
 using System.Text;
-using DeadCellsMultiplayerX.Engine.Utilities;
 
 internal sealed class HeroMessageReceiver<TContext, TResult> : IDisposable
 {
@@ -31,7 +30,7 @@ internal sealed class HeroMessageReceiver<TContext, TResult> : IDisposable
         HeroMessageCatalog.ValidateDirection(direction);
         if (!catalog.IsSealed)
         {
-            Dialog.ReportError(new ArgumentException(CATALOG_NOT_SEALED, nameof(catalog)));
+            throw new ArgumentException(CATALOG_NOT_SEALED, nameof(catalog));
         }
 
         this.catalog = catalog;
@@ -43,14 +42,15 @@ internal sealed class HeroMessageReceiver<TContext, TResult> : IDisposable
         this.EnsureNotDisposed();
         if (this.bindingsSealed)
         {
-            Dialog.ReportError(new InvalidOperationException(BINDINGS_SEALED));
+            throw new InvalidOperationException(BINDINGS_SEALED);
         }
 
         var definition = this.catalog.Get<TData>();
-        if (definition.Direction != this.incomingDirection)
+        var directionDiffersFromIncomingDirection = definition.Direction != this.incomingDirection;
+        if (directionDiffersFromIncomingDirection)
         {
-            Dialog.ReportError(new InvalidOperationException(
-                string.Format(CultureInfo.InvariantCulture, DisallowedBindingFormat, definition.TypeId)));
+            throw new InvalidOperationException(
+                string.Format(CultureInfo.InvariantCulture, DisallowedBindingFormat, definition.TypeId));
         }
 
         if (!this.handlers.TryAdd(definition.TypeId, (context, payload) =>
@@ -59,8 +59,8 @@ internal sealed class HeroMessageReceiver<TContext, TResult> : IDisposable
                 return handler(context, data);
             }))
         {
-            Dialog.ReportError(new InvalidOperationException(
-                string.Format(CultureInfo.InvariantCulture, DuplicateHandlerFormat, definition.TypeId)));
+            throw new InvalidOperationException(
+                string.Format(CultureInfo.InvariantCulture, DuplicateHandlerFormat, definition.TypeId));
         }
     }
 
@@ -69,10 +69,11 @@ internal sealed class HeroMessageReceiver<TContext, TResult> : IDisposable
         this.EnsureNotDisposed();
         foreach (var definition in this.catalog.Definitions)
         {
-            if (definition.Direction == this.incomingDirection && !this.handlers.ContainsKey(definition.TypeId))
+            var hasNoIncomingHandler = definition.Direction == this.incomingDirection && !this.handlers.ContainsKey(definition.TypeId);
+            if (hasNoIncomingHandler)
             {
-                Dialog.ReportError(new InvalidOperationException(
-                    string.Format(CultureInfo.InvariantCulture, MissingHandlerFormat, definition.TypeId, definition.DataType.Name)));
+                throw new InvalidOperationException(
+                    string.Format(CultureInfo.InvariantCulture, MissingHandlerFormat, definition.TypeId, definition.DataType.Name));
             }
         }
 
@@ -84,13 +85,13 @@ internal sealed class HeroMessageReceiver<TContext, TResult> : IDisposable
         this.EnsureNotDisposed();
         if (!this.bindingsSealed)
         {
-            Dialog.ReportError(new InvalidOperationException(BINDINGS_NOT_SEALED));
+            throw new InvalidOperationException(BINDINGS_NOT_SEALED);
         }
 
         if (!this.handlers.TryGetValue(typeId, out var handler))
         {
-            Dialog.ReportError(new InvalidDataException(
-                string.Format(CultureInfo.InvariantCulture, UnknownIncomingMessageFormat, typeId)));
+            throw new InvalidDataException(
+                string.Format(CultureInfo.InvariantCulture, UnknownIncomingMessageFormat, typeId));
         }
 
         return handler(context, payload);
@@ -106,7 +107,7 @@ internal sealed class HeroMessageReceiver<TContext, TResult> : IDisposable
     {
         if (this.disposed)
         {
-            Dialog.ReportError(new ObjectDisposedException(this.GetType().FullName, RECEIVER_DISPOSED));
+            throw new ObjectDisposedException(this.GetType().FullName, RECEIVER_DISPOSED);
         }
     }
 }

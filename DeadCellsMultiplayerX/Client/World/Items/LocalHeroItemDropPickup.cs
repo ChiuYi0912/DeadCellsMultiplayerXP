@@ -5,8 +5,8 @@ using dc.en;
 using dc.en.inter;
 using dc.tool;
 using DeadCellsMultiplayerX.Contracts.Actions;
-using DeadCellsMultiplayerX.Engine.Adapters.Items;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using DeadCellsMultiplayerX.Engine;
+using DeadCellsMultiplayerX.Gameplay.Items;
 
 /// <summary>Replays a server-confirmed pickup through the local hero's native pickup flow.</summary>
 internal sealed class LocalHeroItemDropPickup : IDisposable
@@ -41,15 +41,17 @@ internal sealed class LocalHeroItemDropPickup : IDisposable
     {
         var kind = (InventItemKind.Indexes)snapshot.Kind;
         var level = hero._level;
-        if (level == null
-            || kind is not (InventItemKind.Indexes.Weapon or InventItemKind.Indexes.Active))
+        var levelIsMissingOrKindMatchesRange = level == null
+            || kind is not (InventItemKind.Indexes.Weapon or InventItemKind.Indexes.Active);
+        if (levelIsMissingOrKindMatchesRange)
         {
             return false;
         }
 
         var inventory = hero.inventory;
         var count = kind == InventItemKind.Indexes.Weapon ? inventory.nbWeapons : inventory.nbActives;
-        if ((uint)slot >= (uint)count)
+        var slotAtLeastCount = (uint)slot >= (uint)count;
+        if (slotAtLeastCount)
         {
             return false;
         }
@@ -87,7 +89,8 @@ internal sealed class LocalHeroItemDropPickup : IDisposable
         // Hero.pickItem has saved its cooldowns before it asks the inventory for a decision.
         var replay = pickup.Value;
         var current = item.kind is InventItemKind.Weapon ? self.getEquippedWeaponOn(replay.Slot) : self.getActiveOn(replay.Slot);
-        if (current != null)
+        var hasCurrent = current != null;
+        if (hasCurrent)
         {
             replay.Hero.dropAndUpdateItem(current);
         }

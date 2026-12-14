@@ -58,7 +58,8 @@ internal sealed class ServerTransport(ILogger logger) : System.IAsyncDisposable
         {
             await this.mainReader.ReadAtLeastAsync(number, 4, true, token).ConfigureAwait(false);
             var channelId = BitConverter.ToInt32(number);
-            if (channelId == -1)
+            var channelIdMatches1 = channelId == -1;
+            if (channelIdMatches1)
             {
                 return;
             }

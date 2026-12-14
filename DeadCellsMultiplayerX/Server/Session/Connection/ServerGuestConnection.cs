@@ -16,14 +16,13 @@ using Serilog;
 using StreamJsonRpc;
 
 /// <summary>Owns one guest's identity, RPC, inner mux and accepted outer channel.</summary>
-internal sealed partial class ServerGuestConnection : IDisposable, System.IAsyncDisposable
+internal sealed class ServerGuestConnection : IDisposable, System.IAsyncDisposable
 {
     private readonly Lock gate = new();
     private readonly CancellationTokenSource lifetime = new();
     private readonly TaskCompletionSource stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Stream stream;
     private readonly MultiplexingStream.Channel channel;
-    private readonly WorldCoordinator worlds;
     private readonly ServerGuestRpc rpcTarget;
     private readonly List<Task> nextLevelNotifications = [];
     private JsonRpc? rpc;
@@ -46,8 +45,7 @@ internal sealed partial class ServerGuestConnection : IDisposable, System.IAsync
     {
         session.VerifyGameThread();
         this.Session = session;
-        this.worlds = worlds;
-        this.rpcTarget = new ServerGuestRpc(this);
+        this.rpcTarget = new ServerGuestRpc(this, worlds);
         this.stream = stream;
         this.channel = channel;
         this.ConnectionGuid = connectionGuid;
@@ -61,7 +59,8 @@ internal sealed partial class ServerGuestConnection : IDisposable, System.IAsync
     {
         this.Session.VerifyGameThread();
         ObjectDisposedException.ThrowIf(this.IsDisposed || this.Session.IsDisposed, this);
-        if (this.rpc != null)
+        var hasRpc = this.rpc != null;
+        if (hasRpc)
         {
             throw new InvalidOperationException("Guest RPC is already initialized.");
         }
@@ -81,14 +80,46 @@ internal sealed partial class ServerGuestConnection : IDisposable, System.IAsync
         this.Logger.Information("Connected.");
     }
 
+    internal void RejectVersion() => this.versionDisconnectTask ??= this.DisconnectAfterVersionMismatchAsync();
+
+    private async Task DisconnectAfterVersionMismatchAsync()
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5), this.DisposeToken).ConfigureAwait(false);
+            await this.Session.GameContext;
+            var shouldDispose = !this.IsDisposed && !this.Session.IsDisposed && this.rpc?.IsDisposed == false;
+            if (shouldDispose)
+            {
+                this.Dispose();
+            }
+        }
+        catch (OperationCanceledException) when (this.IsDisposed)
+        {
+        }
+        catch (Exception ex)
+        {
+            this.Logger.Warning(ex, "Version mismatch disconnect failed");
+        }
+    }
+
     private void Rpc_Disconnected(object? sender, JsonRpcDisconnectedEventArgs e)
     {
-        if (e.Reason == DisconnectedReason.LocallyDisposed || this.IsDisposed)
+        var reasonMatchesLocallyDisposedOrIsDisposed = e.Reason == DisconnectedReason.LocallyDisposed || this.IsDisposed;
+        if (reasonMatchesLocallyDisposedOrIsDisposed)
         {
             return;
         }
 
-        this.Logger.Error(e.Exception, "Abort connection: {Reason}: {Description}", e.Reason, e.Description);
+        var isCleanPeerDisconnect = e.Reason == DisconnectedReason.RemotePartyTerminated && e.Exception == null;
+        if (isCleanPeerDisconnect)
+        {
+            this.Logger.Information("Guest closed the RPC stream");
+        }
+        else
+        {
+            this.Logger.Error(e.Exception, "Guest RPC disconnected: {Reason}: {Description}", e.Reason, e.Description);
+        }
         // Never await DispatchCompletion from inside an RPC callback.
         this.Dispose();
     }
@@ -179,7 +210,7 @@ internal sealed partial class ServerGuestConnection : IDisposable, System.IAsync
         }
     }
 
-    public void PushWorldFrame(WorldFrame frame)
+    internal async Task PushWorldFrameAsync(WorldFrame frame)
     {
         if (this.IsDisposed || this.rpc?.IsDisposed != false)
         {
@@ -188,11 +219,17 @@ internal sealed partial class ServerGuestConnection : IDisposable, System.IAsync
 
         try
         {
-            _ = this.Guest.SyncWorldFrame(frame).ContinueWith(
-                task => this.Logger.Warning(task.Exception, "SyncWorldFrame failed"),
-                TaskContinuationOptions.OnlyOnFaulted);
+            await this.Guest.SyncWorldFrame(frame).ConfigureAwait(false);
         }
-        catch (Exception ex) { this.Logger.Warning(ex, "SyncWorldFrame failed (sync)"); }
+        catch (Exception ex) when (ex is ConnectionLostException or OperationCanceledException or ObjectDisposedException
+            && (this.IsDisposed || this.Session.IsDisposed || this.rpc.IsDisposed))
+        {
+            // Disconnect is reported once by Rpc_Disconnected. Pending sends share that same failure.
+        }
+        catch (Exception ex)
+        {
+            this.Logger.Warning(ex, "SyncWorldFrame failed");
+        }
     }
 
     public Task<ClientFrameBundle> RequestClientFrames(ClientFrameRangeRequest request)
@@ -200,7 +237,8 @@ internal sealed partial class ServerGuestConnection : IDisposable, System.IAsync
 
     internal void NotifyInitialLevel(byte[] data)
     {
-        if (this.IsDisposed || this.Session.IsDisposed)
+        var isDisposedOrSessionIsDisposed = this.IsDisposed || this.Session.IsDisposed;
+        if (isDisposedOrSessionIsDisposed)
         {
             return;
         }
@@ -222,7 +260,8 @@ internal sealed partial class ServerGuestConnection : IDisposable, System.IAsync
 
     internal void NotifyNextLevel(LevelTransitionCommand command)
     {
-        if (this.IsDisposed || this.Session.IsDisposed)
+        var isDisposedOrSessionIsDisposedNow = this.IsDisposed || this.Session.IsDisposed;
+        if (isDisposedOrSessionIsDisposedNow)
         {
             return;
         }

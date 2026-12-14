@@ -73,7 +73,8 @@ internal sealed class HostController(
             .Select(p => p.Name)
             .ToArray();
 
-        if (unready.Length > 0)
+        var unreadyLengthIsPositive = unready.Length > 0;
+        if (unreadyLengthIsPositive)
         {
             reason = $"玩家 {string.Join(",", unready)} 未准备";
             return false;

@@ -43,7 +43,8 @@ internal sealed class GuestController(
             return;
         }
 
-        if (this.State.Current != LobbyState.InRoom)
+        var currentDiffersFromInRoom = this.State.Current != LobbyState.InRoom;
+        if (currentDiffersFromInRoom)
         {
             return;
         }

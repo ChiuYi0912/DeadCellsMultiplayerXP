@@ -53,33 +53,39 @@ public static class UIRenderer
             var c = g.getDyn(i);
             var name = c.v.name.ToString();
             var parent = c.v.parent.name.ToString();
-            if (parent != "light")
+            var parentDiffersFromLight = parent != "light";
+            if (parentDiffersFromLight)
             {
                 continue;
             }
 
-            if (name == "shadowColor")
+            var nameMatchesShadowColor = name == "shadowColor";
+            if (nameMatchesShadowColor)
             {
                 shadowId = c.globalId;
             }
 
-            if (name == "dirVec")
+            var nameMatchesDirVec = name == "dirVec";
+            if (nameMatchesDirVec)
             {
                 dirId = c.globalId;
             }
 
-            if (shadowId != -1 && dirId != -1)
+            var shadowIdDiffersFrom1AndDirIdDiffersFrom1 = shadowId != -1 && dirId != -1;
+            if (shadowIdDiffersFrom1AndDirIdDiffersFrom1)
             {
                 break;
             }
         }
 
-        if (shadowId != -1)
+        var shadowIdDiffersFrom1Now = shadowId != -1;
+        if (shadowIdDiffersFrom1Now)
         {
             globals.map.set(shadowId, new Vector(Ref<double>.In(1), Ref<double>.In(1), Ref<double>.In(1), Ref<double>.In(1)));
         }
 
-        if (dirId != -1)
+        var dirIdDiffersFrom1Now = dirId != -1;
+        if (dirIdDiffersFrom1Now)
         {
             globals.map.set(dirId, new Vector(Ref<double>.In(0), Ref<double>.In(0), Ref<double>.In(1), Ref<double>.In(1)));
         }

@@ -21,7 +21,8 @@ internal sealed class HeroActionReplay(
 
     private void BeginFrame(WorldFrame frame)
     {
-        if (this.disposed || frame.Epoch <= this.lastEpoch)
+        var disposedOrFrameEpochAtMostLastEpoch = this.disposed || frame.Epoch <= this.lastEpoch;
+        if (disposedOrFrameEpochAtMostLastEpoch)
         {
             return;
         }
@@ -42,7 +43,8 @@ internal sealed class HeroActionReplay(
         {
             return;
         }
-        if (this.appliedActions.Count > 8192)
+        var isActionHistoryOverCapacity = this.appliedActions.Count > 8192;
+        if (isActionHistoryOverCapacity)
         {
             this.appliedActions.Clear();
         }
@@ -52,7 +54,13 @@ internal sealed class HeroActionReplay(
             {
                 return;
             }
-            if (message == null || message.Epoch != frame.Epoch || message.EventId <= 0)
+            if (message == null)
+            {
+                continue;
+            }
+
+            var isInvalidHeroEvent = message.Epoch != frame.Epoch || message.EventId <= 0;
+            if (isInvalidHeroEvent)
             {
                 continue;
             }
@@ -62,18 +70,21 @@ internal sealed class HeroActionReplay(
                     message.CasterGuid, message.EventId, message.TypeId);
                 continue;
             }
-            if (definition.Delivery != delivery)
+            var deliveryDiffersFromExpectedDelivery = definition.Delivery != delivery;
+            if (deliveryDiffersFromExpectedDelivery)
             {
                 continue;
             }
-            if (delivery == HeroMessageDelivery.Immediate)
+            var deliveryMatchesImmediate = delivery == HeroMessageDelivery.Immediate;
+            if (deliveryMatchesImmediate)
             {
                 this.Deliver(message);
                 continue;
             }
-            if (!this.appliedActions.Add((message.CasterGuid, message.EventId))
+            var cannotReadFrame = !this.appliedActions.Add((message.CasterGuid, message.EventId))
                 || string.Equals(message.CasterGuid, localGuid, StringComparison.Ordinal)
-                || frame.ServerTimeMs - message.ServerTimeMs > MAX_EVENT_AGE_MS)
+                || frame.ServerTimeMs - message.ServerTimeMs > MAX_EVENT_AGE_MS;
+            if (cannotReadFrame)
             {
                 continue;
             }
@@ -91,7 +102,8 @@ internal sealed class HeroActionReplay(
 
     private void Deliver(HeroEventMessage message)
     {
-        if (this.disposed || message.Epoch != this.lastEpoch)
+        var disposedOrMessageEpochDiffersFromLastEpoch = this.disposed || message.Epoch != this.lastEpoch;
+        if (disposedOrMessageEpochDiffersFromLastEpoch)
         {
             return;
         }

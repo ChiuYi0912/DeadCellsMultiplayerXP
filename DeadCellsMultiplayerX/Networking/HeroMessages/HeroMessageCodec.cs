@@ -2,7 +2,6 @@ namespace DeadCellsMultiplayerX.Networking.HeroMessages;
 
 using System.Globalization;
 using System.Text;
-using DeadCellsMultiplayerX.Engine.Utilities;
 using MessagePack;
 using MessagePack.Resolvers;
 
@@ -26,7 +25,7 @@ internal sealed class HeroMessageCodec
     {
         if (!catalog.IsSealed)
         {
-            Dialog.ReportError(new ArgumentException(CATALOG_NOT_SEALED, nameof(catalog)));
+            throw new ArgumentException(CATALOG_NOT_SEALED, nameof(catalog));
         }
 
         this.catalog = catalog;
@@ -37,10 +36,11 @@ internal sealed class HeroMessageCodec
     {
         var definition = this.catalog.Get<TData>();
         HeroMessageCatalog.ValidateDirection(direction);
-        if (definition.Direction != direction)
+        var directionDiffersFromExpectedDirection = definition.Direction != direction;
+        if (directionDiffersFromExpectedDirection)
         {
-            Dialog.ReportError(new InvalidDataException(
-                string.Format(CultureInfo.InvariantCulture, DisallowedDirectionFormat, definition.TypeId, direction)));
+            throw new InvalidDataException(
+                string.Format(CultureInfo.InvariantCulture, DisallowedDirectionFormat, definition.TypeId, direction));
         }
 
         var payload = MessagePackSerializer.Serialize(data, Options);
@@ -57,7 +57,7 @@ internal sealed class HeroMessageCodec
         var data = MessagePackSerializer.Deserialize<TData>(ref reader, Options);
         if (data == null || !reader.End)
         {
-            Dialog.ReportError(new InvalidDataException(INVALID_PAYLOAD));
+            throw new InvalidDataException(INVALID_PAYLOAD);
         }
 
         return data;
@@ -65,10 +65,11 @@ internal sealed class HeroMessageCodec
 
     private static void ValidatePayloadSize(HeroMessageDefinition definition, int size)
     {
-        if (size <= 0 || size > definition.MaxPayloadBytes)
+        var cannotValidatePayloadSize = size <= 0 || size > definition.MaxPayloadBytes;
+        if (cannotValidatePayloadSize)
         {
-            Dialog.ReportError(new InvalidDataException(
-                string.Format(CultureInfo.InvariantCulture, InvalidPayloadSizeFormat, definition.TypeId, size)));
+            throw new InvalidDataException(
+                string.Format(CultureInfo.InvariantCulture, InvalidPayloadSizeFormat, definition.TypeId, size));
         }
     }
 }

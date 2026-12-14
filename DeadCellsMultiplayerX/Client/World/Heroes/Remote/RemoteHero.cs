@@ -3,13 +3,13 @@ namespace DeadCellsMultiplayerX.Client.World.Heroes.Remote;
 using dc;
 using dc.en;
 using dc.pr;
+using DeadCellsMultiplayerX.Client.World.Animation;
 using DeadCellsMultiplayerX.Client.World.Frames;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Engine.Adapters.Animation;
-using DeadCellsMultiplayerX.Engine.Adapters.Snapshots;
-using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Gameplay.Entities;
+using DeadCellsMultiplayerX.Gameplay.Levels;
 using ModCore.Storage;
 using ModCore.Utilities;
 using Serilog;
@@ -34,7 +34,7 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
         this.history = history;
         this.Guid = guid;
         this.syncedTimeMs = syncedTimeMs;
-        this.CreatedLevel = LevelUtils.KeyOf(level);
+        this.CreatedLevel = GameLevels.KeyOf(level);
         this.Motion = new RemoteHeroMotion(this);
         this.animation = new();
         this.Appearance = new RemoteHeroAppearance(this);
@@ -89,23 +89,32 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
     private RemoteHeroProxy? EnsureProxy()
     {
         var level = this._level;
-        if (!this.IsActive || level == null)
+        var isNotActiveOrLevelIsMissing = !this.IsActive || level == null;
+        if (isNotActiveOrLevelIsMissing)
         {
             return null;
         }
-        if (this.proxy?.MatchesLevel(level) == true)
+        var isProxyMatchesLevel = this.proxy?.MatchesLevel(level) == true;
+        if (isProxyMatchesLevel)
         {
             return this.proxy;
         }
 
         this.ResetProxy();
-        if (!this.IsActive || !ReferenceEquals(this._level, level) || this.proxy != null)
+        if (!this.IsActive || !ReferenceEquals(this._level, level))
+        {
+            return null;
+        }
+
+        var hasProxy = this.proxy != null;
+        if (hasProxy)
         {
             return null;
         }
 
         var created = RemoteHeroProxy.CreateClient(level.game, level);
-        if (!this.IsActive || !ReferenceEquals(this._level, level) || this.proxy != null)
+        var shouldDispose = !this.IsActive || !ReferenceEquals(this._level, level) || this.proxy != null;
+        if (shouldDispose)
         {
             created?.Dispose();
             return null;
@@ -139,7 +148,8 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
         if (this.history.TryGetHeroBracket(this.Guid, nowSec,
                 out var previous, out var next, out var alpha, out var renderTimeSec))
         {
-            if (LevelKey.Make(previous.LevelId, previous.SubLevelIndex) != this.targetLevel)
+            var makeDiffersFromTargetLevel = LevelKey.Make(previous.LevelId, previous.SubLevelIndex) != this.targetLevel;
+            if (makeDiffersFromTargetLevel)
             {
                 if (!this.loggedLevelWait)
                 {
@@ -157,7 +167,10 @@ internal sealed class RemoteHero : KingSkin, IHxbitSerializable<RemoteHero.IHxDa
                     this.Guid, next.LevelId, next.SubLevelIndex);
             }
             this.Motion.InterpolateMotion(previous.Pos, next.Pos, alpha);
-            AffectCodec.UpsertActiveAffects(this, previous.Affects, nowSec, this.cd?.baseFps ?? 60.0);
+            if (previous.Affects is { Count: > 0 } entries)
+            {
+                AffectCodec.UpsertActiveAffects(this, AffectEntry.ValidEntries(entries), nowSec, this.cd?.baseFps ?? 60.0);
+            }
             this.animation.SyncAnimation(this.spr, previous.Animation, next.Animation, renderTimeSec);
         }
         base.fixedUpdate();

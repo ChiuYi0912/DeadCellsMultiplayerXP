@@ -2,14 +2,13 @@ namespace DeadCellsMultiplayerX.Diagnostics;
 
 #if DEBUG
 
+using dc.en.mob;
 using DeadCellsMultiplayerX.Client.Session;
 using DeadCellsMultiplayerX.Contracts.Loot;
-using DeadCellsMultiplayerX.Engine.Utilities;
 using DeadCellsMultiplayerX.Server;
 using IngameDebugConsole;
 using ModCore.Utilities;
 using Serilog;
-using dc.en.mob;
 
 internal static class DebugConsoleCommands
 {
@@ -182,7 +181,7 @@ internal static class DebugConsoleCommands
         }
         catch (Exception ex)
         {
-            Dialog.ReportError(ex.ToString());
+            ErrorDialog.ReportError(ex.ToString());
             throw;
         }
         writer.Write("done...");

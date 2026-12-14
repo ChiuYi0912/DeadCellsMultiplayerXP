@@ -3,15 +3,15 @@ namespace DeadCellsMultiplayerX.Client.World.Mobs;
 using dc;
 using dc.en;
 using dc.en.inter;
-using DeadCellsMultiplayerX.Engine.Adapters.Entities;
-using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Death;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
+using DeadCellsMultiplayerX.Engine;
 using DeadCellsMultiplayerX.Foundation.Lifecycle;
+using DeadCellsMultiplayerX.Gameplay.Loot;
+using DeadCellsMultiplayerX.Gameplay.Mobs;
 using NativePickup = dc.en.Loot;
 
 internal sealed class GuestMobDropSuppression : ScopedEventReceiver, IOnMobDying, IOnExtendedMobDropCapture
 {
-    private readonly NativeDropCapture<Entity> capture = new(static entity => entity is NativePickup or ItemDrop);
+    private readonly DropCapture<Entity> capture = new(static entity => entity is NativePickup or ItemDrop);
 
     public void RegisterHooks(HookGroup hooks)
     {

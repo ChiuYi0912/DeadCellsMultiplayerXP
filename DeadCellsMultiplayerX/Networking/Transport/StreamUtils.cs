@@ -106,7 +106,8 @@ internal static class StreamUtils
         {
             var n = await stream.ReadAsync(buf.AsMemory(read, guidLength - read), cancellationToken)
                                 .ConfigureAwait(false);
-            if (n == 0)
+            var nIsZero = n == 0;
+            if (nIsZero)
             {
                 throw new EndOfStreamException(
                     $"Stream ended while reading guest GUID ({read}/{guidLength} bytes).");

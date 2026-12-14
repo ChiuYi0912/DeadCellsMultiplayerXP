@@ -13,7 +13,7 @@ internal interface IClientEntityKindHandler
 
     public bool TryCreate(EntitySpawn spawn, [NotNullWhen(true)] out HaxeProxyBase? native);
 
-    public void OnCreated(EntitySpawn spawn, HaxeProxyBase native);
+    public void OnCreated(EntitySpawn spawn, HaxeProxyBase native) { }
 
     public void Despawn(uint netId, HaxeProxyBase? native, EntityDespawnReason reason);
 

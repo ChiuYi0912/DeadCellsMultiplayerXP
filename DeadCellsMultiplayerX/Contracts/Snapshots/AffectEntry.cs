@@ -27,4 +27,34 @@ public class AffectEntry
 
     [IgnoreMember]
     public AffectKey Key => new(this.A, this.UniqId, this.Val);
+
+    public static IEnumerable<AffectEntry> ValidEntries(List<AffectEntry>? entries)
+    {
+        if (entries == null)
+        {
+            yield break;
+        }
+
+        var count = Math.Min(entries.Count, 256);
+        for (var i = 0; i < count; i++)
+        {
+            var entry = entries[i];
+            if (IsValid(entry))
+            {
+                yield return entry;
+            }
+        }
+    }
+
+    public static bool IsValid(AffectEntry? entry)
+        => entry != null && entry.OuterIndex is >= 0 and < 256 && entry.InnerIndex is >= 0 and < 256
+            && double.IsFinite(entry.T) && double.IsFinite(entry.Val)
+            && double.IsFinite(entry.StartSec) && double.IsFinite(entry.EndSec) && entry.EndSec > entry.StartSec
+            && double.IsFinite(entry.RemainingSec) && double.IsFinite(entry.ServerTimeSec);
+
+    // Replaying the same sample must not restart the effect. Older frames only have the end time.
+    public double RemainingAt(double nowSec)
+        => this.ServerTimeSec > 0
+            ? this.RemainingSec - Math.Max(0, nowSec - this.ServerTimeSec)
+            : this.EndSec - nowSec;
 }

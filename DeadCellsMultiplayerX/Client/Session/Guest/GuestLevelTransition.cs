@@ -10,8 +10,7 @@ internal enum GuestLevelPhase
 }
 
 /// <summary>
-/// Game-thread rules for one guest's level lifecycle. Native calls and world
-/// ownership stay in the session; this object tracks epochs and callback identities.
+/// Game-thread rules for level phases, accepted epochs and native callback identities.
 /// </summary>
 internal sealed class GuestLevelTransition
 {
@@ -40,7 +39,8 @@ internal sealed class GuestLevelTransition
 
     public bool CanAcceptWorldFramesForEpoch(int epoch)
     {
-        if (this.IsStopped || epoch < 0)
+        var isStoppedOrEpochIsNegative = this.IsStopped || epoch < 0;
+        if (isStoppedOrEpochIsNegative)
         {
             return false;
         }
@@ -58,14 +58,16 @@ internal sealed class GuestLevelTransition
     /// <summary>Records metadata only; observing a future epoch never starts a world or permits upload.</summary>
     public bool ObserveServerEpoch(int epoch)
     {
-        if (this.ExpectedEpoch >= 0 && (this.Phase is GuestLevelPhase.LoadingNative or GuestLevelPhase.SyncingWorld)
-            && epoch != this.ExpectedEpoch)
+        var isUnexpectedEpoch = this.ExpectedEpoch >= 0 && (this.Phase is GuestLevelPhase.LoadingNative or GuestLevelPhase.SyncingWorld)
+            && epoch != this.ExpectedEpoch;
+        if (isUnexpectedEpoch)
         {
             return false;
         }
 
         var floor = Math.Max(this.MinimumEpochExclusive, this.AcceptedEpoch);
-        if (this.IsStopped || epoch < 0 || epoch <= floor || epoch <= this.CandidateEpoch)
+        var isOldEpoch = this.IsStopped || epoch < 0 || epoch <= floor || epoch <= this.CandidateEpoch;
+        if (isOldEpoch)
         {
             return false;
         }
@@ -75,8 +77,9 @@ internal sealed class GuestLevelTransition
 
     public bool TryCompleteInitialLoad(long generation, string levelId)
     {
-        if (!this.IsCurrent(generation) || this.Phase != GuestLevelPhase.InitialLoading
-            || string.IsNullOrEmpty(levelId))
+        var cannotCompleteInitialLoad = !this.IsCurrent(generation) || this.Phase != GuestLevelPhase.InitialLoading
+            || string.IsNullOrEmpty(levelId);
+        if (cannotCompleteInitialLoad)
         {
             return false;
         }
@@ -88,8 +91,9 @@ internal sealed class GuestLevelTransition
     public bool TryBeginWaitingForServer(string levelId, int currentEpoch, out long generation)
     {
         generation = this.Generation;
-        if (this.IsStopped || this.Phase != GuestLevelPhase.Ready
-            || currentEpoch != this.AcceptedEpoch || string.IsNullOrEmpty(levelId))
+        var cannotBeginWaitingForServer = this.IsStopped || this.Phase != GuestLevelPhase.Ready
+            || currentEpoch != this.AcceptedEpoch || string.IsNullOrEmpty(levelId);
+        if (cannotBeginWaitingForServer)
         {
             return false;
         }
@@ -103,23 +107,27 @@ internal sealed class GuestLevelTransition
 
     public bool TryAuthorizeServerTransition(int fromEpoch, int epoch, int currentEpoch)
     {
-        if (this.IsStopped || fromEpoch < 1 || epoch <= fromEpoch || epoch <= this.commandedEpoch
-            || fromEpoch != currentEpoch)
+        var cannotAuthorizeServerTransition = this.IsStopped || fromEpoch < 1 || epoch <= fromEpoch || epoch <= this.commandedEpoch
+            || fromEpoch != currentEpoch;
+        if (cannotAuthorizeServerTransition)
         {
             return false;
         }
 
-        if (this.Phase == GuestLevelPhase.Ready && fromEpoch != this.AcceptedEpoch)
+        var isCommandForDifferentWorld = this.Phase == GuestLevelPhase.Ready && fromEpoch != this.AcceptedEpoch;
+        if (isCommandForDifferentWorld)
         {
             return false;
         }
 
-        if (this.Phase == GuestLevelPhase.WaitingForServer && fromEpoch != this.MinimumEpochExclusive)
+        var isCommandForDifferentVote = this.Phase == GuestLevelPhase.WaitingForServer && fromEpoch != this.MinimumEpochExclusive;
+        if (isCommandForDifferentVote)
         {
             return false;
         }
 
-        if (this.Phase is not (GuestLevelPhase.Ready or GuestLevelPhase.WaitingForServer))
+        var phaseMatchesRange = this.Phase is not (GuestLevelPhase.Ready or GuestLevelPhase.WaitingForServer);
+        if (phaseMatchesRange)
         {
             return false;
         }
@@ -133,17 +141,23 @@ internal sealed class GuestLevelTransition
         string levelId, int currentEpoch, object transition, out long generation)
     {
         generation = this.Generation;
-        if (this.IsStopped || transition == null || string.IsNullOrEmpty(levelId))
+        var cannotBeginNativeTransition = this.IsStopped || transition == null || string.IsNullOrEmpty(levelId);
+        if (cannotBeginNativeTransition)
         {
             return false;
         }
-        if (this.Phase == GuestLevelPhase.Ready && currentEpoch == this.AcceptedEpoch)
+        var canBeginFromReadyWorld = this.Phase == GuestLevelPhase.Ready && currentEpoch == this.AcceptedEpoch;
+        if (canBeginFromReadyWorld)
         {
             this.BeginTransition(currentEpoch);
         }
-        else if (this.Phase != GuestLevelPhase.WaitingForServer || currentEpoch != this.MinimumEpochExclusive)
+        else
         {
-            return false;
+            var cannotBeginNativeTransitionNow = this.Phase != GuestLevelPhase.WaitingForServer || currentEpoch != this.MinimumEpochExclusive;
+            if (cannotBeginNativeTransitionNow)
+            {
+                return false;
+            }
         }
 
         // The server's selection may differ from this player's vote.
@@ -156,9 +170,10 @@ internal sealed class GuestLevelTransition
 
     public bool TryCompleteNativeLoad(long generation, object transition, string levelId)
     {
-        if (!this.IsCurrent(generation) || this.Phase != GuestLevelPhase.LoadingNative
+        var cannotCompleteNativeLoad = !this.IsCurrent(generation) || this.Phase != GuestLevelPhase.LoadingNative
             || !ReferenceEquals(transition, this.nativeTransition)
-            || !string.Equals(levelId, this.TargetLevelId, StringComparison.Ordinal))
+            || !string.Equals(levelId, this.TargetLevelId, StringComparison.Ordinal);
+        if (cannotCompleteNativeLoad)
         {
             return false;
         }
@@ -170,11 +185,13 @@ internal sealed class GuestLevelTransition
     /// <summary>Called only after the receiver accepts an epoch, before upload/command state advances.</summary>
     public bool TryAcceptWorldEpoch(long generation, int epoch)
     {
-        if (!this.IsCurrent(generation) || !this.CanAcceptWorldFramesForEpoch(epoch))
+        var cannotAcceptEpoch = !this.IsCurrent(generation) || !this.CanAcceptWorldFramesForEpoch(epoch);
+        if (cannotAcceptEpoch)
         {
             return false;
         }
-        if (this.Phase == GuestLevelPhase.SyncingWorld)
+        var phaseMatchesSyncingWorld = this.Phase == GuestLevelPhase.SyncingWorld;
+        if (phaseMatchesSyncingWorld)
         {
             this.AcceptedEpoch = epoch;
         }
@@ -183,9 +200,10 @@ internal sealed class GuestLevelTransition
 
     public bool TryCompleteBaseline(long generation, int epoch)
     {
-        if (!this.IsCurrent(generation) || this.Phase != GuestLevelPhase.SyncingWorld
+        var cannotAcceptBaseline = !this.IsCurrent(generation) || this.Phase != GuestLevelPhase.SyncingWorld
             || epoch != this.AcceptedEpoch || epoch <= this.MinimumEpochExclusive
-            || epoch < this.CandidateEpoch)
+            || epoch < this.CandidateEpoch;
+        if (cannotAcceptBaseline)
         {
             return false;
         }
@@ -213,7 +231,8 @@ internal sealed class GuestLevelTransition
         this.Generation++;
         this.MinimumEpochExclusive = epoch;
         this.AcceptedEpoch = -1;
-        if (this.CandidateEpoch <= epoch)
+        var candidateEpochAtMostEpoch = this.CandidateEpoch <= epoch;
+        if (candidateEpochAtMostEpoch)
         {
             this.CandidateEpoch = -1;
         }

@@ -1,7 +1,7 @@
 namespace DeadCellsMultiplayerX.Tools.MobTestMod.Mobs;
 
+using DeadCellsMultiplayerX.Engine;
 using System;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -144,7 +144,8 @@ public class ZombieTest : MobTestBase<Zombie>, IDisposable
         // 播放 atkB，并把最后一层动画速度放慢到 0.5（起跳起手）
         var anim = self.spr.get_anim().play("atkB".AsHaxeString(), null, null);
         var stack = anim.stack;
-        if (!anim.destroyed && stack.length > 0)
+        var notDestroyedAndLengthIsPositive = !anim.destroyed && stack.length > 0;
+        if (notDestroyedAndLengthIsPositive)
         {
             ((AnimInstance)((HashlinkObject)stack.array[stack.length - 1]!).AsHaxe()).speed = 0.5;
         }
@@ -206,7 +207,8 @@ public class ZombieTest : MobTestBase<Zombie>, IDisposable
 
         self._level.fx.tailLine(self, 16711680, 0.7, 3.0, null, Ref<double>.Null, Ref<double>.Null);
 
-        if (!self.isUnconscious() && !self.moveBlocked())
+        var isNotUnconsciousAndNotMoveBlocked = !self.isUnconscious() && !self.moveBlocked();
+        if (isNotUnconsciousAndNotMoveBlocked)
         {
             self.applyJumpHit();
             return;
@@ -245,14 +247,16 @@ public class ZombieTest : MobTestBase<Zombie>, IDisposable
             var zombie = kvp.Key;
             var skill = kvp.Value;
 
-            if (zombie.destroyed || zombie.life <= 0)
+            var isDead = zombie.destroyed || zombie.life <= 0;
+            if (isDead)
                 continue;
 
             double dx = zombie.cx - hero.cx;
             double dy = zombie.cy - hero.cy;
             double distance = dx * dx + dy * dy;
 
-            if (distance < minDistance)
+            var distanceBelowMinDistance = distance < minDistance;
+            if (distanceBelowMinDistance)
             {
                 minDistance = distance;
                 closestZombie = zombie;
@@ -261,14 +265,18 @@ public class ZombieTest : MobTestBase<Zombie>, IDisposable
         }
 
         // 确保僵尸有目标
-        if (closestZombie.aTarget == null)
+        var aTargetIsMissing = closestZombie.aTarget == null;
+        if (aTargetIsMissing)
         {
             //没有目标技能无法释放
             closestZombie.setAttackTarget(hero);
         }
 
-        if (closestSkill != null && closestZombie != null)
+        if (closestSkill != null)
         {
+            var hasClosestZombie = closestZombie != null;
+            if (hasClosestZombie)
+            {
             if (closestSkill.isReady())
             {
                 Logger.Information("触发最近的 Zombie 技能 cc2");
@@ -283,6 +291,7 @@ public class ZombieTest : MobTestBase<Zombie>, IDisposable
             {
                 Logger.Warning("最近的 Zombie 技能未就绪（冷却中或正在施法）");
             }
+        }
         }
     }
 }

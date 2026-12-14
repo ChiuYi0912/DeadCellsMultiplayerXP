@@ -3,6 +3,13 @@ namespace DeadCellsMultiplayerX.Diagnostics;
 #if DEBUG
 using System.Diagnostics;
 using DeadCellsMultiplayerX.Client.Session;
+using DeadCellsMultiplayerX.Client.Session.Guest;
+using DeadCellsMultiplayerX.Client.World.Heroes.Local;
+using DeadCellsMultiplayerX.Contracts.Loot;
+using DeadCellsMultiplayerX.Server;
+using Microsoft.VisualStudio.Threading;
+using ModCore.Events;
+using ModCore.Events.Interfaces.Game;
 using Serilog;
 
 internal static class DebugLauncher
@@ -12,7 +19,6 @@ internal static class DebugLauncher
         "startup", "DeadCellsModding.exe");
 
     private static ILogger Logger => field ??= Log.ForContext(nameof(DebugLauncher), nameof(DebugLauncher));
-
 
     private static string? autoAddr;
     private static string? playerName;
@@ -93,11 +99,9 @@ internal static class DebugLauncher
 
         psi.EnvironmentVariables.Remove("DCCM_MULTIPLAYER_NO_CLIENT");
 
-
         var p = Process.Start(psi);
         Logger.Information("Launched PID={f1} as TestPlayer{f2}", p?.Id, idx + 1);
     }
-
 
     private static async Task AutoStartWhenReady(int clientCount, int timeoutMs)
     {
@@ -133,7 +137,8 @@ internal static class DebugLauncher
                 }
             }
 
-            if (count != lastCount || readyCount != lastReady)
+            var didLobbyReadinessChange = count != lastCount || readyCount != lastReady;
+            if (didLobbyReadinessChange)
             {
                 lastCount = count;
                 lastReady = readyCount;
@@ -141,7 +146,8 @@ internal static class DebugLauncher
                     "{f1}/{f2} players, {f3} ready, " +
                     "CanStart={f4}", count, expected, readyCount, hc.CanStartGame);
             }
-            if (count >= expected && readyCount >= expected && hc.CanStartGame)
+            var shouldStartGame = count >= expected && readyCount >= expected && hc.CanStartGame;
+            if (shouldStartGame)
             {
                 Logger.Information("{Source} All ready, starting game...", nameof(DebugLauncher));
                 await hc.StartGame();
@@ -154,11 +160,19 @@ internal static class DebugLauncher
     {
         if (!IsTestClient)
         {
+            // Explicit opt-in for a local Debug smoke run. Do not pass the trigger to the guest or Worker.
+            var getEnvironmentVariableMatches1 = Environment.GetEnvironmentVariable("DCMP_LOCAL_TEST") == "1";
+            if (getEnvironmentVariableMatches1)
+            {
+                Environment.SetEnvironmentVariable("DCMP_LOCAL_TEST", null);
+                StartTest(clients: 1);
+            }
             return;
         }
 
         var parts = autoAddr!.Split(':');
-        if (parts.Length < 2)
+        var isEndpointIncomplete = parts.Length < 2;
+        if (isEndpointIncomplete)
         {
             return;
         }
@@ -192,6 +206,81 @@ internal static class DebugLauncher
         gc.SetReady(true);
     }
 
+    internal static void OnBaseline(GuestGameSession session, int epoch)
+    {
+        var epochMatches1 = epoch == 1;
+        if (epochMatches1 && Environment.GetEnvironmentVariable("DCMP_LOCAL_TEST_LEVEL") is { Length: > 0 } level)
+        {
+            Environment.SetEnvironmentVariable("DCMP_LOCAL_TEST_LEVEL", null);
+            HoldAsync(CheckRecoveryAndVote(session, level));
+        }
+    }
+
+    private static async Task CheckRecoveryAndVote(GuestGameSession session, string level)
+    {
+        await Task.Delay(3000).ConfigureAwait(false);
+        await ModCore.Modules.Game.SynchronizationContext;
+        var isStaleWorld = session.IsDisposed || session.ClientWorld?.Epoch != 1;
+        if (isStaleWorld)
+        {
+            return;
+        }
+
+        LogEventReceivers();
+        WorldFrameDebug.DropServerFrames = 2;
+        WorldFrameDebug.SkipClientUploads = 2;
+        await Task.Delay(3000).ConfigureAwait(false);
+        await ModCore.Modules.Game.SynchronizationContext;
+        if (session.IsDisposed || session.ClientWorld?.Epoch != 1)
+        {
+            return;
+        }
+
+        var original = session.ClientWorld;
+        var stats = original.CaptureStats();
+        Logger.Information("Local test recovery before voting for {Level}: bundles={Bundles}, nacks={Nacks}, resyncs={Resyncs}, sequence={Sequence}, heroes={Heroes}, mobs={Mobs}, pending={Pending}",
+            level, stats.BundleReceived, stats.NackSent, stats.ResyncCount, stats.LastDeliveredSequence,
+            stats.Heroes, stats.Mobs, stats.PendingSpawns);
+        Logger.Information("Local test loot: award={Award}, gold={Gold}", original.AppliedLootAward, GuestGameSession.Game.data.money);
+        await session.Levels.SubmitLevelVote(level);
+        await Task.Delay(10000).ConfigureAwait(false);
+        await ModCore.Modules.Game.SynchronizationContext;
+        if (session.IsDisposed || session.ClientWorld is not { } next)
+        {
+            return;
+        }
+
+        LogEventReceivers();
+        stats = next.CaptureStats();
+        Logger.Information("Local test after vote: oldDisposed={Disposed}, level={Level}, epoch={Epoch}, baseline={Baseline}, sequence={Sequence}, heroes={Heroes}, mobs={Mobs}, pending={Pending}",
+            original.IsDisposed, stats.LevelId, stats.Epoch, stats.HasBaseline, stats.LastDeliveredSequence,
+            stats.Heroes, stats.Mobs, stats.PendingSpawns);
+
+        var shouldDisposeAsync = Environment.GetEnvironmentVariable("DCMP_LOCAL_TEST_LEAVE") == "1"
+            && ClientRuntime.Instance.CurrentHostClient == null;
+        if (shouldDisposeAsync)
+        {
+            await Task.Delay(6000).ConfigureAwait(false);
+            await ModCore.Modules.Game.SynchronizationContext;
+            if (session.IsDisposed || session.ClientWorld != next
+                || ClientRuntime.Instance.CurrentGuestClient is not { } guest || guest.Session != session)
+            {
+                return;
+            }
+            session.LeaveGame();
+            await guest.DisposeAsync();
+            await ModCore.Modules.Game.SynchronizationContext;
+            Logger.Information("Local test guest stopped: state={State}, worldDisposed={Disposed}", guest.State, next.IsDisposed);
+            LogEventReceivers();
+        }
+    }
+
+    private static void LogEventReceivers()
+        => Logger.Information("Local test receivers: generation={Generation}, effects={Effects}, emitters={Emitters}, attacks={Attacks}",
+            EventSystem.FindReceivers<IOnHeroGenerationChanged>().Count(),
+            EventSystem.FindReceivers<IOnHeroVisualEffect>().Count(),
+            EventSystem.FindReceivers<IOnHeroEmitterTracked>().Count(),
+            EventSystem.FindReceivers<IOnHeroAttackEnded>().Count());
 
     private static async void HoldAsync(Task task)
     {
@@ -203,6 +292,48 @@ internal static class DebugLauncher
         {
             Logger.Error(ex, " HoldAsync failed");
         }
+    }
+}
+
+/// <summary>Only enabled by DCMP_LOCAL_TEST_LOOT in a local Debug Worker with a disposable save.</summary>
+internal sealed class DebugLootDrop : IEventReceiver, IOnFrameUpdate
+{
+    private long readyAt;
+    private bool spawned;
+
+    void IOnFrameUpdate.OnFrameUpdate(double dt)
+    {
+        if (this.spawned || ServerRuntime.Instance?.Worlds?.CurrentWorld is not { IsRunning: true, Epoch: 1 } world)
+        {
+            return;
+        }
+
+        var heroesCountDiffersFrom2OrHasHeroes = world.Heroes.Heroes.Count != 2 || world.Heroes.Heroes.Any(h => !h.IsAlive || h.HeroGeneration < 0);
+        if (heroesCountDiffersFrom2OrHasHeroes)
+        {
+            return;
+        }
+        var readyAtIsZero = this.readyAt == 0;
+        if (readyAtIsZero)
+        {
+            this.readyAt = Environment.TickCount64 + 1000;
+        }
+        var tickCount64BelowReadyAt = Environment.TickCount64 < this.readyAt;
+        if (tickCount64BelowReadyAt)
+        {
+            return;
+        }
+
+        this.spawned = true;
+        var hero = world.Heroes.Heroes.First().Hero;
+        var id = world.SpawnLoot(hero._level, new LootSpawnData
+        {
+            Kind = LootKind.Gold,
+            Amount = 101,
+            Cx = hero.cx,
+            Cy = hero.cy,
+        });
+        Log.Information("Local test shared gold: netId={Id}, amount=101", id);
     }
 }
 #endif

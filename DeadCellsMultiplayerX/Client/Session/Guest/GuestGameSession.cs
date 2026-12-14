@@ -1,10 +1,7 @@
 namespace DeadCellsMultiplayerX.Client.Session.Guest;
 
 using System.Diagnostics.CodeAnalysis;
-using dc.cine;
 using dc.en;
-using DeadCellsMultiplayerX.Client.Integration.Events;
-using DeadCellsMultiplayerX.Client.Integration.Hooks;
 using DeadCellsMultiplayerX.Client.UI.DebugTools;
 using DeadCellsMultiplayerX.Client.World;
 using DeadCellsMultiplayerX.Client.World.Heroes.Local;
@@ -12,56 +9,28 @@ using DeadCellsMultiplayerX.Client.World.Items;
 using DeadCellsMultiplayerX.Client.World.Loot;
 using DeadCellsMultiplayerX.Client.World.Mobs;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
-using DeadCellsMultiplayerX.Contracts.Levels;
 using DeadCellsMultiplayerX.Contracts.Lobby;
-using DeadCellsMultiplayerX.Contracts.Protocol;
-using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Diagnostics;
-using DeadCellsMultiplayerX.Engine.Adapters.Levels;
-using DeadCellsMultiplayerX.Engine.Hooks.Heroes;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
-using DeadCellsMultiplayerX.Foundation.Versioning;
-using DeadCellsMultiplayerX.Networking.HeroMessages;
+using DeadCellsMultiplayerX.Engine;
+using DeadCellsMultiplayerX.Gameplay.Entities;
+using DeadCellsMultiplayerX.Gameplay.Heroes;
 using DeadCellsMultiplayerX.Networking.Rpc.Contracts;
 using Microsoft.VisualStudio.Threading;
 using ModCore.Events;
 using ModCore.Events.Interfaces.Game;
-using ModCore.Utilities;
-using Nerdbank.MessagePack;
-using PolyType;
-using PolyType.SourceGenerator;
 using Serilog;
-using StreamJsonRpc;
 
-/// <summary>Owns one game session, including startup, game state and resource lifetimes.</summary>
-internal sealed partial class GuestGameSession
-    : IGuestGameHookHost,
-      IGuestCombatHookHost,
-      IGuestMobHookHost,
-      IGuestSaveHookHost,
-      IGuestClockSyncHost,
-      IGuestFrameUploaderHost,
-      IEventReceiver,
+internal sealed class GuestGameSession
+    : IEventReceiver,
       IOnFrameUpdate,
-      IOnLocalHeroPostUpdate,
-      IOnLocalHeroInitDone,
-      IDisposable,
       System.IAsyncDisposable
 {
-    private static readonly MessagePackSerializer FrameSizeSerializer = new();
-
     // Session lifetime and transport
-    private readonly Lock gate = new();
-    private readonly CancellationTokenSource lifetime = new();
-    private readonly SynchronizationContext gameContext;
+    private readonly CancellationToken stopToken;
     private readonly Stream serverStream;
     private readonly IGuestGameSessionHost host;
     private readonly GuestGameRpc rpcTarget;
     private readonly TaskCompletionSource startupCompleted =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly TaskCompletionSource shutdownCompleted =
-        new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private GuestLifetimeState state;
     private GuestRpcChannel? channel;
 
     // Initial save loading
@@ -70,41 +39,44 @@ internal sealed partial class GuestGameSession
         new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task? initialLoadTask;
     private dc.pr.Game? initialGame;
-    private byte[]? saveData;
     private bool protocolValidated;
 
     // Game bindings and local actions
     private readonly LocalHeroActionRecorder localActions;
     private readonly HookGroup sessionHooks = new();
-    private bool eventsRegistered;
-    private DebugHUD? debugHud;
+    private readonly HookGroup actionHooks = new();
+    private readonly HeroCommandSender commandSender;
+    private readonly HeroCombatVisuals visuals;
+    private readonly HeroAttackOrigins origins;
+    private readonly MobCombatReports reports;
 
     // Level and world lifecycle
-    private readonly GuestLevelTransition levelLifecycle = new();
-    private LevelEntrySubscription? levelEntrySubscription;
-    private Task? levelVoteTask;
-    private volatile string? serverTransitionTarget;
+    internal GuestLevelLoader Levels { get; }
     private TaskCompletionSource? worldCreationCompleted;
     private TaskCompletionSource? worldReleaseCompleted;
-    private long worldGeneration;
 
     public GuestGameSession(IGuestGameSessionHost host, Stream serverStream)
     {
         this.host = host;
+        this.stopToken = host.StopToken;
         this.LocalGuid = host.LocalGuid;
         this.LobbyInfo = host.LobbyInfo;
         this.serverStream = serverStream;
-        this.gameContext = host.GameContext;
-        this.rpcTarget = new GuestGameRpc(this);
+        this.GameContext = host.GameContext;
         this.Logger = Log.ForContext<GuestGameSession>();
-        this.gameLoader = new GuestGameLoader(this.gameContext, this.Logger);
+        this.gameLoader = new GuestGameLoader(this.GameContext, this.Logger);
         this.localActions = new LocalHeroActionRecorder(this);
 
-        this.Clock = new GuestClockSync(this, this.Logger);
-        this.Uploader = new GuestFrameUploader(this, this.Logger);
+        this.Levels = new GuestLevelLoader(this);
+        this.origins = new HeroAttackOrigins(this.localActions);
+        this.visuals = new HeroCombatVisuals(this.localActions, this.origins);
+        this.reports = new MobCombatReports(this.localActions, this.origins, this);
+        this.commandSender = new HeroCommandSender(this, this.localActions.Commands, this.reports, this.Logger);
+        this.Clock = new GuestClockSync(this);
+        this.Uploader = new GuestFrameUploader(this, this.localActions, this.visuals, this.Logger);
+        this.rpcTarget = new GuestGameRpc(this, this.Uploader);
     }
 
-    // Public properties
     public static dc.pr.Game Game => dc.pr.Game.Class.ME;
 
     public string LocalGuid { get; }
@@ -118,71 +90,37 @@ internal sealed partial class GuestGameSession
         private set;
     }
 
-    public bool IsDisposed
-    {
-        get
-        {
-            lock (this.gate)
-            {
-                return this.state >= GuestLifetimeState.Stopping;
-            }
-        }
-    }
-
-    public GuestLifetimeState State
-    {
-        get
-        {
-            lock (this.gate)
-            {
-                return this.state;
-            }
-        }
-    }
+    internal bool IsDisposed => this.host.IsDisposed;
 
     public bool UploadBroken => this.Uploader.UploadBroken;
-    public int LastWorldFrameBytes { get; private set; }
+    public int LastWorldFrameBytes => this.rpcTarget.LastWorldFrameBytes;
     public long SyncedTimeMs => this.Clock.SyncedTimeMs;
     public long ServerRttMs => this.Clock.RttMs;
     public long ServerClockOffsetMs => this.Clock.OffsetMs;
 
-    // Internal properties
     internal ClientWorld? ClientWorld { get; private set; }
     internal int PendingCommands => this.localActions.Commands.PendingCount;
-    internal bool CanUploadFrames => this.protocolValidated && !this.IsDisposed
-        && this.levelLifecycle.CanUploadFrames;
-    internal bool CanRecordActions => !this.IsDisposed && this.levelLifecycle.CanRecordActions;
-    internal bool CanTickWorld => !this.IsDisposed && this.levelLifecycle.CanTickWorld;
+    internal bool IsConnected => this.protocolValidated && !this.IsDisposed;
+    internal SynchronizationContext GameContext { get; }
+
+    internal bool CanUploadFrames => this.IsConnected && this.Levels.CanUploadFrames;
+    internal bool CanRecordActions => !this.IsDisposed && this.Levels.CanRecordActions;
+    internal bool CanTickWorld => !this.IsDisposed && this.Levels.CanTickWorld;
 
     internal bool CanAcceptWorldFramesForEpoch(int epoch)
-        => !this.IsDisposed && this.levelLifecycle.CanAcceptWorldFramesForEpoch(epoch);
+        => !this.IsDisposed && this.Levels.CanAcceptWorldFramesForEpoch(epoch);
 
     internal bool CanRepairHeroTargetability(Hero hero)
         => !this.IsDisposed && ReferenceEquals(hero, Game?.hero)
-            && this.levelLifecycle.Phase == GuestLevelPhase.Ready;
+            && this.Levels.CanRecordActions;
 
-    // Private properties
     private ILogger Logger { get; }
     private GuestClockSync Clock { get; }
     private GuestFrameUploader Uploader { get; }
 
     // Session startup and initial loading
-    public Task StartAsync()
+    internal Task StartAsync()
     {
-        lock (this.gate)
-        {
-            ObjectDisposedException.ThrowIf(
-                this.state >= GuestLifetimeState.Stopping,
-                this);
-
-            if (this.state != GuestLifetimeState.Created)
-            {
-                return this.startupCompleted.Task;
-            }
-
-            this.state = GuestLifetimeState.Starting;
-        }
-
         _ = this.RunStartupAsync().ContinueWith(
             this.OnStartupCompletedAsync,
             CancellationToken.None,
@@ -193,33 +131,30 @@ internal sealed partial class GuestGameSession
 
     private async Task RunStartupAsync()
     {
-        await this.gameContext;
-        this.lifetime.Token.ThrowIfCancellationRequested();
+        await this.GameContext;
+        this.stopToken.ThrowIfCancellationRequested();
         this.InstallGameBindings();
 
         // Save upload can invoke EnterNewLevel before its response arrives.
         // Hooks and the RPC target must be ready before the server can call back.
-        this.StartRpcListening();
-        await this.ValidateAndRegisterGuestAsync();
-        await this.gameContext;
-        this.lifetime.Token.ThrowIfCancellationRequested();
+        ObjectDisposedException.ThrowIf(this.IsDisposed, this);
+        var channel = this.channel = new GuestRpcChannel(this.serverStream, "guest-server",
+            this.GameContext, this.Logger, this.stopToken);
+        channel.Disconnected += this.OnServerDisconnected;
+        this.Server = channel.Attach<IServerRPC>();
+        channel.Start(this.rpcTarget);
+        this.stopToken.ThrowIfCancellationRequested();
+        await GuestGameRpc.RegisterGuestAsync(this.Server, this.LobbyInfo.Guests[this.LocalGuid], this.stopToken);
+        await this.GameContext;
+        this.stopToken.ThrowIfCancellationRequested();
 
         // EnterNewLevel may already have supplied the game while validation was in flight.
         this.protocolValidated = true;
         this.TryStartInitialWorld();
-        await this.UploadOwnerSaveAsync();
+        await GuestSave.UploadOwnerSaveAsync(this, this.stopToken);
 
-        await this.initialWorldStarted.Task.WaitAsync(this.lifetime.Token);
-
-        lock (this.gate)
-        {
-            if (this.state >= GuestLifetimeState.Stopping)
-            {
-                throw new OperationCanceledException(this.lifetime.Token);
-            }
-
-            this.state = GuestLifetimeState.Active;
-        }
+        await this.initialWorldStarted.Task.WaitAsync(this.stopToken);
+        this.stopToken.ThrowIfCancellationRequested();
     }
 
     private async Task OnStartupCompletedAsync(Task startup)
@@ -231,8 +166,9 @@ internal sealed partial class GuestGameSession
         }
 
         var exception = startup.Exception?.InnerException ?? new TaskCanceledException(startup);
-        var cancellationToken = this.lifetime.Token;
-        if (cancellationToken.IsCancellationRequested || startup.IsCanceled)
+        var cancellationToken = this.stopToken;
+        var isCancellationRequestedOrIsCanceled = cancellationToken.IsCancellationRequested || startup.IsCanceled;
+        if (isCancellationRequestedOrIsCanceled)
         {
             this.startupCompleted.TrySetCanceled(cancellationToken);
         }
@@ -242,7 +178,7 @@ internal sealed partial class GuestGameSession
         }
 
         // Complete startup before requesting stop, which joins startup completion.
-        await this.gameContext;
+        await this.GameContext;
         if (!this.IsDisposed)
         {
             this.Logger.Error(exception, "Guest game initialization failed");
@@ -250,98 +186,53 @@ internal sealed partial class GuestGameSession
         }
     }
 
+    internal void LeaveGame() => this.host.RequestStop(false);
+
     private void InstallGameBindings()
     {
-        var game = new GuestGameHookAdapter(this, this.Logger);
-        // Added first so its game signal is released after all native hooks.
-        this.sessionHooks.Add(game);
-        new GuestSaveHookAdapter(this).RegisterHooks(this.sessionHooks);
-        game.RegisterHooks(this.sessionHooks);
-        this.Uploader.RegisterHooks(this.sessionHooks);
-        var mobs = new GuestMobHookAdapter(this);
+        this.sessionHooks.Add(new GuestGameLifetime(this));
+        this.Levels.Start();
+        this.localActions.Start(this.actionHooks);
+        this.Uploader.Start();
+
+        new LevelMobPlacement().RegisterHooks(this.sessionHooks);
+        var mobs = new ReplicatedMobBehavior(this);
         this.sessionHooks.Add(mobs);
         mobs.RegisterHooks(this.sessionHooks);
-        new GuestCombatHookAdapter(this).RegisterHooks(this.sessionHooks);
-        new HeroReplicaHooks(hero => this.ClientWorld?.IsRemoteCombatHero(hero) == true)
+        PowerLifetime.Observe(this.sessionHooks);
+        new ReplicatedAreas(this).RegisterHooks(this.sessionHooks);
+        new ReplicaEquipment(hero => this.ClientWorld?.IsRemoteCombatHero(hero) == true)
             .RegisterHooks(this.sessionHooks);
 
         var mobDrops = new GuestMobDropSuppression();
         this.sessionHooks.Add(mobDrops);
         mobDrops.RegisterHooks(this.sessionHooks);
-        new GuestGoldNuggetHooks(this).RegisterHooks(this.sessionHooks);
+        new GoldNuggetInteraction(this).RegisterHooks(this.sessionHooks);
         new GuestItemDropSuppression(this).RegisterHooks(this.sessionHooks);
 
-        this.localActions.Init();
-        this.eventsRegistered = true;
-        EventSystem.AddReceiver(this);
+        var particles = new HeroParticleEffects(this.localActions, this.origins);
+        new HeroEquipmentActions(this.localActions, this.origins, this).RegisterHooks(this.actionHooks);
+        new HeroSpriteEffects(this.localActions, this.origins, particles).RegisterHooks(this.actionHooks);
+        particles.RegisterHooks(this.actionHooks);
+        this.visuals.RegisterHooks(this.actionHooks);
+        this.reports.RegisterHooks(this.actionHooks);
+        this.actionHooks.Listen(this);
 
 #if DEBUG
-        this.debugHud = DebugHUD.EnsureCreated();
+        this.sessionHooks.Add(new DebugHUD(this));
 #endif
-    }
-
-    private void StartRpcListening()
-    {
-        this.channel = new GuestRpcChannel(this.serverStream, "guest-server", this.Logger);
-        var rpc = this.channel.Rpc;
-        rpc.SynchronizationContext = this.gameContext;
-        rpc.AddLocalRpcTarget(typeof(IGuestRPC), this.rpcTarget, new JsonRpcTargetOptions { DisposeOnDisconnect = false });
-        this.Server = rpc.Attach<IServerRPC>();
-        rpc.Disconnected += this.OnDisconnected;
-        rpc.StartListening();
-        this.lifetime.Token.ThrowIfCancellationRequested();
-    }
-
-    private async Task ValidateAndRegisterGuestAsync()
-    {
-        var hello = await this.Server.Hello(new HelloRequest
-        {
-            MAJOR = ProtocolVersion.Major,
-            MINOR = ProtocolVersion.Minor,
-            ModVersion = VersionUtils.ModVersion.ToString(),
-            Capabilities = ProtocolVersion.SupportedCapabilities,
-            HeroMessageFingerprint = HeroMessageProtocol.Catalog.Fingerprint,
-        });
-        this.lifetime.Token.ThrowIfCancellationRequested();
-
-        if (!hello.Accepted)
-        {
-            throw new InvalidOperationException($"Guest handshake rejected: {hello.Reason}");
-        }
-        if (hello.ServerMajor != ProtocolVersion.Major
-            || (hello.Capabilities & ProtocolVersion.RequiredCapabilities) != ProtocolVersion.RequiredCapabilities
-            || hello.HeroMessageFingerprint != HeroMessageProtocol.Catalog.Fingerprint)
-        {
-            throw new InvalidOperationException("Server hero message protocol does not match the client.");
-        }
-        if (!await this.Server.CheckVersion(VersionUtils.ModVersion.ToString()))
-        {
-            throw new InvalidOperationException("Guest game version mismatch.");
-        }
-
-        this.lifetime.Token.ThrowIfCancellationRequested();
-        await this.Server.SetGuestInfo(this.LobbyInfo.Guests[this.LocalGuid]);
-    }
-
-    private async Task UploadOwnerSaveAsync()
-    {
-        if (this.LobbyInfo.Owner != this.LocalGuid)
-        {
-            return;
-        }
-
-        var path = Path.GetFullPath("save/" + dc.tool.Save.Class.fileName(null).ToString());
-        var data = await File.ReadAllBytesAsync(path, this.lifetime.Token);
-        this.lifetime.Token.ThrowIfCancellationRequested();
-        await this.Server.UploadSavedata(data);
     }
 
     private async Task LoadInitialGameAsync(byte[] data)
     {
-        await this.gameContext;
-        this.lifetime.Token.ThrowIfCancellationRequested();
-        this.saveData = data;
-        this.initialGame = await this.gameLoader.LoadSavedGameAsync(this.lifetime.Token);
+        // Publish the load task before launchGame can reenter native callbacks.
+        await Task.Yield();
+        this.stopToken.ThrowIfCancellationRequested();
+        this.host.SetSave(data);
+        var game = await this.gameLoader.LoadSavedGameAsync(this.stopToken);
+        await this.GameContext;
+        this.stopToken.ThrowIfCancellationRequested();
+        this.initialGame = game;
         this.TryStartInitialWorld();
     }
 
@@ -351,7 +242,7 @@ internal sealed partial class GuestGameSession
         {
             var exception = loading.Exception?.InnerException ?? new TaskCanceledException(loading);
             this.initialWorldStarted.TrySetCanceled();
-            await this.gameContext;
+            await this.GameContext;
             if (!this.IsDisposed)
             {
                 this.Logger.Error(exception, "Guest game loading failed");
@@ -364,83 +255,28 @@ internal sealed partial class GuestGameSession
     }
 
     // Server-directed game operations
-    internal Task LoadInitialSaveOnceAsync(byte[] data)
+    internal async Task LoadInitialSaveOnceAsync(byte[] data)
     {
-        lock (this.gate)
-        {
-            ObjectDisposedException.ThrowIf(this.state >= GuestLifetimeState.Stopping, this);
-            // A repeated callback shares the initial load; it cannot launch a second game.
-            return this.initialLoadTask ??= this.LoadInitialGameAsync(data).ContinueWith(
-                this.OnInitialLoadCompletedAsync,
-                CancellationToken.None,
-                TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default).Unwrap();
-        }
-    }
-
-    /// <summary>Runs the native transition authorized by the server.</summary>
-    internal void EnterServerLevel(LevelTransitionCommand command)
-    {
+        await this.GameContext;
         ObjectDisposedException.ThrowIf(this.IsDisposed, this);
-        if (command == null || string.IsNullOrWhiteSpace(command.LevelId)
-            || this.serverTransitionTarget != null
-            || !this.levelLifecycle.TryAuthorizeServerTransition(
-                command.FromEpoch, command.Epoch, this.ClientWorld?.Epoch ?? -1))
-        {
-            this.Logger.Debug("Ignoring stale or duplicate level command in {Phase}", this.levelLifecycle.Phase);
-            return;
-        }
-        var levelid = command.LevelId;
-        this.Logger.Information("Entering next level: {LevelId}", levelid);
-        this.serverTransitionTarget = levelid;
-        _ = LevelTransition.Class.@goto.Invoke(levelid.AsHaxeString());
-        this.serverTransitionTarget = null;
+        this.initialLoadTask ??= this.LoadInitialGameAsync(data).ContinueWith(
+            this.OnInitialLoadCompletedAsync,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default).Unwrap();
+        await this.initialLoadTask.ConfigureAwait(false);
     }
-
-    /// <summary>
-    /// 服务端每 tick 推送完整世界帧
-    /// </summary>
-    internal void ReceiveServerWorldFrame(WorldFrame frame)
-    {
-        if (frame == null || !this.protocolValidated || this.IsDisposed)
-        {
-            return;
-        }
-
-#if DEBUG
-        if (WorldFrameDebug.ConsumeDropServerFrame())
-        {
-            return;
-        }
-
-        if (DebugFlags.Get("netstat-Measure"))
-        {
-            this.MeasureWorldFrame(frame);
-        }
-#endif
-
-        this.levelLifecycle.ObserveServerEpoch(frame.Epoch);
-        this.ClientWorld?.ReceiveWorldFrame(frame);
-    }
-
-    /// <summary>
-    /// 服务端请求补发本地上传帧
-    /// </summary>
-    internal ClientFrameBundle BuildClientFrameBundle(ClientFrameRangeRequest request)
-        => this.CanUploadFrames
-            ? this.Uploader.BuildBundle(request)
-            : new ClientFrameBundle { Unavailable = true };
 
     // Game events
     void IOnFrameUpdate.OnFrameUpdate(double dt)
     {
-        if (!this.protocolValidated || this.IsDisposed)
+        if (!this.IsConnected)
         {
             return;
         }
 
         this.Clock.Tick();
-        this.SendPendingHeroCommands(this.SyncedTimeMs);
+        this.commandSender.Tick(this.SyncedTimeMs);
 
         if (this.CanTickWorld)
         {
@@ -448,117 +284,71 @@ internal sealed partial class GuestGameSession
         }
     }
 
-    void IOnLocalHeroPostUpdate.OnPostUpdate(Hero hero)
+    internal void StartNextWorld(dc.pr.Game game, int minimumEpochExclusive)
     {
-        if (!this.IsDisposed)
-        {
-            this.Uploader.CaptureAndUpload(hero);
-        }
-    }
-
-    void IOnLocalHeroInitDone.OnHeroInitDone(Hero hero)
-    {
-        if (!this.IsDisposed)
-        {
-            this.localActions.OnHeroInitialized(hero);
-            this.Uploader.ResetLocalHeroState();
-        }
-    }
-
-    private void OnNativeLevelEntered(long generation, LevelTransition transition, dc.pr.Game game, string levelId)
-    {
-        if (this.IsDisposed || generation != this.levelLifecycle.Generation || game != Game
-            || !this.levelLifecycle.TryCompleteNativeLoad(generation, transition, levelId))
-        {
-            return;
-        }
-        this.ClearLevelEntrySubscription();
         this.localActions.OnLevelEntered(game.hero);
-        this.Logger.Information("Guest native level entered: generation={Generation} target={LevelId}", generation, levelId);
-        this.CreateAndStartWorld(game, this.levelLifecycle.MinimumEpochExclusive);
-    }
-
-    private void ClearLevelEntrySubscription()
-    {
-        var entry = this.levelEntrySubscription;
-        this.levelEntrySubscription = null;
-        this.Cleanup(() => entry?.Dispose(), "level entry subscription");
+        this.CreateAndStartWorld(game, minimumEpochExclusive);
     }
 
     // World ownership
     private void TryStartInitialWorld()
     {
-        dc.pr.Game game;
-        lock (this.gate)
-        {
-            if (this.state >= GuestLifetimeState.Stopping)
-            {
-                throw new OperationCanceledException(this.lifetime.Token);
-            }
-
-            if (!this.protocolValidated || this.initialGame == null
-                || this.ClientWorld != null || this.worldCreationCompleted != null)
-            {
-                return;
-            }
-            game = this.initialGame;
-        }
-
-        var levelId = game.curLevel?.map?.id?.ToString() ?? string.Empty;
-        var generation = this.levelLifecycle.Generation;
-        if (!this.levelLifecycle.TryCompleteInitialLoad(generation, levelId))
+        this.stopToken.ThrowIfCancellationRequested();
+        var game = this.initialGame;
+        if (!this.protocolValidated || game == null)
         {
             return;
         }
-        this.CreateAndStartWorld(game);
-        // Only the initial startup path completes this signal. A later world
-        // replacement must not change startup completion or wait for a baseline.
-        _ = this.initialWorldStarted.TrySetResult();
-    }
 
-    private void CreateAndStartWorld(dc.pr.Game game, int minimumEpochExclusive = -1)
-    {
-        CancellationToken cancellationToken;
-        TaskCompletionSource creation;
-        lock (this.gate)
+        var worldAlreadyStarted = this.ClientWorld != null || this.worldCreationCompleted != null;
+        if (worldAlreadyStarted)
         {
-            ObjectDisposedException.ThrowIf(this.state >= GuestLifetimeState.Stopping, this);
-            if (this.ClientWorld != null || this.worldCreationCompleted != null)
-            {
-                throw new InvalidOperationException("A guest world already exists or is being created.");
-            }
-            cancellationToken = this.lifetime.Token;
-            creation = this.worldCreationCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            return;
         }
 
+        if (this.Levels.TryStartInitialWorld(game))
+        {
+            this.initialWorldStarted.TrySetResult();
+        }
+    }
+
+    internal void CreateAndStartWorld(dc.pr.Game game, int minimumEpochExclusive = -1)
+    {
+        ObjectDisposedException.ThrowIf(this.IsDisposed, this);
+        var hasWorld = this.ClientWorld != null || this.worldCreationCompleted != null;
+        if (hasWorld)
+        {
+            throw new InvalidOperationException("A guest world already exists or is being created.");
+        }
+
+        var cancellationToken = this.stopToken;
+        var creation = this.worldCreationCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         ClientWorld? world = null;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (game != Game)
+            var gameDiffersFromExpectedGame = game != Game;
+            if (gameDiffersFromExpectedGame)
             {
                 throw new InvalidOperationException("Guest game was replaced during initialization.");
             }
-            // Native component construction may reenter game code. Do not hold
-            // the session lock, and do not start network delivery in the constructor.
+            // Native construction can reenter game code before the world is published.
             world = new ClientWorld(this, this.LocalGuid, minimumEpochExclusive);
             cancellationToken.ThrowIfCancellationRequested();
-            if (game != Game)
+            var gameDiffersFromExpectedGameNow = game != Game;
+            if (gameDiffersFromExpectedGameNow)
             {
                 throw new InvalidOperationException("Guest game was replaced during initialization.");
             }
-            lock (this.gate)
-            {
-                ObjectDisposedException.ThrowIf(this.state >= GuestLifetimeState.Stopping, this);
-                this.ClientWorld = world;
-                this.worldGeneration = this.levelLifecycle.Generation;
-            }
-            world.BaselineApplied += this.OnWorldBaselineApplied;
+            ObjectDisposedException.ThrowIf(this.IsDisposed, this);
+            this.ClientWorld = world;
+            world.BaselineApplied += this.Levels.OnBaselineApplied;
             this.Uploader.ResetLocalHeroState();
             cancellationToken.ThrowIfCancellationRequested();
-            world.Start();
+            world.Start(enteredFromPreviousLevel: minimumEpochExclusive >= 0);
             cancellationToken.ThrowIfCancellationRequested();
-            if (world.IsDisposed || !ReferenceEquals(this.ClientWorld, world))
+            var worldIsDisposedOrNotClientWorldMatchesWorld = world.IsDisposed || !ReferenceEquals(this.ClientWorld, world);
+            if (worldIsDisposedOrNotClientWorldMatchesWorld)
             {
                 throw new OperationCanceledException("Guest world was released during startup.", cancellationToken);
             }
@@ -567,29 +357,32 @@ internal sealed partial class GuestGameSession
         {
             if (world != null)
             {
-                if (ReferenceEquals(this.ClientWorld, world))
+                try
                 {
-                    this.Cleanup(this.ReleaseWorld, "world startup rollback");
+                    if (ReferenceEquals(this.ClientWorld, world))
+                    {
+                        this.ReleaseWorld();
+                    }
+                    else
+                    {
+                        world.Dispose();
+                    }
                 }
-                else
+                catch (Exception cleanupError)
                 {
-                    this.Cleanup(world.Dispose, "unpublished world");
+                    this.Logger.Warning(cleanupError, "Guest world startup rollback failed");
                 }
             }
             if (!this.IsDisposed)
             {
                 this.Logger.Error(ex, "Guest world creation failed");
-                this.Dispose();
                 this.host.RequestStop(true);
             }
             throw;
         }
         finally
         {
-            lock (this.gate)
-            {
-                this.worldCreationCompleted = null;
-            }
+            this.worldCreationCompleted = null;
             _ = creation.TrySetResult();
         }
     }
@@ -598,10 +391,16 @@ internal sealed partial class GuestGameSession
     /// Releases the current world on the game thread. The session's world lookup
     /// remains valid until native teardown finishes, including reentrant callbacks.
     /// </summary>
-    private void ReleaseWorld()
+    internal void ReleaseWorld()
     {
         var world = this.ClientWorld;
-        if (world == null || this.worldReleaseCompleted != null)
+        if (world == null)
+        {
+            return;
+        }
+
+        var hasWorldReleaseCompleted = this.worldReleaseCompleted != null;
+        if (hasWorldReleaseCompleted)
         {
             return;
         }
@@ -609,31 +408,14 @@ internal sealed partial class GuestGameSession
         var release = this.worldReleaseCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
-            world.BaselineApplied -= this.OnWorldBaselineApplied;
+            world.BaselineApplied -= this.Levels.OnBaselineApplied;
             world.Dispose();
         }
         finally
         {
             this.ClientWorld = null;
-            this.worldGeneration = 0;
             this.worldReleaseCompleted = null;
             _ = release.TrySetResult();
-        }
-    }
-
-    private void OnWorldBaselineApplied(ClientWorld world, int epoch)
-    {
-        if (this.IsDisposed || !ReferenceEquals(world, this.ClientWorld) || world.IsDisposed
-            || !this.levelLifecycle.TryCompleteBaseline(this.worldGeneration, epoch))
-        {
-            return;
-        }
-        var generation = this.worldGeneration;
-        if (!this.IsDisposed && this.levelLifecycle.Generation == generation
-            && this.levelLifecycle.Phase == GuestLevelPhase.Ready)
-        {
-            this.Logger.Information("Guest level ready: generation={Generation} epoch={Epoch} level={LevelId}",
-                generation, epoch, this.levelLifecycle.TargetLevelId);
         }
     }
 
@@ -655,7 +437,8 @@ internal sealed partial class GuestGameSession
 
     internal void ObserveWorldEpoch(int epoch)
     {
-        if (this.IsDisposed || !this.levelLifecycle.TryAcceptWorldEpoch(this.levelLifecycle.Generation, epoch))
+        var cannotAcceptEpoch = this.IsDisposed || !this.Levels.TryAcceptWorldEpoch(epoch);
+        if (cannotAcceptEpoch)
         {
             return;
         }
@@ -665,13 +448,59 @@ internal sealed partial class GuestGameSession
 
     internal void ObserveServerTime(long serverTimeMs) => this.Clock.ObserveServerTime(serverTimeMs);
 
-    private void MeasureWorldFrame(WorldFrame frame)
+    public async ValueTask DisposeAsync()
     {
-        var shape = TypeShapeProvider_DeadCellsMultiplayerX.Default
-            .GetTypeShapeOrThrow<WorldFrame>();
+        await this.GameContext;
+        var channelShutdown = this.channel?.DisposeAsync() ?? this.serverStream.DisposeAsync();
+        await this.Levels.DisposeAsync();
+        await this.GameContext;
 
-        this.LastWorldFrameBytes = FrameSizeSerializer
-            .Serialize(frame, shape)
-            .Length;
+        Func<Task?>[] pendingOperations =
+        [
+            () => this.startupCompleted.Task,
+            () => this.initialLoadTask,
+            () => this.worldCreationCompleted?.Task,
+            () => this.worldReleaseCompleted?.Task,
+        ];
+        const ConfigureAwaitOptions awaitOnGameThread =
+            ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing;
+        foreach (var pending in pendingOperations)
+        {
+            await (pending() ?? Task.CompletedTask).ConfigureAwait(awaitOnGameThread);
+        }
+
+        await this.GameContext;
+
+        Action[] resources =
+        [
+            this.localActions.Dispose,
+            this.actionHooks.Dispose,
+            this.ReleaseWorld,
+            this.sessionHooks.Dispose,
+        ];
+        foreach (var release in resources)
+        {
+            release();
+        }
+
+        await Task.WhenAll(
+            this.Clock.CompleteAsync(),
+            this.Uploader.DisposeAsync().AsTask(),
+            this.commandSender.CompleteAsync()
+        ).ConfigureAwait(awaitOnGameThread);
+
+        await channelShutdown;
+        await this.GameContext;
+        this.Server = null;
+        this.initialGame = null;
+        this.channel = null;
+    }
+
+    private void OnServerDisconnected()
+    {
+        if (!this.IsDisposed)
+        {
+            this.host.RequestStop(true);
+        }
     }
 }

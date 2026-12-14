@@ -1,9 +1,9 @@
 namespace DeadCellsMultiplayerX.Server.World;
 
 using dc;
-using DeadCellsMultiplayerX.Engine.Adapters.Levels;
 using dc.cine;
 using dc.pr;
+using DeadCellsMultiplayerX.Gameplay.Levels;
 using Microsoft.VisualStudio.Threading;
 using ModCore.Utilities;
 using Serilog;
@@ -90,11 +90,12 @@ internal sealed class ServerGameLoader(
             cancellationToken.ThrowIfCancellationRequested();
             var game = Game.Class.ME;
             // Entry identifies this operation; native Hero initialization can finish later.
-            if (game?.curLevel == null || game.subLevels == null
+            var isNativeGameStillLoading = game?.curLevel == null || game.subLevels == null
                 || game.hero == null || game.hero.destroyed || !game.hero.initDone
                 || Main.Class.ME.isLoading || !ReferenceEquals(game, this.enteredGame)
                 || (expectedTransition != null && !ReferenceEquals(expectedTransition, this.enteredTransition))
-                || (expectedLevelId != null && !string.Equals(expectedLevelId, this.enteredLevelId, StringComparison.Ordinal)))
+                || (expectedLevelId != null && !string.Equals(expectedLevelId, this.enteredLevelId, StringComparison.Ordinal));
+            if (isNativeGameStillLoading)
             {
                 continue;
             }
@@ -105,7 +106,8 @@ internal sealed class ServerGameLoader(
 
     private void VerifyGameThread()
     {
-        if (Thread.CurrentThread != gameThread)
+        var currentThreadDiffersFromGameThread = Thread.CurrentThread != gameThread;
+        if (currentThreadDiffersFromGameThread)
         {
             throw new InvalidOperationException("Native server game operations must run on the game thread.");
         }

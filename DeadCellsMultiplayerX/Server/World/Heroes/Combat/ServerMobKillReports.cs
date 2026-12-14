@@ -7,10 +7,9 @@ using dc.tool;
 using dc.tool.atk;
 using DeadCellsMultiplayerX.Contracts.Actions;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
-using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Combat;
-using DeadCellsMultiplayerX.Engine.Adapters.Mobs.Death;
-using DeadCellsMultiplayerX.Engine.Hooks.Shared;
-using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Gameplay.Heroes;
+using DeadCellsMultiplayerX.Gameplay.Levels;
+using DeadCellsMultiplayerX.Gameplay.Mobs;
 using DeadCellsMultiplayerX.Server.World.Mobs;
 using DeadCellsMultiplayerX.Server.World.Mobs.Combat;
 using DeadCellsMultiplayerX.Server.World.Replication.Entities;
@@ -18,7 +17,7 @@ using Serilog;
 
 /// <summary>Applies reported hits and queues unresolved kills for Infection.</summary>
 internal sealed class ServerMobKillReports(ServerEntityRegistry entities, ServerMobInfectionRespawner respawner,
-    ServerAggroManager aggro)
+    MobTargeting aggro)
 {
     private static readonly ILogger Logger = Log.ForContext<ServerMobKillReports>();
     private const int MaxActions = 4096;
@@ -50,7 +49,8 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
 
         public void Interrupt()
         {
-            if (this.executedAtMs == null)
+            var executedAtMsIsMissing = this.executedAtMs == null;
+            if (executedAtMsIsMissing)
             {
                 this.interrupted = true;
             }
@@ -59,7 +59,8 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
         public void TrackProjectile(Entity entity)
         {
             (this.projectiles ??= []).Add(entity);
-            if (this.projectiles.Count > MaxProjectiles)
+            var projectilesCountExceedsMaxProjectiles = this.projectiles.Count > MaxProjectiles;
+            if (projectilesCountExceedsMaxProjectiles)
             {
                 this.projectiles.RemoveAt(0);
             }
@@ -73,7 +74,8 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
 
         public bool HasSettled(long hitAtMs, long receivedAtMs, long nowMs)
         {
-            if (this.interrupted || this.ReplayResult is not (null or HeroRejection.None))
+            var interruptedOrReplayResultMatchesRange = this.interrupted || this.ReplayResult is not (null or HeroRejection.None);
+            if (interruptedOrReplayResultMatchesRange)
             {
                 return true;
             }
@@ -93,8 +95,9 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
 
     public Attack? TrackAction(ServerHero actor, HeroCommandMessage command, long nowMs)
     {
-        if (command.ActionId <= 0 || this.actions.Count >= MaxActions
-            || command.TypeId is not (HeroMessageIds.WeaponExecute or HeroMessageIds.BowRelease or HeroMessageIds.SkillUse))
+        var cannotTrackAction = command.ActionId <= 0 || this.actions.Count >= MaxActions
+            || command.TypeId is not (HeroMessageIds.WeaponExecute or HeroMessageIds.BowRelease or HeroMessageIds.SkillUse);
+        if (cannotTrackAction)
         {
             return null;
         }
@@ -105,7 +108,8 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
 
     public bool ReceiveDamage(ServerHero actor, Level level, HeroCommandMessage command, MobDamageReportData data, long nowMs)
     {
-        if (data.MobNetId == 0 || data.Damage <= 0
+        var mobNetIdIsZero = data.MobNetId == 0;
+        if (mobNetIdIsZero || data.Damage <= 0
             || !this.actions.TryGetValue((actor, command.HeroGeneration, command.ActionId), out var attack)
             || !attack.CanApplyReportedDamage || nowMs >= attack.ExpiresAtMs)
         {
@@ -115,7 +119,13 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
         {
             return true;
         }
-        if (entry.Native is not Mob mob || !NativeMobDamage.IsSupportedTarget(mob) || !ReferenceEquals(mob._level, level))
+        if (entry.Native is not Mob mob)
+        {
+            return false;
+        }
+
+        var isNotSupportedTargetOrNotLevelMatchesLevel = !MobDamage.IsSupportedTarget(mob) || !ReferenceEquals(mob._level, level);
+        if (isNotSupportedTargetOrNotLevelMatchesLevel)
         {
             return false;
         }
@@ -144,7 +154,8 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
             {
                 game.curLevel = previousLevel;
             }
-            if (mob.onDieDone || mob.destroyed)
+            var onDieDoneOrDestroyed = mob.onDieDone || mob.destroyed;
+            if (onDieDoneOrDestroyed)
             {
                 entities.MarkDead(mob);
                 Logger.Information("Mob death settled from client damage: mob={MobNetId} action={ActionId}",
@@ -173,7 +184,8 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
         try
         {
             mob.beforeTryToPreventDeath(hit, previousLife);
-            if (mob.life <= 0)
+            var isDead = mob.life <= 0;
+            if (isDead)
             {
                 mob.tryToPreventDeath(hit, previousLife);
             }
@@ -181,16 +193,18 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
         }
         finally
         {
-            if (mob.life <= 0 && !mob.onDieDone && !mob.destroyed)
+            var lifeIsNonpositiveAndNotDestroyed = mob.life <= 0 && !mob.onDieDone && !mob.destroyed;
+            if (lifeIsNonpositiveAndNotDestroyed)
             {
-                MobDeathHooks.InvokeNativeDeath(mob);
+                MobDeath.InvokeNativeDeath(mob);
             }
         }
     }
 
     public bool Receive(ServerHero actor, Level level, HeroCommandMessage command, MobKillReportData data, long nowMs)
     {
-        if (data.MobNetId == 0 || command.ActionId < 0)
+        var mobNetIdIsZeroOrActionIdIsNegative = data.MobNetId == 0 || command.ActionId < 0;
+        if (mobNetIdIsZeroOrActionIdIsNegative)
         {
             return false;
         }
@@ -198,11 +212,18 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
         {
             return true;
         }
-        if (entry.Native is not Mob mob || !NativeMobDamage.IsSupportedTarget(mob) || !ReferenceEquals(mob._level, level))
+        if (entry.Native is not Mob mob)
         {
             return false;
         }
-        if (mob.destroyed || mob.onDieDone)
+
+        var isNotSupportedTargetOrNotLevelMatchesLevelNow = !MobDamage.IsSupportedTarget(mob) || !ReferenceEquals(mob._level, level);
+        if (isNotSupportedTargetOrNotLevelMatchesLevelNow)
+        {
+            return false;
+        }
+        var destroyedOrOnDieDone = mob.destroyed || mob.onDieDone;
+        if (destroyedOrOnDieDone)
         {
             if (mob.onDieDone)
             {
@@ -216,7 +237,8 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
         {
             return this.ConfirmUnassociatedKill(actor, level, mob, data.MobNetId, command.ActionId);
         }
-        if (mob.life <= 0)
+        var lifeIsNonpositiveAtThisPoint = mob.life <= 0;
+        if (lifeIsNonpositiveAtThisPoint)
         {
             return true;
         }
@@ -226,7 +248,8 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
         {
             return true;
         }
-        if (this.reports.Count >= MaxReports)
+        var reportsCountAtLeastMaxReports = this.reports.Count >= MaxReports;
+        if (reportsCountAtLeastMaxReports)
         {
             return false;
         }
@@ -252,7 +275,7 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
         {
             game.curLevel = level;
             mob.life = 0;
-            MobDeathHooks.InvokeNativeDeath(mob);
+            MobDeath.InvokeNativeDeath(mob);
         }
         finally
         {
@@ -260,7 +283,8 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
             {
                 // Publish Killed before any fallback disposal can unregister the original.
                 entities.MarkDead(mob);
-                if (!mob.onDieDone && !mob.destroyed)
+                var notOnDieDoneAndNotDestroyedNow = !mob.onDieDone && !mob.destroyed;
+                if (notOnDieDoneAndNotDestroyedNow)
                 {
                     mob.destroy();
                 }
@@ -287,8 +311,9 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
         foreach (var (netId, level) in this.pendingConfirmedReplacements)
         {
             var game = level.game;
-            if (game == null || !LevelUtils.ContainsSubLevel(game, level)
-                || respawner.Enqueue(netId, level, confirmedDeath: true))
+            var shouldRemove = game == null || level.GetSubLevelIndex(game) < 0
+                || respawner.Enqueue(netId, level, confirmedDeath: true);
+            if (shouldRemove)
             {
                 this.pendingConfirmedReplacements.Remove(netId);
             }
@@ -296,7 +321,8 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
 
         foreach (var (key, attack) in this.actions)
         {
-            if (nowMs >= attack.ExpiresAtMs)
+            var nowMsAtLeastExpiresAtMsNow = nowMs >= attack.ExpiresAtMs;
+            if (nowMsAtLeastExpiresAtMsNow)
             {
                 this.actions.Remove(key);
             }
@@ -304,16 +330,18 @@ internal sealed class ServerMobKillReports(ServerEntityRegistry entities, Server
 
         foreach (var (key, report) in this.reports)
         {
-            if (!entities.TryGetMob(key.NetId, out var mob) || !IsAlive(mob)
-                || !ReferenceEquals(mob._level, report.Level))
+            var shouldRemoveNow = !entities.TryGetMob(key.NetId, out var mob) || !IsAlive(mob)
+                || !ReferenceEquals(mob._level, report.Level);
+            if (shouldRemoveNow)
             {
                 this.reports.Remove(key);
                 continue;
             }
 
             var elapsed = nowMs - report.ReceivedAtMs;
-            if (elapsed < MinimumWaitMs || (elapsed < AttackTimeoutMs
-                && !report.Attack.HasSettled(report.HitAtMs, report.ReceivedAtMs, nowMs)))
+            var elapsedBelowMinimumWaitMsOrElapsed = elapsed < MinimumWaitMs || (elapsed < AttackTimeoutMs
+                && !report.Attack.HasSettled(report.HitAtMs, report.ReceivedAtMs, nowMs));
+            if (elapsedBelowMinimumWaitMsOrElapsed)
             {
                 continue;
             }

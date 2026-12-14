@@ -11,19 +11,20 @@ using DeadCellsMultiplayerX.Networking.Time;
 using HaxeProxy.Runtime;
 using ModCore.Utilities;
 
-internal sealed partial class RemoteHeroEffects(RemoteHero owner)
+internal sealed class RemoteHeroEffects(RemoteHero owner)
 {
     private const int MaxActiveVisualEffects = 32;
-    private readonly RemoteHero owner = owner;
     private readonly List<(HSprite Sprite, long ExpiresAtMs)> visualEffects = [];
 
     public bool Present(ShieldControlledData data)
     {
-        if (!this.owner.IsActive || data.Slot is < 0 or > 1)
+        var isNotActiveOrSlotOutsideRange = !owner.IsActive || data.Slot is < 0 or > 1;
+        if (isNotActiveOrSlotOutsideRange)
         {
             return false;
         }
-        if (data.Phase == ShieldIntentKind.ParryStart)
+        var phaseMatchesParryStart = data.Phase == ShieldIntentKind.ParryStart;
+        if (phaseMatchesParryStart)
         {
             this.PlayParryEffects(withText: false);
         }
@@ -33,11 +34,12 @@ internal sealed partial class RemoteHeroEffects(RemoteHero owner)
 
     public bool Present(MobAttackObservedData data)
     {
-        if (!this.owner.IsActive)
+        if (!owner.IsActive)
         {
             return false;
         }
-        if (data.Result is MobAttackResultKind.Blocked or MobAttackResultKind.Parried)
+        var dataResultMatchesRange = data.Result is MobAttackResultKind.Blocked or MobAttackResultKind.Parried;
+        if (dataResultMatchesRange)
         {
             this.PlayParryEffects(data.Result == MobAttackResultKind.Parried);
         }
@@ -46,7 +48,8 @@ internal sealed partial class RemoteHeroEffects(RemoteHero owner)
 
     public bool Present(HeroEventMessage message, HeroVisualEffectData data)
     {
-        if (!this.owner.IsActive || !data.IsValid())
+        var isNotActiveOrNotDataIsValid = !owner.IsActive || !data.IsValid();
+        if (isNotActiveOrNotDataIsValid)
         {
             return false;
         }
@@ -66,29 +69,30 @@ internal sealed partial class RemoteHeroEffects(RemoteHero owner)
 
     private void PlayParryEffects(bool withText)
     {
-        var level = this.owner._level;
+        var level = owner._level;
         if (level?.fx == null)
         {
             return;
         }
         if (withText)
         {
-            _ = this.owner.popText("Parade !".AsHaxeString(), 65535);
+            _ = owner.popText("Parade !".AsHaxeString(), 65535);
         }
-        level.fx.shieldParryStart(this.owner, 4480637, null);
-        level.fx.frontShieldHit(this.owner, 6921449);
+        level.fx.shieldParryStart(owner, 4480637, null);
+        level.fx.frontShieldHit(owner, 6921449);
     }
 
     private bool PlaySpriteEffect(long atMs, HeroSpriteEffect effect)
     {
-        var now = this.owner.SyncedTimeMs;
+        var now = owner.SyncedTimeMs;
         var ageMs = System.Math.Max(0, now - atMs - SnapshotTiming.INTERPOLATION_DELAY_MS);
-        if (ageMs >= HeroVisualEffectData.MaxAgeMs)
+        var ageMsAtLeastMaxAgeMs = ageMs >= HeroVisualEffectData.MaxAgeMs;
+        if (ageMsAtLeastMaxAgeMs)
         {
             return false;
         }
 
-        var parent = effect.AttachedToHero ? (Object?)this.owner.spr : this.owner._level?.scroller;
+        var parent = effect.AttachedToHero ? (Object?)owner.spr : owner._level?.scroller;
         var assets = Assets.Class;
         var library = effect.Atlas switch
         {
@@ -106,7 +110,8 @@ internal sealed partial class RemoteHeroEffects(RemoteHero owner)
 
         var ticksPerSecond = System.Math.Clamp(dc.hxd.Timer.Class.wantedFPS, 1, 240);
         var cursor = effect.Cursor + (ageMs * ticksPerSecond * effect.Speed / 1000);
-        if (cursor >= clip.anim.length)
+        var cursorAtLeastLength = cursor >= clip.anim.length;
+        if (cursorAtLeastLength)
         {
             return false;
         }
@@ -141,7 +146,8 @@ internal sealed partial class RemoteHeroEffects(RemoteHero owner)
                 tint.z = (effect.Tint & 0xFF) / 255.0;
             }
             var pivotMode = effect.EffectivePivotMode;
-            if (pivotMode != HeroEffectPivotMode.AtlasDefault)
+            var pivotModeDiffersFromAtlasDefault = pivotMode != HeroEffectPivotMode.AtlasDefault;
+            if (pivotModeDiffersFromAtlasDefault)
             {
                 var pivot = sprite.pivot ?? new SpritePivot();
                 var usesRatio = pivotMode == HeroEffectPivotMode.Ratio;
@@ -162,7 +168,8 @@ internal sealed partial class RemoteHeroEffects(RemoteHero owner)
 
             var animation = sprite.get_anim();
             _ = animation.play(group, 1, false);
-            if (animation.stack.length == 0 || animation.stack.getDyn(0) is not AnimInstance playing)
+            var lengthIsZero = animation.stack.length == 0;
+            if (lengthIsZero || animation.stack.getDyn(0) is not AnimInstance playing)
             {
                 return false;
             }
@@ -171,7 +178,8 @@ internal sealed partial class RemoteHeroEffects(RemoteHero owner)
             playing.curFrameCpt = cursor - frame;
             playing.speed = effect.Speed;
             _ = animation.killAfterPlay();
-            if (this.visualEffects.Count >= MaxActiveVisualEffects)
+            var isEffectLimitReached = this.visualEffects.Count >= MaxActiveVisualEffects;
+            if (isEffectLimitReached)
             {
                 this.RemoveVisualEffect(0);
             }
@@ -183,7 +191,8 @@ internal sealed partial class RemoteHeroEffects(RemoteHero owner)
         }
         finally
         {
-            if (!tracked && !sprite.destroyed)
+            var shouldRemove = !tracked && !sprite.destroyed;
+            if (shouldRemove)
             {
                 sprite.remove();
             }
@@ -195,7 +204,8 @@ internal sealed partial class RemoteHeroEffects(RemoteHero owner)
         for (var i = this.visualEffects.Count - 1; i >= 0; i--)
         {
             var (sprite, expiresAt) = this.visualEffects[i];
-            if (sprite.destroyed || nowMs >= expiresAt)
+            var shouldRemoveVisualEffect = sprite.destroyed || nowMs >= expiresAt;
+            if (shouldRemoveVisualEffect)
             {
                 this.RemoveVisualEffect(i);
             }
@@ -218,5 +228,114 @@ internal sealed partial class RemoteHeroEffects(RemoteHero owner)
         {
             sprite.remove();
         }
+    }
+
+    private bool PlayParticleEffect(long atMs, HeroParticleEffect effect)
+    {
+        var ageMs = owner.SyncedTimeMs - atMs - SnapshotTiming.INTERPOLATION_DELAY_MS;
+        var maxAge = effect.IsContinuous
+            ? HeroParticleEffect.MaxTrailAgeMs : HeroParticleEffect.MaxBurstAgeMs;
+        var fx = owner._level?.fx;
+        if (fx == null)
+        {
+            return false;
+        }
+
+        var ageMsAtLeastMaxAge = ageMs >= maxAge;
+        if (ageMsAtLeastMaxAge)
+        {
+            return false;
+        }
+
+        var x = effect.X;
+        var y = effect.Y;
+        var color = effect.Color.GetValueOrDefault();
+        switch (effect.Kind)
+        {
+            case HeroParticleEffectKind.HitLines:
+                fx.hitLines(x, y, effect.Direction, color, effect.OnTop,
+                    effect.SparkCount is int sparks ? Ref<int>.In(sparks) : Ref<int>.Null,
+                    effect.DeflectCount is int deflections ? Ref<int>.In(deflections) : Ref<int>.Null);
+                break;
+            case HeroParticleEffectKind.BulletHit:
+                fx.bulletHit(x, y, effect.Angle, color, effect.LightIntensity);
+                break;
+            case HeroParticleEffectKind.BulletHitWall:
+                fx.bulletHitWall(x, y, color);
+                break;
+            case HeroParticleEffectKind.BloodHit:
+                var isMEOptions = dc.Main.Class.ME?.options?.noBlood == true;
+                if (isMEOptions)
+                {
+                    return false;
+                }
+                fx.bloodHitFree(x, y, effect.Direction);
+                break;
+            case HeroParticleEffectKind.Shoot:
+                fx.shoot(x, y, effect.Angle, color);
+                break;
+            case HeroParticleEffectKind.FireSparks:
+                fx.fireSparks(x, y, effect.OnTop is bool onTop ? Ref<bool>.In(onTop) : Ref<bool>.Null);
+                break;
+            case HeroParticleEffectKind.ElectricHit:
+                fx.electricHit(x, y, color);
+                break;
+            case HeroParticleEffectKind.WhipHit:
+                fx.whipHit(x, y, color);
+                break;
+            case HeroParticleEffectKind.SparkBomb:
+                fx.sparkBomb(x, y, color);
+                break;
+            case HeroParticleEffectKind.RadiusExplosion:
+                fx.radiusExplosion(x, y, effect.Radius,
+                    color, effect.Duration is double duration ? Ref<double>.In(duration) : Ref<double>.Null);
+                break;
+            case HeroParticleEffectKind.DotsExplosion:
+                fx.dotsExplosion(x, y, effect.Radius, color);
+                break;
+            case HeroParticleEffectKind.FrostExplosion:
+                fx.frostExplosion(x, y, effect.Direction, effect.Radius, color);
+                break;
+            case HeroParticleEffectKind.TailLine:
+                var trail = effect.Trail;
+                if (trail == null)
+                {
+                    return false;
+                }
+                fx.tailLineFree(x, y, trail.EndX, trail.EndY, color, trail.Alpha, trail.Thickness, effect.Duration);
+                break;
+            case HeroParticleEffectKind.BulletVanish:
+                fx.bulletVanish(x, y, effect.Angle, color);
+                break;
+            case HeroParticleEffectKind.GroundStones:
+                fx.groundStones(x, y, effect.Color, effect.Scale);
+                break;
+            case HeroParticleEffectKind.SolidExplosion:
+                fx.solidExplosion(x, y, color, effect.SecondaryColor.GetValueOrDefault(),
+                    effect.Scale is double scale ? Ref<double>.In(scale) : Ref<double>.Null,
+                    effect.Alpha is double alpha ? Ref<double>.In(alpha) : Ref<double>.Null);
+                break;
+            case HeroParticleEffectKind.DirtExplosion:
+                fx.dirtExplosion(x, y, effect.Radius, color, effect.SecondaryColor.GetValueOrDefault(),
+                    effect.OnTop is bool top ? Ref<bool>.In(top) : Ref<bool>.Null);
+                break;
+            case HeroParticleEffectKind.Deflagration:
+                fx.deflagration(x, y, effect.Radius, color, effect.SecondaryColor.GetValueOrDefault(),
+                    effect.SkipDots is bool skipDots ? Ref<bool>.In(skipDots) : Ref<bool>.Null,
+                    effect.Scale is double intensity ? Ref<double>.In(intensity) : Ref<double>.Null);
+                break;
+            case HeroParticleEffectKind.LightningBoltWhip:
+                var arc = effect.Arc;
+                if (arc == null)
+                {
+                    return false;
+                }
+                fx.lightningBoltWhip(x, y, arc.EndX, arc.EndY, arc.CurveDistance,
+                    color, effect.SecondaryColor.GetValueOrDefault(), arc.HitSomething);
+                break;
+            default:
+                return false;
+        }
+        return true;
     }
 }

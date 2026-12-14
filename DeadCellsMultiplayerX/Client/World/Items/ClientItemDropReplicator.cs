@@ -6,8 +6,8 @@ using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Client.World.Entities;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Engine.Adapters.Items;
-using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Gameplay.Items;
+using DeadCellsMultiplayerX.Gameplay.Levels;
 using HaxeProxy.Runtime;
 using MessagePack;
 
@@ -38,8 +38,14 @@ internal sealed class ClientItemDropReplicator : IClientEntityKindHandler, IDisp
     bool IClientEntityKindHandler.TryCreate(EntitySpawn spawn, [NotNullWhen(true)] out HaxeProxyBase? native)
     {
         native = null;
-        var level = LevelUtils.ResolveLevel(GuestGameSession.Game, spawn.LevelId, spawn.SubLevelIndex);
-        if (level == null || spawn.EntityData is not { Length: > 0 })
+        var level = GameLevels.ResolveLevel(GuestGameSession.Game, spawn.LevelId, spawn.SubLevelIndex);
+        if (level == null)
+        {
+            return false;
+        }
+
+        var entityDataDoesNotMatch = spawn.EntityData is not { Length: > 0 };
+        if (entityDataDoesNotMatch)
         {
             return false;
         }
@@ -49,11 +55,10 @@ internal sealed class ClientItemDropReplicator : IClientEntityKindHandler, IDisp
             return false;
         }
 
-        native = NativeItemDrop.Create(level, data);
+        native = EquipmentDrops.Create(level, data);
         return native != null;
     }
 
-    public void OnCreated(EntitySpawn spawn, HaxeProxyBase native) { }
 
     void IClientEntityKindHandler.Despawn(uint netId, HaxeProxyBase? native, EntityDespawnReason reason)
     {
@@ -67,7 +72,8 @@ internal sealed class ClientItemDropReplicator : IClientEntityKindHandler, IDisp
     public void OnWorldFrame(WorldFrame frame, Func<uint, bool> tryRecreate)
     {
         this.pickupInteraction.ForgetClosedMenu();
-        if (frame.ItemDropAwards is not { Count: > 0 } || GuestGameSession.Game?.hero is not { destroyed: false, initDone: true } hero)
+        var itemDropAwardsDoesNotMatch = frame.ItemDropAwards is not { Count: > 0 };
+        if (itemDropAwardsDoesNotMatch || GuestGameSession.Game?.hero is not { destroyed: false, initDone: true } hero)
         {
             return;
         }

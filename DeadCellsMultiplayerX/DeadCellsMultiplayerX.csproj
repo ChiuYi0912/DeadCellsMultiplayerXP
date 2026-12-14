@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net11.0-windows</TargetFramework>
@@ -32,6 +32,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Reference Include="HashlinkNET.Bytecode" Private="false" />
     <Reference Include="HashlinkSharp" />
     <Reference Include="ModCore.Native" />
     <Reference Include="DebugConsole" />

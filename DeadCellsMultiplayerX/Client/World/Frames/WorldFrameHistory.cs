@@ -38,8 +38,9 @@ internal sealed class WorldFrameHistory
     public void Add(WorldFrame frame, double timeSec)
     {
         var entries = this.timeline.Entries;
-        if (entries.Count > 0
-            && timeSec - entries[^1].time > MAX_CONTIGUOUS_GAP_SECONDS)
+        var shouldClear = entries.Count > 0
+            && timeSec - entries[^1].time > MAX_CONTIGUOUS_GAP_SECONDS;
+        if (shouldClear)
         {
             this.timeline.Clear();
         }
@@ -73,20 +74,24 @@ internal sealed class WorldFrameHistory
         var prev = FindHero(prevFrame, guid);
         var nextState = FindHero(nextFrame, guid);
 
-        if (prev == null && nextState == null)
+        var prevIsMissingAndNextStateIsMissing = prev == null && nextState == null;
+        if (prevIsMissingAndNextStateIsMissing)
         {
             return false;
         }
 
         // 关卡变化是瞬移，取较新的那一侧
-        if (prev != null && nextState != null
-            && (prev.LevelId != nextState.LevelId
-                || prev.SubLevelIndex != nextState.SubLevelIndex))
+        if (prev != null && nextState != null)
         {
-            previous = nextState;
-            next = nextState;
-            alpha = 0;
-            return true;
+            var didLevelChange = (prev.LevelId != nextState.LevelId
+                || prev.SubLevelIndex != nextState.SubLevelIndex);
+            if (didLevelChange)
+            {
+                previous = nextState;
+                next = nextState;
+                alpha = 0;
+                return true;
+            }
         }
 
         previous = prev ?? nextState!;
@@ -116,20 +121,24 @@ internal sealed class WorldFrameHistory
         var prev = FindEntity(prevFrame, netId);
         var nextState = FindEntity(nextFrame, netId);
 
-        if (prev == null && nextState == null)
+        var prevIsMissingAndNextStateIsMissingNow = prev == null && nextState == null;
+        if (prevIsMissingAndNextStateIsMissingNow)
         {
             return false;
         }
 
         // 关卡变化是瞬移，取较新的那一侧
-        if (prev != null && nextState != null
-            && (prev.LevelId != nextState.LevelId
-                || prev.SubLevelIndex != nextState.SubLevelIndex))
+        if (prev != null && nextState != null)
         {
-            previous = nextState;
-            next = nextState;
-            alpha = 0;
-            return true;
+            var crossedLevelBoundary = (prev.LevelId != nextState.LevelId
+                || prev.SubLevelIndex != nextState.SubLevelIndex);
+            if (crossedLevelBoundary)
+            {
+                previous = nextState;
+                next = nextState;
+                alpha = 0;
+                return true;
+            }
         }
 
         previous = prev ?? nextState!;
@@ -146,7 +155,8 @@ internal sealed class WorldFrameHistory
 
         foreach (var hero in frame.Heroes)
         {
-            if (hero != null && hero.GUID == guid)
+            var hasHeroAndGUIDMatchesGuid = hero != null && hero.GUID == guid;
+            if (hasHeroAndGUIDMatchesGuid)
             {
                 return hero;
             }
@@ -164,7 +174,8 @@ internal sealed class WorldFrameHistory
 
         foreach (var entity in frame.Entities)
         {
-            if (entity != null && entity.NetId == netId)
+            var hasEntityAndNetIdMatchesExpectedNetId = entity != null && entity.NetId == netId;
+            if (hasEntityAndNetIdMatchesExpectedNetId)
             {
                 return entity;
             }

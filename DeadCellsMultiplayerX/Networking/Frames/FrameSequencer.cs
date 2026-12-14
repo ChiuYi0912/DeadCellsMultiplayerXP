@@ -127,20 +127,23 @@ internal sealed class FrameSequencer<TFrame>(
             return;
         }
 
-        if (sequence <= this.LastDelivered || this.pending.ContainsKey(sequence))
+        var isOldOrDuplicateFrame = sequence <= this.LastDelivered || this.pending.ContainsKey(sequence);
+        if (isOldOrDuplicateFrame)
         {
             this.DroppedOld++;
             return;
         }
 
-        if (sequence == this.NextExpected)
+        var isNextFrame = sequence == this.NextExpected;
+        if (isNextFrame)
         {
             this.Accept(sequence, frame);
             this.DrainContiguous();
             return;
         }
 
-        if (this.pending.Count >= this.policy.MaxPending)
+        var isPendingBufferFull = this.pending.Count >= this.policy.MaxPending;
+        if (isPendingBufferFull)
         {
             this.PendingOverflow++;
             this.OnOverflow(sequence, frame);
@@ -186,7 +189,8 @@ internal sealed class FrameSequencer<TFrame>(
             return;
         }
 
-        if (this.pending.Count == 0)
+        var pendingIsEmpty = this.pending.Count == 0;
+        if (pendingIsEmpty)
         {
             this.gapSinceMs = null;
             return;
@@ -195,7 +199,8 @@ internal sealed class FrameSequencer<TFrame>(
         var missingFrom = this.NextExpected;
         var missingTo = this.pending.Keys.Min() - 1;
 
-        if (missingTo < missingFrom)
+        var missingToBelowMissingFrom = missingTo < missingFrom;
+        if (missingToBelowMissingFrom)
         {
             this.DrainContiguous();
             return;
@@ -205,9 +210,10 @@ internal sealed class FrameSequencer<TFrame>(
         var gapMs = nowMs - this.gapSinceMs.Value;
         var gapCount = missingTo - missingFrom + 1;
 
-        if (this.policy.ResyncOnLargeGap
+        var resyncOnLargeGapAndGapCount = this.policy.ResyncOnLargeGap
             && (gapCount > this.policy.ResyncGapFrameCount
-                || gapMs > this.policy.ResyncGapMs))
+                || gapMs > this.policy.ResyncGapMs);
+        if (resyncOnLargeGapAndGapCount)
         {
             this.log?.Invoke(
                 $"Frame gap too large: from={missingFrom} to={missingTo}");
@@ -215,7 +221,8 @@ internal sealed class FrameSequencer<TFrame>(
             return;
         }
 
-        if (gapMs > this.policy.GapSkipMs || gapCount > this.policy.GapSkipCount)
+        var shouldSkipGap = gapMs > this.policy.GapSkipMs || gapCount > this.policy.GapSkipCount;
+        if (shouldSkipGap)
         {
             this.log?.Invoke(
                 $"Skip frame gap: from={missingFrom} to={missingTo}");
@@ -223,17 +230,20 @@ internal sealed class FrameSequencer<TFrame>(
             return;
         }
 
-        if (gapMs < this.policy.NackFirstDelayMs)
+        var gapMsBelowNackFirstDelayMs = gapMs < this.policy.NackFirstDelayMs;
+        if (gapMsBelowNackFirstDelayMs)
         {
             return;
         }
 
-        if (this.nackTask != null && !this.nackTask.IsCompleted)
+        var hasNackTaskAndNotNackTaskIsCompleted = this.nackTask != null && !this.nackTask.IsCompleted;
+        if (hasNackTaskAndNotNackTaskIsCompleted)
         {
             return;
         }
 
-        if (nowMs - this.lastNackMs < this.policy.NackRetryMs)
+        var nowMsDifferenceBelowNackRetryMs = nowMs - this.lastNackMs < this.policy.NackRetryMs;
+        if (nowMsDifferenceBelowNackRetryMs)
         {
             return;
         }
@@ -303,7 +313,8 @@ internal sealed class FrameSequencer<TFrame>(
 
     private void BufferPending(long sequence, TFrame frame)
     {
-        if (this.pending.Count >= this.policy.MaxPending)
+        var pendingCountAtLeastMaxPendingNow = this.pending.Count >= this.policy.MaxPending;
+        if (pendingCountAtLeastMaxPendingNow)
         {
             this.PendingOverflow++;
             this.OnOverflow(sequence, frame);
@@ -315,7 +326,8 @@ internal sealed class FrameSequencer<TFrame>(
 
     private void OnOverflow(long sequence, TFrame frame)
     {
-        if (this.policy.OverflowMode == FrameOverflowMode.JumpToNewest)
+        var overflowModeMatchesJumpToNewest = this.policy.OverflowMode == FrameOverflowMode.JumpToNewest;
+        if (overflowModeMatchesJumpToNewest)
         {
             this.pending.Clear();
             this.NextExpected = sequence;
@@ -346,13 +358,15 @@ internal sealed class FrameSequencer<TFrame>(
 
     private void SkipGap()
     {
-        if (this.pending.Count == 0)
+        var pendingIsEmptyNow = this.pending.Count == 0;
+        if (pendingIsEmptyNow)
         {
             this.gapSinceMs = null;
             return;
         }
 
-        if (this.policy.GapSkipMode == FrameGapSkipMode.Newest)
+        var gapSkipModeMatchesNewest = this.policy.GapSkipMode == FrameGapSkipMode.Newest;
+        if (gapSkipModeMatchesNewest)
         {
             this.SkipToNewest();
             return;
@@ -360,7 +374,8 @@ internal sealed class FrameSequencer<TFrame>(
 
         var earliest = this.pending.Keys.Min();
         var skipped = earliest - this.NextExpected;
-        if (skipped > 0)
+        var skippedIsPositive = skipped > 0;
+        if (skippedIsPositive)
         {
             this.SkippedFrames += (int)skipped;
         }
@@ -372,7 +387,8 @@ internal sealed class FrameSequencer<TFrame>(
 
     private void SkipToNewest()
     {
-        if (this.pending.Count == 0)
+        var hasDrainedPendingFrames = this.pending.Count == 0;
+        if (hasDrainedPendingFrames)
         {
             this.gapSinceMs = null;
             return;
@@ -380,7 +396,8 @@ internal sealed class FrameSequencer<TFrame>(
 
         var newest = this.pending.Keys.Max();
         var skipped = newest - this.NextExpected;
-        if (skipped > 0)
+        var skippedIsPositiveNow = skipped > 0;
+        if (skippedIsPositiveNow)
         {
             this.SkippedFrames += (int)skipped;
         }
@@ -427,7 +444,8 @@ internal sealed class FrameSequencer<TFrame>(
             return;
         }
 
-        if (batch.Unavailable && this.policy.SkipOnUnavailable)
+        var unavailableAndSkipOnUnavailable = batch.Unavailable && this.policy.SkipOnUnavailable;
+        if (unavailableAndSkipOnUnavailable)
         {
             this.SkipToNewest();
             return;

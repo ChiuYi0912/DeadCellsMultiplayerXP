@@ -5,8 +5,8 @@ using dc.pr;
 using DeadCellsMultiplayerX.Contracts.Actions;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.Loadout;
-using DeadCellsMultiplayerX.Engine.Adapters.Heroes;
-using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Gameplay.Heroes;
+using DeadCellsMultiplayerX.Gameplay.Levels;
 using HaxeProxy.Runtime;
 
 internal sealed class RemoteHeroProxy : IDisposable
@@ -23,13 +23,19 @@ internal sealed class RemoteHeroProxy : IDisposable
     private RemoteHeroProxy(Beheaded hero)
     {
         this.Hero = hero;
-        this.levelKey = LevelUtils.KeyOf(hero._level);
+        this.levelKey = GameLevels.KeyOf(hero._level);
         this.inventory = new HeroInventory(hero);
     }
 
     public void SyncLoadout(PlayerLoadout? loadout, uint version)
     {
-        if (loadout == null || this.appliedLoadoutVersion == version || !this.IsAlive)
+        if (loadout == null)
+        {
+            return;
+        }
+
+        var appliedLoadoutVersionMatchesVersionOrIsNotAlive = this.appliedLoadoutVersion == version || !this.IsAlive;
+        if (appliedLoadoutVersionMatchesVersionOrIsNotAlive)
         {
             return;
         }
@@ -43,12 +49,13 @@ internal sealed class RemoteHeroProxy : IDisposable
 
     public bool MatchesWeapon(int slot, ItemRef? item)
         => item != null && this.IsAlive
-            && HeroSyncNative.ResolveWeapon(this.Hero, slot, item.PermanentId, out var weapon) == HeroRejection.None
-            && weapon != null && HeroSyncNative.MatchesIdentity(weapon.item, item);
+            && HeroActions.ResolveWeapon(this.Hero, slot, item.PermanentId, out var weapon) == HeroRejection.None
+            && weapon != null && HeroActions.MatchesIdentity(weapon.item, item);
 
     public void SetPlaceholderVitals(int life = 9999)
     {
-        if (this.disposed || this.Hero.destroyed)
+        var disposedOrDestroyed = this.disposed || this.Hero.destroyed;
+        if (disposedOrDestroyed)
         {
             return;
         }
@@ -59,7 +66,8 @@ internal sealed class RemoteHeroProxy : IDisposable
 
     public bool MatchesLevel(Level? level)
     {
-        if (level == null || !this.IsAlive)
+        var levelIsMissingOrIsNotAlive = level == null || !this.IsAlive;
+        if (levelIsMissingOrIsNotAlive)
         {
             return false;
         }
@@ -69,12 +77,13 @@ internal sealed class RemoteHeroProxy : IDisposable
             return false;
         }
 
-        return LevelUtils.Matches(level, this.levelKey);
+        return GameLevels.Matches(level, this.levelKey);
     }
 
     public void Follow(RemoteHero owner)
     {
-        if (!owner.IsActive || !this.IsAlive)
+        var isNotActiveOrIsNotAlive = !owner.IsActive || !this.IsAlive;
+        if (isNotActiveOrIsNotAlive)
         {
             return;
         }
@@ -130,6 +139,11 @@ internal sealed class RemoteHeroProxy : IDisposable
         }
 
         this.disposed = true;
-        HeroProxyFactory.DisposeClient(this.Hero);
+        HeroPowers.DestroyOwnedBy(this.Hero);
+        var hasLevelAndNotDestroyed = this.Hero._level != null && !this.Hero.destroyed;
+        if (hasLevelAndNotDestroyed)
+        {
+            this.Hero.destroy();
+        }
     }
 }

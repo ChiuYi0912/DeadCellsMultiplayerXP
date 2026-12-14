@@ -50,7 +50,8 @@ internal sealed class ClientTimeSystem
 
         this.samples.Add((rtt, offset));
 
-        if (this.samples.Count >= SAMPLE_COUNT)
+        var samplesCountAtLeastSampleCount = this.samples.Count >= SAMPLE_COUNT;
+        if (samplesCountAtLeastSampleCount)
         {
             // 取 RTT 最小的样本
             this.samples.Sort((a, b) => a.rtt.CompareTo(b.rtt));
@@ -80,7 +81,8 @@ internal sealed class ClientTimeSystem
         var predicted = this.SyncedTime;
         var drift = snapshotServerTime - predicted;
 
-        if (Math.Abs(drift) > HARD_SYNC_THRESHOLD_MS)
+        var absExceedsHardSyncThresholdMs = Math.Abs(drift) > HARD_SYNC_THRESHOLD_MS;
+        if (absExceedsHardSyncThresholdMs)
         {
             // 漂移太大直接对齐
             this.offsetMs += drift;

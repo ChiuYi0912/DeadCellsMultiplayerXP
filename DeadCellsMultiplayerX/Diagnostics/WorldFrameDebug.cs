@@ -15,7 +15,8 @@ internal static class WorldFrameDebug
 
     public static bool ConsumeDropServerFrame()
     {
-        if (DropServerFrames <= 0)
+        var dropServerFramesIsNonpositive = DropServerFrames <= 0;
+        if (dropServerFramesIsNonpositive)
         {
             return false;
         }
@@ -26,7 +27,8 @@ internal static class WorldFrameDebug
 
     public static bool ConsumeSkipClientUpload()
     {
-        if (SkipClientUploads <= 0)
+        var skipClientUploadsIsNonpositive = SkipClientUploads <= 0;
+        if (skipClientUploadsIsNonpositive)
         {
             return false;
         }

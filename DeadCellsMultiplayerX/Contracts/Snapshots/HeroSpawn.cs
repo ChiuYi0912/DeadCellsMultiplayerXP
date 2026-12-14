@@ -114,7 +114,8 @@ public class HeroSpawn
             return false;
         }
 
-        if (a.Count != b.Count)
+        var aCountDiffersFromBCount = a.Count != b.Count;
+        if (aCountDiffersFromBCount)
         {
             return false;
         }
@@ -226,7 +227,8 @@ public class HeroSpawn
             return false;
         }
 
-        if (a.Count != b.Count)
+        var aCountDiffersFromBCountNow = a.Count != b.Count;
+        if (aCountDiffersFromBCountNow)
         {
             return false;
         }
@@ -258,14 +260,16 @@ public class HeroSpawn
             return false;
         }
 
-        if (a.Length != b.Length)
+        var aLengthDiffersFromBLength = a.Length != b.Length;
+        if (aLengthDiffersFromBLength)
         {
             return false;
         }
 
         for (var i = 0; i < a.Length; i++)
         {
-            if (a[i] != b[i])
+            var aEntryDiffersFromBEntry = a[i] != b[i];
+            if (aEntryDiffersFromBEntry)
             {
                 return false;
             }

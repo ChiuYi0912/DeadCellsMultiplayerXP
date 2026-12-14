@@ -69,7 +69,8 @@ internal sealed class GuestConnection : Disposable, IHostClientRPC, IDisposable
 
     private void Rpc_Disconnected(object? sender, JsonRpcDisconnectedEventArgs e)
     {
-        if (e.Reason == DisconnectedReason.LocallyDisposed)
+        var reasonMatchesLocallyDisposed = e.Reason == DisconnectedReason.LocallyDisposed;
+        if (reasonMatchesLocallyDisposed)
         {
             return;
         }
@@ -105,7 +106,8 @@ internal sealed class GuestConnection : Disposable, IHostClientRPC, IDisposable
 
     public Task<bool> CheckVersion(string version)
     {
-        if (Version.Parse(version) != VersionUtils.ModVersion)
+        var parseDiffersFromModVersion = Version.Parse(version) != VersionUtils.ModVersion;
+        if (parseDiffersFromModVersion)
         {
             this.Logger.Error("({guid}) Dismatch version: {ver}", this.GuestInfo.Guid, version);
             Task.Delay(TimeSpan.FromSeconds(5)).ContinueWith(_ =>

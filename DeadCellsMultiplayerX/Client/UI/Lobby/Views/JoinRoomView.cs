@@ -53,7 +53,8 @@ internal sealed class JoinRoomView(LobbyView host, Process? parent = null) : UIP
         ip = string.Empty;
         port = 0;
         var parts = input.Split([':', ' '], StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length < 2)
+        var isEndpointIncomplete = parts.Length < 2;
+        if (isEndpointIncomplete)
         {
             return false;
         }

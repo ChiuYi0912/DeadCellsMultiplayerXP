@@ -72,7 +72,8 @@ public abstract class Disposable : IDisposable, IAsyncDisposable, IDisposableObs
     /// </summary>
     protected bool TryBeginDispose()
     {
-        if (Interlocked.Exchange(ref this.disposed, 1) != 0)
+        var firstDisposed = Interlocked.Exchange(ref this.disposed, 1) != 0;
+        if (firstDisposed)
         {
             return false;
         }

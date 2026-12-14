@@ -3,14 +3,34 @@ namespace DeadCellsMultiplayerX.Server.World.Replication.Areas;
 using dc.hl.types;
 using dc.tool;
 using DeadCellsMultiplayerX.Contracts.Snapshots;
-using DeadCellsMultiplayerX.Engine.Utilities;
+using DeadCellsMultiplayerX.Gameplay.Levels;
 using Serilog;
 
 /// <summary>
 /// 服务端动态 LevelAreaAffect 登记与快照采集
 /// </summary>
-internal sealed class ServerLevelAreaAffectRegistry
+internal sealed class ServerLevelAreaAffectRegistry : IDisposable
 {
+    private bool disposed;
+
+    internal ServerLevelAreaAffectRegistry() => Hook_LevelAreaAffect.init += this.RegisterArea;
+
+    public void Dispose()
+    {
+        this.disposed = true;
+        Hook_LevelAreaAffect.init -= this.RegisterArea;
+        this.registered.Clear();
+    }
+
+    private void RegisterArea(Hook_LevelAreaAffect.orig_init orig, LevelAreaAffect self, int x, int y, double durationS, int a, double aDurationS, double aValue, ArrayObj affixes)
+    {
+        orig(self, x, y, durationS, a, aDurationS, aValue, affixes);
+        if (!this.disposed)
+        {
+            this.Register(self);
+        }
+    }
+
     private const int MAX_ENTRIES = 512;
 
     private static readonly ILogger Logger = Log.ForContext("SourceContext", "ServerLevelAreaAffectRegistry");
@@ -20,16 +40,12 @@ internal sealed class ServerLevelAreaAffectRegistry
     /// <summary>
     /// 登记一个运行时创建的动态区域
     /// </summary>
-    public void Register(LevelAreaAffect? affect)
+    private void Register(LevelAreaAffect affect)
     {
-        if (affect == null)
-        {
-            return;
-        }
-
         this.registered.Add(affect);
 
-        if (this.registered.Count <= 4096)
+        var registeredCountAtMost4096 = this.registered.Count <= 4096;
+        if (registeredCountAtMost4096)
         {
             return;
         }
@@ -45,41 +61,43 @@ internal sealed class ServerLevelAreaAffectRegistry
     public List<LevelAreaAffectState> Collect(long serverTimeMs)
     {
         var result = new List<LevelAreaAffectState>();
-        if (this.registered.Count == 0)
+        var registeredIsEmpty = this.registered.Count == 0;
+        if (registeredIsEmpty)
         {
             return result;
         }
 
         var serverSec = serverTimeMs / 1000.0;
-        HashSet<string> seen = [];
+        HashSet<AreaAffectKey> seen = [];
         List<LevelAreaAffect>? stale = null;
 
         foreach (var affect in this.registered)
         {
-            if (affect == null || affect.level == null || affect.frames <= 0.0)
+            var levelIsMissingOrFramesIsNonpositive = affect.level == null || affect.frames <= 0.0;
+            if (levelIsMissingOrFramesIsNonpositive)
             {
-                (stale ??= []).Add(affect!);
+                (stale ??= []).Add(affect);
                 continue;
             }
 
-            if (result.Count >= MAX_ENTRIES)
+            var resultCountAtLeastMaxEntries = result.Count >= MAX_ENTRIES;
+            if (resultCountAtLeastMaxEntries)
             {
                 break;
             }
 
-            var levelId = affect.level.map?.id?.ToString() ?? string.Empty;
-            var subLevelIndex = affect.level.GetSubLevelIndex();
-            var key = $"{LevelUtils.KeyOf(affect.level)}|{affect.cx}|{affect.cy}|{affect.a}";
-
-            if (!seen.Add(key))
+            var level = GameLevels.KeyOf(affect.level);
+            var key = new AreaAffectKey(level, affect.cx, affect.cy, affect.a);
+            var isUnresolvedOrDuplicateArea = !level.IsValid || !seen.Add(key);
+            if (isUnresolvedOrDuplicateArea)
             {
                 continue;
             }
 
             result.Add(new LevelAreaAffectState
             {
-                LevelId = levelId,
-                SubLevelIndex = subLevelIndex,
+                LevelId = level.LevelId,
+                SubLevelIndex = level.SubLevelIndex,
                 Cx = affect.cx,
                 Cy = affect.cy,
                 A = affect.a,
@@ -102,35 +120,8 @@ internal sealed class ServerLevelAreaAffectRegistry
         return result;
     }
 
-    /// <summary>
-    /// 清除全部登记 用于 epoch关卡切换
-    /// </summary>
-    public void Clear() => this.registered.Clear();
-
     private void CollectDead()
-    {
-        List<LevelAreaAffect>? stale = null;
-
-        foreach (var affect in this.registered)
-        {
-            if (affect != null && affect.level != null && affect.frames > 0.0)
-            {
-                continue;
-            }
-
-            (stale ??= []).Add(affect!);
-        }
-
-        if (stale == null)
-        {
-            return;
-        }
-
-        foreach (var affect in stale)
-        {
-            this.registered.Remove(affect);
-        }
-    }
+        => this.registered.RemoveWhere(static affect => affect.level == null || affect.frames <= 0);
 
     private static List<string> CollectAffixes(ArrayObj? affixes)
     {

@@ -227,7 +227,8 @@ internal sealed class LobbyView : UIProcess
     //骨架
     private void BuildSkeleton()
     {
-        if (this.mainFlow != null)
+        var hasMainFlow = this.mainFlow != null;
+        if (hasMainFlow)
         {
             return;
         }
