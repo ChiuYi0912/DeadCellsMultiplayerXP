@@ -13,11 +13,16 @@ using Microsoft.VisualStudio.Threading;
 using ModCore.Events;
 using Serilog;
 
-internal sealed class GuestGameLoader(SynchronizationContext gameContext, ILogger logger)
+internal sealed class GuestGameLoader(SynchronizationContext gameContext) : IDisposable
 {
+    private static readonly ILogger logger = Log.ForContext<GuestGameLoader>();
+
+    public readonly GuestSave guestSave = new();
+    private readonly SynchronizationContext gameContext = gameContext;
+
     public async Task<Game> LoadSavedGameAsync(CancellationToken cancellationToken)
     {
-        await gameContext;
+        await this.gameContext;
         cancellationToken.ThrowIfCancellationRequested();
         logger.Information("Loading guest game...");
         var main = Main.Class.ME;
@@ -29,7 +34,7 @@ internal sealed class GuestGameLoader(SynchronizationContext gameContext, ILogge
         while (true)
         {
             await Task.Delay(1, cancellationToken);
-            await gameContext;
+            await this.gameContext;
             cancellationToken.ThrowIfCancellationRequested();
             var game = Game.Class.ME;
             if (game == null)
@@ -77,4 +82,6 @@ internal sealed class GuestGameLoader(SynchronizationContext gameContext, ILogge
             }
         }
     }
+
+    public void Dispose() => this.guestSave.Dispose();
 }

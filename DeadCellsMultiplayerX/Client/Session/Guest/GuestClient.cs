@@ -11,34 +11,24 @@ using Serilog;
 using Save = dc.tool.Save;
 
 /// <summary>Owns the lobby connection and its optional game session.</summary>
-internal sealed class GuestClient : IGuestGameSessionHost, IDisposable, System.IAsyncDisposable
+internal sealed class GuestClient(BaseNetworkConnection connection, SynchronizationContext gameContext) : IGuestGameSessionHost, IDisposable, System.IAsyncDisposable
 {
     // Fields
     private readonly Lock gate = new();
-    private readonly BaseNetworkConnection connection;
-    private readonly SynchronizationContext gameContext;
+    private readonly BaseNetworkConnection connection = connection;
+    private readonly SynchronizationContext gameContext = gameContext;
     private readonly CancellationTokenSource lifetime = new();
     private readonly TaskCompletionSource started =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource stopped =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ILogger logger = Log.ForContext<GuestClient>();
-    private readonly GuestSave hostSave;
-
     private GuestLifetimeState state;
     private GuestRpcChannel? channel;
     private Task? lobbyLoop;
     private int stopNotified;
 
-    public GuestClient(BaseNetworkConnection connection, SynchronizationContext gameContext)
-    {
-        this.connection = connection;
-        this.gameContext = gameContext;
-        this.hostSave = new(this);
-    }
-
     public event Action<GuestClient, bool>? Stopping;
-
     public LobbyInfo? LobbyInfo { get; private set; }
     public string Guid { get; private set; } = string.Empty;
     internal GuestGameSession? Session { get; private set; }
@@ -47,7 +37,6 @@ internal sealed class GuestClient : IGuestGameSessionHost, IDisposable, System.I
     LobbyInfo IGuestGameSessionHost.LobbyInfo => this.LobbyInfo ?? throw new InvalidOperationException("Guest lobby is not initialized.");
     SynchronizationContext IGuestGameSessionHost.GameContext => this.gameContext;
     CancellationToken IGuestGameSessionHost.StopToken => this.lifetime.Token;
-    void IGuestGameSessionHost.SetSave(byte[] Data) => this.hostSave.SetSave(Data);
 
     void IGuestGameSessionHost.RequestStop(bool returnToMenu)
     {
@@ -76,12 +65,7 @@ internal sealed class GuestClient : IGuestGameSessionHost, IDisposable, System.I
 
     // Private properties
     [AllowNull]
-    private IHostClientRPC Host
-    {
-        get => field ?? throw new InvalidOperationException(
-            "Guest lobby RPC is not initialized.");
-        set;
-    }
+    private IHostClientRPC Host { get; set; }
 
     private bool IsHostReachable =>
         !this.IsDisposed && this.channel?.IsOpen == true;
@@ -165,12 +149,16 @@ internal sealed class GuestClient : IGuestGameSessionHost, IDisposable, System.I
 
         await this.gameContext;
 
-        this.lifetime.Token.ThrowIfCancellationRequested();
-        var channel = this.channel = new GuestRpcChannel(this.connection.Stream, "GUEST-LOBBY",
-            this.gameContext, this.logger, this.lifetime.Token);
-        channel.Disconnected += this.OnLobbyDisconnected;
-        this.Host = channel.Attach<IHostClientRPC>();
-        channel.Start();
+        this.channel = new GuestRpcChannel(
+            this.connection.Stream,
+            "GUEST-LOBBY",
+            this.gameContext,
+            this.lifetime.Token
+        );
+        this.channel.Disconnected += this.OnLobbyDisconnected;
+
+        this.Host = this.channel.Attach<IHostClientRPC>();
+        this.channel.Start();
 
         this.lifetime.Token.ThrowIfCancellationRequested();
 
@@ -366,7 +354,6 @@ internal sealed class GuestClient : IGuestGameSessionHost, IDisposable, System.I
         this.channel = null;
         this.Host = null;
         this.lifetime.Dispose();
-        this.hostSave.Dispose();
 
         lock (this.gate)
         {

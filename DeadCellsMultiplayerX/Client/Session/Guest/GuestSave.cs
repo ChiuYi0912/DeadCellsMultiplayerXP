@@ -8,13 +8,12 @@ using ModCore.Utilities;
 internal sealed class GuestSave : IDisposable
 {
     private byte[]? Data { get; set; }
+    private byte[]? ServerOwnerData { get; set; }
 
     private readonly HookGroup hookGroup;
-    private readonly IGuestGameSessionHost Guest;
 
-    public GuestSave(IGuestGameSessionHost guest)
+    public GuestSave()
     {
-        this.Guest = guest;
         this.hookGroup = new();
 
         this.hookGroup.Subscribe(
@@ -24,7 +23,8 @@ internal sealed class GuestSave : IDisposable
 
         this.hookGroup.Subscribe(
             () => Hook__File.getBytes += this.ReadServerSave,
-            () => Hook__File.getBytes -= this.ReadServerSave);
+            () => Hook__File.getBytes -= this.ReadServerSave
+        );
 
         SessionSaves.DisableCloudSync(this.hookGroup);
     }
@@ -33,7 +33,7 @@ internal sealed class GuestSave : IDisposable
     {
         if (data != null && data.Length == 0)
         {
-            this.Guest.RequestStop(true);
+            throw new InvalidOperationException("save data Length = 0");
         }
         else
         {
@@ -41,18 +41,12 @@ internal sealed class GuestSave : IDisposable
         }
     }
 
-    internal static async Task UploadOwnerSaveAsync(GuestGameSession session, CancellationToken token)
+    internal async Task UploadOwnerSave(GuestGameSession session, CancellationToken token)
     {
-        var ownerDiffersFromLocalGuid = session.LobbyInfo.Owner != session.LocalGuid;
-        if (ownerDiffersFromLocalGuid)
-        {
-            return;
-        }
-
         var path = System.IO.Path.GetFullPath("save/" + Save.Class.fileName(null).ToString());
-        var data = await System.IO.File.ReadAllBytesAsync(path, token);
+        this.ServerOwnerData = await System.IO.File.ReadAllBytesAsync(path, token);
         token.ThrowIfCancellationRequested();
-        await session.Server.UploadSavedata(data);
+        await session.Server.UploadSavedata(this.ServerOwnerData);
     }
 
     private dc.haxe.io.Bytes ReadServerSave(Hook__File.orig_getBytes orig, dc.String file)

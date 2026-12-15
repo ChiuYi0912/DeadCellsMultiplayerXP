@@ -13,10 +13,13 @@ using DeadCellsMultiplayerX.Gameplay.Levels;
 using Microsoft.VisualStudio.Threading;
 using Serilog;
 
-internal sealed class GuestFrameUploader(GuestGameSession session, LocalHeroActionRecorder actions,
-    HeroCombatVisuals visuals, ILogger logger)
-    : IOnHeroVisualEffect, IOnLocalHeroPostUpdate, IOnLocalHeroInitDone, System.IAsyncDisposable
+internal sealed class GuestFrameUploader(
+    GuestGameSession session,
+    LocalHeroActionRecorder actions,
+    HeroCombatVisuals visuals
+) : IOnHeroVisualEffect, IOnLocalHeroPostUpdate, IOnLocalHeroInitDone, System.IAsyncDisposable
 {
+    private static readonly ILogger logger = Log.ForContext<GuestFrameUploader>();
     private readonly HookGroup hooks = new();
     private readonly ClientFrameSendBuffer sendBuffer = new();
     private readonly AnimationRecorder animations = new(() => session.SyncedTimeMs, () => session.CanUploadFrames);

@@ -1,11 +1,11 @@
-namespace DeadCellsMultiplayerX.Tools.HeroSkillTest;
+﻿namespace DeadCellsMultiplayerX.Tools.HeroSkillTest;
 
+using dc.en.mob;
+using dc.pr;
 using DeadCellsMultiplayerX.Engine;
-using dc.en;
-using dc.tool.skill;
+using IngameDebugConsole;
 using ModCore.Events.Interfaces.Game;
 using ModCore.Mods;
-using Serilog;
 
 public class TestMain(ModInfo info) : ModBase(info), IOnGameExit, IDisposable
 {
@@ -13,10 +13,6 @@ public class TestMain(ModInfo info) : ModBase(info), IOnGameExit, IDisposable
 
     public override void Initialize()
     {
-        base.Initialize();
-        this.hooks.Subscribe(
-            () => Hook_OldSkill.prepare += Hook_OldSkill_prepare,
-            () => Hook_OldSkill.prepare -= Hook_OldSkill_prepare);
     }
 
     void IOnGameExit.OnGameExit() => this.Dispose();
@@ -26,15 +22,16 @@ public class TestMain(ModInfo info) : ModBase(info), IOnGameExit, IDisposable
         this.hooks.Dispose();
         GC.SuppressFinalize(this);
     }
+}
 
-    private static bool Hook_OldSkill_prepare(Hook_OldSkill.orig_prepare orig, OldSkill skill, int? data)
+
+public static class Test
+{
+    [ConsoleMethod("amazon", "")]
+    public static void TestAmazon(TextWriter _)
     {
-        var accepted = orig(skill, data);
-        var skillNow = skill.owner is Hero;
-        if (skillNow)
-        {
-            Log.Information("Native Hero skill preparation: {Skill}, accepted={Accepted}", skill.id?.ToString(), accepted);
-        }
-        return accepted;
+        var hero = Game.Class.ME.hero;
+        var amazon = new AmazonTactic(hero._level, hero.cx, hero.cy, 10, 10, true);
+        amazon.init();
     }
 }

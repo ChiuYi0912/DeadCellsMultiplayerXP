@@ -18,17 +18,18 @@ internal sealed class GuestRpcChannel : IDisposable, System.IAsyncDisposable
     private readonly JsonRpc rpc;
     private readonly MultiplexingStream multiplexingStream;
     private readonly TraceSource traceSource;
-    private readonly ILogger logger;
+    private readonly ILogger logger = Log.ForContext<GuestRpcChannel>();
     private Task? shutdown;
 
-    public GuestRpcChannel(Stream stream, string role, SynchronizationContext gameContext,
-        ILogger logger, CancellationToken stopToken)
+    public GuestRpcChannel(Stream stream, string role,
+        SynchronizationContext gameContext,
+        CancellationToken stopToken
+    )
     {
         this.stream = stream;
         this.role = role;
         this.gameContext = gameContext;
         this.stopToken = stopToken;
-        this.logger = logger;
         this.rpc = stream.CreateJsonRpc(role, out this.multiplexingStream, out this.traceSource);
     }
 

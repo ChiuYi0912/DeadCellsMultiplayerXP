@@ -24,9 +24,9 @@ internal sealed class SpawnSynchronizer(ClientFrameCollector frames)
 
         if (spawn.Loadout != null)
         {
-            var didStatTiersChange = (hero.Hero.brutalityTier != spawn.Loadout.BrutalityTier
+            var didStatTiersChange = hero.Hero.brutalityTier != spawn.Loadout.BrutalityTier
                 || hero.Hero.survivalTier != spawn.Loadout.SurvivalTier
-                || hero.Hero.tacticTier != spawn.Loadout.TacticTier);
+                || hero.Hero.tacticTier != spawn.Loadout.TacticTier;
             if (didStatTiersChange)
             {
                 hero.SetTiers(

@@ -5,28 +5,30 @@ using DeadCellsMultiplayerX.Client.Integration.Events;
 using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using DeadCellsMultiplayerX.Contracts.Loadout;
-using DeadCellsMultiplayerX.Engine;
 using DeadCellsMultiplayerX.Gameplay.Levels;
 using DeadCellsMultiplayerX.Networking.HeroMessages;
 using ModCore.Events;
 using Serilog;
 
-internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDisposable, IEventReceiver, IOnLocalHeroInitDone
+internal sealed class LocalHeroActionRecorder : IDisposable, IEventReceiver, IOnLocalHeroInitDone
 {
     private static readonly ILogger Logger = Log.ForContext<LocalHeroActionRecorder>();
 
-    private bool disposed;
+    private readonly GuestGameSession session;
 
+    private bool disposed;
+    internal bool CanUploadEffects => this.session.CanUploadFrames;
     internal int Generation { get; private set; }
+
     internal dc.pr.Level? LocalLevel { get; private set; }
-    internal bool CanUploadEffects => session.CanUploadFrames;
     internal HeroCommandQueue Commands { get; } = new();
     internal Hero? LocalHero { get; private set; }
 
-    internal void Start(HookGroup hooks)
+    internal LocalHeroActionRecorder(GuestGameSession session)
     {
+        this.session = session;
         this.LocalHero = GuestGameSession.Game?.hero;
-        hooks.Listen(this);
+        EventSystem.AddReceiver(this);
     }
 
     internal void ObserveEpoch(int epoch)
@@ -40,7 +42,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
 
     void IOnLocalHeroInitDone.OnHeroInitDone(Hero hero)
     {
-        var isCurrentLocalHero = !this.disposed && !session.IsDisposed && ReferenceEquals(hero, GuestGameSession.Game?.hero);
+        var isCurrentLocalHero = !this.disposed && !this.session.IsDisposed && ReferenceEquals(hero, GuestGameSession.Game?.hero);
         if (isCurrentLocalHero)
         {
             this.OnLevelEntered(hero);
@@ -82,7 +84,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
         HeroExecutionState? pose = null, PlayerLoadout? requiredLoadout = null) where TData : class
     {
         commandId = 0;
-        var world = session.ClientWorld;
+        var world = this.session.ClientWorld;
         if (!this.CanRecord(hero) || world == null)
         {
             return false;
@@ -99,7 +101,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
         var key = GameLevels.KeyOfActiveLevel(GuestGameSession.Game, level);
         // Native state reads can re-enter game code. Do not publish into a replaced world/hero.
         var isStaleWorldNow = !key.IsValid || !this.CanRecord(hero) || this.Generation != current || !ReferenceEquals(level, hero._level)
-            || !ReferenceEquals(world, session.ClientWorld) || world.Epoch != epoch;
+            || !ReferenceEquals(world, this.session.ClientWorld) || world.Epoch != epoch;
         if (isStaleWorldNow)
         {
             return false;
@@ -111,7 +113,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
             CommandId = this.Commands.NextCommandId(),
             TypeId = typeId,
             Payload = payload,
-            ClientTimeMs = session.SyncedTimeMs,
+            ClientTimeMs = this.session.SyncedTimeMs,
             LevelId = key.LevelId,
             SubLevelIndex = key.SubLevelIndex,
             ActionId = actionId,
@@ -128,7 +130,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
         return false;
     }
 
-    internal bool CanRecord(Hero hero) => !this.disposed && session.CanRecordActions
+    internal bool CanRecord(Hero hero) => !this.disposed && this.session.CanRecordActions
         && !hero.destroyed && this.IsLocalHero(hero);
 
     public void Dispose()
@@ -138,6 +140,7 @@ internal sealed class LocalHeroActionRecorder(GuestGameSession session) : IDispo
             return;
         }
         this.disposed = true;
+        EventSystem.RemoveReceiver(this);
         this.Commands.Clear();
         this.LocalHero = null;
         this.LocalLevel = null;

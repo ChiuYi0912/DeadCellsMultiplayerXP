@@ -7,15 +7,15 @@ internal interface IGuestGameSessionHost
 {
     string LocalGuid { get; }
 
+    bool IsDisposed { get; }
+
     LobbyInfo LobbyInfo { get; }
 
     SynchronizationContext GameContext { get; }
-
-    bool IsDisposed { get; }
 
     CancellationToken StopToken { get; }
 
     void RequestStop(bool returnToMenu);
 
-    void SetSave(byte[] Data);
+
 }

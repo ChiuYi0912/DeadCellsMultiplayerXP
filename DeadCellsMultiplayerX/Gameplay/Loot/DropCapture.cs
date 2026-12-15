@@ -36,7 +36,7 @@ internal sealed class DropCapture<TDrop>(Predicate<TDrop>? accepts = null) where
         orig(self, entity);
         if (ReferenceEquals(self, this.activeLevel) && entity is TDrop drop)
         {
-            var acceptsIsMissingOrAccepts = (accepts == null || accepts(drop));
+            var acceptsIsMissingOrAccepts = accepts == null || accepts(drop);
             if (acceptsIsMissingOrAccepts)
             {
                 this.registered.Add(drop);

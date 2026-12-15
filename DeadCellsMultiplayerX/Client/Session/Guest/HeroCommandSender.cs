@@ -5,8 +5,12 @@ using DeadCellsMultiplayerX.Contracts.HeroMessages;
 using Serilog;
 
 internal sealed class HeroCommandSender(
-    GuestGameSession session, HeroCommandQueue commands, MobCombatReports reports, ILogger logger)
+    GuestGameSession session,
+    HeroCommandQueue commands,
+    MobCombatReports reports
+)
 {
+    private static readonly ILogger logger = Log.ForContext<HeroCommandSender>();
     private Task<bool>? inFlight;
     private HeroCommandMessage[] batch = [];
     private long retryAtMs;

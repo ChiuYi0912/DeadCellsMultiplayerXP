@@ -125,7 +125,7 @@ internal sealed class SpriteAnimationPlayer
                 return false;
             }
 
-            _ = anim.playCustomSequence(group, sample.SequenceStart, sample.SequenceEnd, false);
+            anim.playCustomSequence(group, sample.SequenceStart, sample.SequenceEnd, false);
             return true;
         }
 
@@ -135,7 +135,7 @@ internal sealed class SpriteAnimationPlayer
             return false;
         }
 
-        _ = anim.play(group, Math.Clamp(sample.Plays, 1, 999999), false);
+        anim.play(group, Math.Clamp(sample.Plays, 1, 999999), false);
         return true;
     }
 

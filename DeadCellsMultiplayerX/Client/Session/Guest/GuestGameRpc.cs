@@ -11,17 +11,21 @@ using DeadCellsMultiplayerX.Networking.Rpc.Contracts;
 using Nerdbank.MessagePack;
 using PolyType;
 using PolyType.SourceGenerator;
+using Serilog;
 
-internal sealed class GuestGameRpc(GuestGameSession session, GuestFrameUploader uploader)
+internal sealed class GuestGameRpc(IGuestGameSessionHost host, GuestGameSession session, GuestFrameUploader uploader)
     : IGuestRPC
 {
+    private readonly IGuestGameSessionHost sessionhost = host;
+    private static readonly ILogger logger = Log.ForContext<GuestGameRpc>();
+
     internal int LastWorldFrameBytes { get; private set; }
 
 #if DEBUG
     private static readonly MessagePackSerializer FrameSizeSerializer = new();
 #endif
 
-    internal static async Task RegisterGuestAsync(IServerRPC server, GuestInfo guest, CancellationToken token)
+    internal async Task RegisterGuest(IServerRPC server, GuestInfo guest, CancellationToken token)
     {
         var modVersion = VersionUtils.ModVersion.ToString();
         var hello = await server.Hello(new HelloRequest
@@ -36,7 +40,9 @@ internal sealed class GuestGameRpc(GuestGameSession session, GuestFrameUploader 
 
         if (hello is not { Accepted: true })
         {
-            throw new InvalidOperationException($"Guest handshake rejected: {hello?.Reason ?? "missing reply"}");
+            const string Reason = $"Guest handshake rejected: missing reply";
+            this.sessionhost.RequestStop(true);
+            logger.Error(Reason);
         }
 
         var hasIncompatibleProtocol = hello.ServerMajor != ProtocolVersion.Major
@@ -44,13 +50,17 @@ internal sealed class GuestGameRpc(GuestGameSession session, GuestFrameUploader 
             || hello.HeroMessageFingerprint != HeroMessageProtocol.Catalog.Fingerprint;
         if (hasIncompatibleProtocol)
         {
-            throw new InvalidOperationException("Server hero message protocol does not match the client.");
+            const string Reason = "Server hero message protocol does not match the client.";
+            this.sessionhost.RequestStop(true);
+            logger.Error(Reason);
         }
 
         var isVersionMismatch = !await server.CheckVersion(modVersion);
         if (isVersionMismatch)
         {
-            throw new InvalidOperationException("Guest game version mismatch.");
+            const string Reason = "Guest game version mismatch.";
+            this.sessionhost.RequestStop(true);
+            logger.Error(Reason);
         }
 
         token.ThrowIfCancellationRequested();
