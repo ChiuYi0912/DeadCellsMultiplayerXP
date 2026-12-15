@@ -74,7 +74,15 @@ internal sealed class GuestConnection : Disposable, IHostClientRPC, IDisposable
         {
             return;
         }
-        this.Logger.Error(e.Exception, "Abort connection: {reason}: {desc}", e.Reason, e.Description);
+        var peerClosed = e.Reason == DisconnectedReason.RemotePartyTerminated && e.Exception == null;
+        if (peerClosed)
+        {
+            this.Logger.Information("Guest left the lobby");
+        }
+        else
+        {
+            this.Logger.Error(e.Exception, "Abort connection: {reason}: {desc}", e.Reason, e.Description);
+        }
 
         this.Dispose();
     }
@@ -143,7 +151,7 @@ internal sealed class GuestConnection : Disposable, IHostClientRPC, IDisposable
         }
 
         this.Logger.Information("Connected server");
-        this.channel = this.host.Session.AllocNewChannel();
+        this.channel = this.host.Session.AllocNewChannel(this.host.LobbyInfo.Owner == this.GuestInfo.Guid);
         var stream = this.channel.AsStream();
 
         //写入客户guid

@@ -3,7 +3,7 @@ namespace DeadCellsMultiplayerX.Server;
 using dc.libs.heaps.slib;
 using dc.pr;
 using DeadCellsMultiplayerX.Bytecode;
-using DeadCellsMultiplayerX.Engine;
+using DeadCellsMultiplayerX.Server.Worker;
 using DeadCellsMultiplayerX.Server.Session;
 using HashlinkNET.Bytecode;
 using HaxeProxy.Runtime;
@@ -27,7 +27,7 @@ internal sealed class ServerRuntime : Module<ServerRuntime>,
         _ = new ServerRuntime();
 
         // 启动游戏
-        System.Type.GetType("ModCore.Startup, ModCore", true)!
+        Type.GetType("ModCore.Startup, ModCore", true)!
             .GetMethod("StartGame")!
             .CreateDelegate<Func<int>>()
             ();
@@ -47,22 +47,10 @@ internal sealed class ServerRuntime : Module<ServerRuntime>,
     public Thread? GameThread { get; private set; }
 
     private static readonly ILogger Log = Serilog.Log.ForContext("SourceContext", "ServerRuntime");
-    private readonly HookGroup hooks = new();
-    private Task? sessionTask;
-    private Task? shutdownTask;
-
-    internal ServerSession? Session { get; private set; }
-    internal WorldCoordinator? Worlds { get; private set; }
+    private WorkerEnvironment? environment;
+    internal ServerGameSession? Session { get; private set; }
     internal bool IsStopping { get; private set; }
 
-    /// <summary>
-    /// 临时存档路径。
-    /// </summary>
-    internal string SavePath { get; } = Path.GetTempFileName();
-
-    /// <summary>
-    /// 在 TitleScreen 创建会话后挂载。
-    /// </summary>
     private void StartServerSession(Hook_TitleScreen.orig_initTitleScreen orig, TitleScreen self, SpriteLib titleLib, Ref<int> bgType)
     {
         orig(self, titleLib, bgType);
@@ -73,51 +61,40 @@ internal sealed class ServerRuntime : Module<ServerRuntime>,
             return;
         }
 
-        var newSession = new ServerSession();
-        var worlds = new WorldCoordinator(newSession, this.SavePath);
-        this.Session = newSession;
-        this.Worlds = worlds;
-        this.sessionTask = this.ObserveSessionAsync(newSession, worlds);
+        this.Session = new ServerGameSession(this.environment!.Save);
+        _ = this.ObserveSessionAsync(this.Session);
     }
 
-    private async Task ObserveSessionAsync(ServerSession session, WorldCoordinator worlds)
+    private async Task ObserveSessionAsync(ServerGameSession session)
     {
-        try
-        {
-            await session.Init(worlds);
-        }
-        catch (OperationCanceledException) when (session.IsDisposed) { }
-        catch (Exception ex)
-        {
-            Log.Error(ex, "Server session init failed");
-            session.Dispose();
-        }
-
-        // Keep the session reachable by hooks until native and transport cleanup finishes.
-        await session.Completion;
-        await worlds.DisposeAsync();
+        await session.Completion.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         await session.GameContext;
-        if (ReferenceEquals(this.Session, session))
+        if (session.Completion.Exception is { } failure)
         {
-            this.Session = null;
-            this.Worlds = null;
+            Log.Error(failure, "Server game session cleanup failed");
+        }
+#if DEBUG
+        var testServer = Environment.GetEnvironmentVariable("DCMP_LOCAL_TEST_SERVER") == "1";
+        if (testServer)
+        {
+            Diagnostics.DebugServerLifetime.OnStopped(session);
+        }
+#endif
+        this.Session = null;
+        if (!this.IsStopping)
+        {
+            Log.Information("Server game session stopped");
+            dc.hxd.System.Class.exit();
         }
     }
 
-    /// <summary>
-    /// 初始化服务器
-    /// </summary>
     internal void Init()
     {
         this.GameThread = Thread.CurrentThread;
 
         // Install save isolation before Options.load reads native settings.
-        new WorkerEnvironment(this.SavePath).Configure(this.hooks, this.HasWorkerPatches);
-        this.hooks.Subscribe(
-            () => Hook_TitleScreen.initTitleScreen += this.StartServerSession,
-            () => Hook_TitleScreen.initTitleScreen -= this.StartServerSession);
-
-        // 避免影响本地配置
+        this.environment = new WorkerEnvironment(this.HasWorkerPatches);
+        Hook_TitleScreen.initTitleScreen += this.StartServerSession;
         AppDomain.CurrentDomain.ProcessExit += this.OnProcessExit;
 
         Log.Information("Server hooks installed.");
@@ -151,31 +128,24 @@ internal sealed class ServerRuntime : Module<ServerRuntime>,
         {
             throw new InvalidOperationException("Server native teardown must run on the game thread.");
         }
-        var hasShutdownTask = this.shutdownTask != null;
-        if (hasShutdownTask)
+        if (this.IsStopping)
         {
             return;
         }
 
         this.IsStopping = true;
-        this.shutdownTask = this.FinishShutdownAsync();
+        Hook_TitleScreen.initTitleScreen -= this.StartServerSession;
+        AppDomain.CurrentDomain.ProcessExit -= this.OnProcessExit;
+        _ = this.ShutdownAsync();
     }
 
-    private async Task FinishShutdownAsync()
+    private async Task ShutdownAsync()
     {
-        var session = this.Session;
-        this.Worlds?.Dispose();
-        if (session != null)
+        if (this.Session is { } session)
         {
             await session.DisposeAsync();
-            if (this.sessionTask != null)
-            {
-                await this.sessionTask;
-            }
-
             await session.GameContext;
         }
-        this.hooks.Dispose();
-        AppDomain.CurrentDomain.ProcessExit -= this.OnProcessExit;
+        this.environment?.Dispose();
     }
 }

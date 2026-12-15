@@ -18,20 +18,9 @@ internal sealed class ServerTransport(ILogger logger) : System.IAsyncDisposable
     private MultiplexingStream.Channel? mainChannel;
     private Stream? mainReader;
     private Stream? pendingGuestStream;
-    private Task? runTask;
-    private TaskCompletionSource? stopped;
     private bool acceptingStopped;
 
-    public Task RunAsync(Func<MultiplexingStream.Channel, Stream, string, Task<bool>> acceptGuest)
-    {
-        lock (this.gate)
-        {
-            ObjectDisposedException.ThrowIf(this.acceptingStopped, this);
-            return this.runTask ??= this.RunCoreAsync(acceptGuest);
-        }
-    }
-
-    private async Task RunCoreAsync(Func<MultiplexingStream.Channel, Stream, string, Task<bool>> acceptGuest)
+    internal async Task RunAsync(ServerGuests guests)
     {
         await Task.Yield().ConfigureAwait(false);
         var token = this.lifetime.Token;
@@ -54,16 +43,28 @@ internal sealed class ServerTransport(ILogger logger) : System.IAsyncDisposable
         this.logger.Information("Waiting guests...");
 
         var number = new byte[4];
+        var role = new byte[1];
+        var admissionClosed = false;
         while (true)
         {
             await this.mainReader.ReadAtLeastAsync(number, 4, true, token).ConfigureAwait(false);
             var channelId = BitConverter.ToInt32(number);
-            var channelIdMatches1 = channelId == -1;
-            if (channelIdMatches1)
+            if (channelId == -2)
             {
                 return;
             }
+            if (admissionClosed)
+            {
+                throw new InvalidDataException("Cannot add a guest after the game starts.");
+            }
+            if (channelId == -1)
+            {
+                admissionClosed = true;
+                continue;
+            }
 
+            // The Host supplies the role on its private control channel.
+            await this.mainReader.ReadExactlyAsync(role, token).ConfigureAwait(false);
             this.logger.Information("Connecting from channel {Id}", channelId);
             var channel = this.mux.AcceptChannel(channelId);
             var stream = channel.AsStream();
@@ -83,7 +84,7 @@ internal sealed class ServerTransport(ILogger logger) : System.IAsyncDisposable
                     // rejects it if stopping; StopAccepting must not close an accepted stream.
                     this.pendingGuestStream = null;
                 }
-                transferred = await acceptGuest(channel, stream, guid).ConfigureAwait(false);
+                transferred = await guests.AcceptAsync(channel, stream, guid, role[0] == 1).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -104,8 +105,8 @@ internal sealed class ServerTransport(ILogger logger) : System.IAsyncDisposable
                 }
                 if (!transferred)
                 {
-                    this.Cleanup(stream.Dispose, "unclaimed guest stream");
-                    this.Cleanup(channel.Dispose, "unclaimed guest channel");
+                    stream.Dispose();
+                    channel.Dispose();
                 }
             }
         }
@@ -126,69 +127,26 @@ internal sealed class ServerTransport(ILogger logger) : System.IAsyncDisposable
             pending = this.pendingGuestStream;
             reader = this.mainReader;
         }
-        this.Cleanup(this.lifetime.Cancel, "admission cancellation");
-        this.Cleanup(() => pending?.Dispose(), "pending guest handshake");
-        this.Cleanup(() => reader?.Dispose(), "main channel read");
+        this.lifetime.Cancel();
+        pending?.Dispose();
+        reader?.Dispose();
     }
 
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
-        TaskCompletionSource completion;
-        lock (this.gate)
+        this.mainReader?.Dispose();
+        this.mainChannel?.Dispose();
+        if (this.mux != null)
         {
-            if (this.stopped != null)
+            var closed = Task.WhenAll(this.mux.DisposeAsync().AsTask(), this.mux.Completion);
+            await closed.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            if (closed.Exception != null)
             {
-                return new(this.stopped.Task);
-            }
-            completion = this.stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        }
-        this.StopAccepting();
-        _ = this.FinishStopAsync(completion);
-        return new(completion.Task);
-    }
-
-    private async Task FinishStopAsync(TaskCompletionSource completion)
-    {
-        try
-        {
-            var running = this.runTask;
-            if (running != null)
-            {
-                await this.ObserveAsync(running, "admission loop").ConfigureAwait(false);
-            }
-            this.Cleanup(() => this.mainReader?.Dispose(), "main channel stream");
-            this.Cleanup(() => this.mainChannel?.Dispose(), "main channel");
-            if (this.mux != null)
-            {
-                try
-                {
-                    await this.mux.DisposeAsync().ConfigureAwait(false);
-                }
-                catch (Exception ex) { this.logger.Warning(ex, "Host mux shutdown failed"); }
-                await this.ObserveAsync(this.mux.Completion, "Host mux completion").ConfigureAwait(false);
+                this.logger.Debug(closed.Exception, "Host channel closed with errors");
             }
         }
-        finally
-        {
-            this.Cleanup(() => this.inPipe?.Dispose(), "Host input pipe");
-            this.Cleanup(() => this.outPipe?.Dispose(), "Host output pipe");
-            this.Cleanup(this.lifetime.Dispose, "admission cancellation source");
-            completion.TrySetResult();
-        }
-    }
-
-    private void Cleanup(Action action, string resource)
-    {
-        try
-        { action(); }
-        catch (Exception ex) { this.logger.Warning(ex, "Transport cleanup failed: {Resource}", resource); }
-    }
-
-    private async Task ObserveAsync(Task task, string operation)
-    {
-        try
-        { await task.ConfigureAwait(false); }
-        catch (OperationCanceledException) when (this.acceptingStopped) { }
-        catch (Exception ex) { this.logger.Debug(ex, "Transport operation ended: {Operation}", operation); }
+        this.inPipe?.Dispose();
+        this.outPipe?.Dispose();
+        this.lifetime.Dispose();
     }
 }

@@ -1,6 +1,5 @@
 namespace DeadCellsMultiplayerX.Gameplay.Heroes;
 
-using Math = System.Math;
 using dc;
 using dc.en;
 using dc.tool.hero;
@@ -216,7 +215,7 @@ public sealed class HeroInventory(Hero hero)
         var current = ItemCodec.Collect(item);
         var cannotMatchesDefinition = (current.Kind != snapshot.Kind) ||
             (current.ItemId != snapshot.ItemId) ||
-            (current.ItemLevel != Math.Max(1, snapshot.ItemLevel));
+            (current.ItemLevel != System.Math.Max(1, snapshot.ItemLevel));
         if (cannotMatchesDefinition)
         {
             return false;

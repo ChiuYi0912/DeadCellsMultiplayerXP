@@ -98,7 +98,7 @@ internal static class DebugConsoleCommands
             return;
         }
 
-        HoldAsync(session.LevelTransitions
+        HoldAsync(session.Game.Levels.Transition
             .ForceLevelAsync(levelid, CancellationToken.None)
             .AsTask());
         writer.WriteLine($"Server forced level: {levelid}");
@@ -108,20 +108,20 @@ internal static class DebugConsoleCommands
     [ConsoleMethod("dcmp-hero-journal", "打印服务端动作处理日志")]
     public static void HeroJournal(TextWriter writer, int count = 32)
     {
-        var world = ServerRuntime.Instance?.Worlds?.CurrentWorld;
+        var world = ServerRuntime.Instance?.Session?.World;
         if (world == null)
         {
             writer.WriteLine("Server world is not available in this process.");
             return;
         }
 
-        world.Actors.DumpHeroCommandJournal(writer, count);
+        world.Heroes.DumpCommandJournal(writer, count);
     }
 
     [ConsoleMethod("dcmp-server-spawn-gold", "在服务端当前关卡按格子坐标生成共享金币")]
     public static void SpawnServerGold(TextWriter writer, int cx, int cy, int amount = 100)
     {
-        var world = ServerRuntime.Instance?.Worlds?.CurrentWorld;
+        var world = ServerRuntime.Instance?.Session?.World;
         var level = dc.pr.Game.Class.ME?.curLevel;
         var netId = world == null || level == null || amount is < 1 or > 10000
             ? 0

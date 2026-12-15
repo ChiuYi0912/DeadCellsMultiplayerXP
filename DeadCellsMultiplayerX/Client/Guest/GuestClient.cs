@@ -2,10 +2,10 @@ namespace DeadCellsMultiplayerX.Client.Guest;
 
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics;
-using DeadCellsMultiplayerX.Client.Guest.Session.Rpc;
 using DeadCellsMultiplayerX.Client.Guest.Session;
 using DeadCellsMultiplayerX.Contracts.Lobby;
 using DeadCellsMultiplayerX.Foundation.Versioning;
+using DeadCellsMultiplayerX.Networking.Rpc;
 using DeadCellsMultiplayerX.Networking.Rpc.Contracts;
 using DeadCellsMultiplayerX.Networking.Transport;
 using Microsoft.VisualStudio.Threading;
@@ -26,7 +26,7 @@ internal sealed class GuestClient(BaseNetworkConnection connection, Synchronizat
         new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ILogger logger = Log.ForContext<GuestClient>();
     private GuestLifetimeState state;
-    private GuestRpcChannel? channel;
+    private GameRpcChannel? channel;
     private Task? lobbyLoop;
     private int stopNotified;
 
@@ -151,7 +151,7 @@ internal sealed class GuestClient(BaseNetworkConnection connection, Synchronizat
 
         await this.gameContext;
 
-        this.channel = new GuestRpcChannel(
+        this.channel = new GameRpcChannel(
             this.connection.Stream,
             "GUEST-LOBBY",
             this.gameContext,

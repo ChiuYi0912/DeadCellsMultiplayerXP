@@ -8,6 +8,9 @@ using DeadCellsMultiplayerX.Client.Guest.Session;
 using DeadCellsMultiplayerX.Client.Session;
 using DeadCellsMultiplayerX.Contracts.Loot;
 using DeadCellsMultiplayerX.Server;
+using DeadCellsMultiplayerX.Server.Session;
+using DeadCellsMultiplayerX.Gameplay.Mobs;
+using DeadCellsMultiplayerX.Server.Events;
 using Microsoft.VisualStudio.Threading;
 using ModCore.Events.Interfaces.Game;
 using ModCore.Events;
@@ -227,6 +230,22 @@ internal static class DebugLauncher
             return;
         }
 
+        var testServer = Environment.GetEnvironmentVariable("DCMP_LOCAL_TEST_SERVER") == "1";
+        var verifyGuestPermissions = testServer && session.LobbyInfo.Owner != session.LocalGuid;
+        if (verifyGuestPermissions)
+        {
+            try
+            {
+                await session.Server.UploadSavedata([]);
+                throw new InvalidOperationException("Non-owner upload was accepted.");
+            }
+            catch (StreamJsonRpc.RemoteInvocationException ex) when (ex.Message.Contains("lobby owner", StringComparison.Ordinal))
+            {
+                Logger.Information("Local test non-owner upload rejected");
+            }
+            await session.GameContext;
+        }
+
         LogEventReceivers();
         WorldFrameDebug.DropServerFrames = 2;
         WorldFrameDebug.SkipClientUploads = 2;
@@ -257,8 +276,29 @@ internal static class DebugLauncher
             original.IsDisposed, stats.LevelId, stats.Epoch, stats.HasBaseline, stats.LastDeliveredSequence,
             stats.Heroes, stats.Mobs, stats.PendingSpawns);
 
+        if (testServer)
+        {
+            var area = await session.Server.RequestAreaInfo(new()
+            {
+                SubLevelId = 0,
+                Rect = new() { Width = 1, Height = 1 },
+            });
+            Logger.Information("Local test collision sample bytes={Bytes}", area.Length);
+            var accepted = await session.Server.SubmitHeroCommands([new() { Epoch = 1, CommandId = 1 }]);
+            Logger.Information("Local test stale command accepted={Accepted}", accepted);
+        }
+
         var shouldDisposeAsync = Environment.GetEnvironmentVariable("DCMP_LOCAL_TEST_LEAVE") == "1"
             && ClientRuntime.Instance.CurrentHostClient == null;
+        var stopHost = testServer && Environment.GetEnvironmentVariable("DCMP_LOCAL_TEST_LEAVE") == "1"
+            && ClientRuntime.Instance.CurrentHostClient != null;
+        if (stopHost)
+        {
+            await Task.Delay(12000).ConfigureAwait(false);
+            await session.GameContext;
+            ClientRuntime.Instance.CurrentHostClient?.Dispose();
+            return;
+        }
         if (shouldDisposeAsync)
         {
             await Task.Delay(6000).ConfigureAwait(false);
@@ -304,13 +344,13 @@ internal sealed class DebugLootDrop : IEventReceiver, IOnFrameUpdate
 
     void IOnFrameUpdate.OnFrameUpdate(double dt)
     {
-        if (this.spawned || ServerRuntime.Instance?.Worlds?.CurrentWorld is not { IsRunning: true, Epoch: 1 } world)
+        if (this.spawned || ServerRuntime.Instance?.Session?.World is not { IsRunning: true, Epoch: 1 } world)
         {
             return;
         }
 
-        var heroesCountDiffersFrom2OrHasHeroes = world.Heroes.Heroes.Count != 2 || world.Heroes.Heroes.Any(h => !h.IsAlive || h.HeroGeneration < 0);
-        if (heroesCountDiffersFrom2OrHasHeroes)
+        var awaitingHeroes = world.Heroes.Roster.Heroes.Count != 2 || world.Heroes.Roster.Heroes.Any(h => !h.IsAlive || h.HeroGeneration < 0);
+        if (awaitingHeroes)
         {
             return;
         }
@@ -326,7 +366,7 @@ internal sealed class DebugLootDrop : IEventReceiver, IOnFrameUpdate
         }
 
         this.spawned = true;
-        var hero = world.Heroes.Heroes.First().Hero;
+        var hero = world.Heroes.Roster.Heroes.First().Hero;
         var id = world.SpawnLoot(hero._level, new LootSpawnData
         {
             Kind = LootKind.Gold,
@@ -336,5 +376,40 @@ internal sealed class DebugLootDrop : IEventReceiver, IOnFrameUpdate
         });
         Log.Information("Local test shared gold: netId={Id}, amount=101", id);
     }
+}
+
+/// <summary>Observe per-world subscriptions in the isolated local test.</summary>
+internal sealed class DebugServerLifetime : IEventReceiver, IOnFrameUpdate
+{
+    private int epoch;
+    private bool departureLogged;
+
+    void IOnFrameUpdate.OnFrameUpdate(double dt)
+    {
+        if (this.departureLogged || ServerRuntime.Instance?.Session is not { World: { IsRunning: true } world } session)
+        {
+            return;
+        }
+
+        var count = world.Heroes.Roster.Heroes.Count;
+        if (world.Epoch != this.epoch)
+        {
+            this.epoch = world.Epoch;
+            Log.Information("Local test server epoch={Epoch}, heroes={Heroes}, deathObservers={Observers}",
+                this.epoch, count, EventSystem.FindReceivers<IOnMobDying>().Count());
+        }
+
+        var guestLeft = this.epoch == 2 && count == 1 && session.Guests.Connected.Count() == 1;
+        if (guestLeft)
+        {
+            this.departureLogged = true;
+            Log.Information("Local test server count after disconnect: {Count}", count);
+        }
+    }
+
+    internal static void OnStopped(ServerGameSession session)
+    => Log.Information("Local test server stopped, worldReleased={Released}, deathObservers={Deaths}, guestObservers={Guests}",
+            session.World == null, EventSystem.FindReceivers<IOnMobDying>().Count(),
+            EventSystem.FindReceivers<IOnServerGuestDisconnected>().Count());
 }
 #endif

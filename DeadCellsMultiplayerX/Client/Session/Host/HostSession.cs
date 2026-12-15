@@ -151,7 +151,7 @@ internal sealed class HostSession(IServerProcessLauncher serverProcessLauncher) 
         this.mainChannelWriter.Write(-1); //告诉服务器开始游戏
     }
 
-    public MultiplexingStream.Channel AllocNewChannel()
+    public MultiplexingStream.Channel AllocNewChannel(bool isOwner)
     {
         Debug.Assert(this.multiplexingStream != null);
         Debug.Assert(this.mainChannelWriter != null);
@@ -163,6 +163,7 @@ internal sealed class HostSession(IServerProcessLauncher serverProcessLauncher) 
 
         var channel = this.multiplexingStream.CreateChannel();
         this.mainChannelWriter.Write((int)channel.QualifiedId.Id);
+        this.mainChannelWriter.Write(isOwner);
         return channel;
     }
 
@@ -170,27 +171,17 @@ internal sealed class HostSession(IServerProcessLauncher serverProcessLauncher) 
     {
         this.DetachProcess();
 
-        // Kill the worker first: the other end of the multiplexing stream
-        // must be gone before we dispose it, otherwise DisposeAsync can wait
-        // on a peer that is still writing.
-        this.KillServerProcess();
+        this.StopServerProcess();
 
-        // Reverse creation order for the remaining managed resources.
         this.DisposeSafely(this.mainChannelWriter, "Host main channel writer");
         this.mainChannelWriter = null;
         this.DisposeSafely(this.mainChannel, "Host main channel");
         this.mainChannel = null;
         if (this.multiplexingStream != null)
         {
-            // Dispose() is obsolete; block the sync fallback on the async API.
-            try
-            {
-                DisposeAsyncBlocking(() => this.multiplexingStream.DisposeAsync());
-            }
-            catch (Exception ex)
-            {
-                this.Logger.Warning(ex, "Dispose failed: {Resource}", "Host multiplexing stream");
-            }
+
+            DisposeAsyncBlocking(() => this.multiplexingStream.DisposeAsync());
+
             this.multiplexingStream = null;
         }
 
@@ -204,8 +195,7 @@ internal sealed class HostSession(IServerProcessLauncher serverProcessLauncher) 
     {
         this.DetachProcess();
 
-        // Same ordering rationale as the sync path.
-        await this.KillServerProcessAsync().ConfigureAwait(false);
+        await this.StopServerProcessAsync().ConfigureAwait(false);
 
         this.DisposeSafely(this.mainChannelWriter, "Host main channel writer");
         this.mainChannelWriter = null;
@@ -240,9 +230,9 @@ internal sealed class HostSession(IServerProcessLauncher serverProcessLauncher) 
         this.serverProcess.Exited -= this.ServerProcess_Exited;
     }
 
-    private void KillServerProcess() => DisposeAsyncBlocking(this.KillServerProcessAsync);
+    private void StopServerProcess() => DisposeAsyncBlocking(this.StopServerProcessAsync);
 
-    private async ValueTask KillServerProcessAsync()
+    private async ValueTask StopServerProcessAsync()
     {
         var process = this.serverProcess;
         if (process == null)
@@ -252,47 +242,36 @@ internal sealed class HostSession(IServerProcessLauncher serverProcessLauncher) 
         }
 
         this.serverProcess = null;
-        try
+
+        var canRequestShutdown = !process.HasExited && this.mainChannelWriter != null;
+        if (canRequestShutdown)
         {
-            if (!process.HasExited)
-            {
-                process.Kill();
-                using var timeout = new CancellationTokenSource(
-                    TimeSpan.FromSeconds(2));
-                try
-                {
-                    await process.WaitForExitAsync(timeout.Token)
-                        .ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    this.Logger.Warning(
-                        "Server process did not exit within {TimeoutMs}ms",
-                        2000);
-                }
-            }
+            using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+
+            await this.mainChannelWriter!.BaseStream.WriteAsync(BitConverter.GetBytes(-2), grace.Token)
+                .ConfigureAwait(false);
+
+            await process.WaitForExitAsync(grace.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
-        catch (Exception ex)
+
+        if (!process.HasExited)
         {
-            this.Logger.Warning(ex, "Server process kill failed");
+            this.Logger.Warning("Worker did not stop gracefully, terminating process");
+            process.Kill();
+            using var timeout = new CancellationTokenSource(
+                TimeSpan.FromSeconds(2));
+
+            await process.WaitForExitAsync(timeout.Token)
+                .ConfigureAwait(false);
         }
-        finally
+
+        if (!process.HasExited)
         {
-            try
-            {
-                if (!process.HasExited)
-                {
-                    // Preserve the shutdown timeout if terminating the worker failed.
-                    process.StandardOutput.Dispose();
-                    process.StandardError.Dispose();
-                }
-                // Keep the readers open until buffered output and the last partial line are saved.
-                await this.FinishServerLogAsync().ConfigureAwait(false);
-            }
-            finally
-            {
-                process.Dispose();
-            }
+            process.StandardOutput.Dispose();
+            process.StandardError.Dispose();
         }
+        await this.FinishServerLogAsync().ConfigureAwait(false);
+
+        process.Dispose();
     }
 }

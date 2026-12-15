@@ -157,7 +157,7 @@ internal sealed class HeroContextScope : IDisposable
             if (this.viewport != null && hero != null)
             {
                 this.viewport.x = (hero.cx + hero.xr) * 24.0;
-                this.viewport.y = (hero.cy + hero.yr) * 24.0 - hero.hei * 0.5;
+                this.viewport.y = ((hero.cy + hero.yr) * 24.0) - (hero.hei * 0.5);
             }
         }
 

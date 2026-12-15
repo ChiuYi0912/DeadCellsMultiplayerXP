@@ -7,6 +7,7 @@ using DeadCellsMultiplayerX.Client.Guest.Session.Recording;
 using DeadCellsMultiplayerX.Client.Guest.Session.Rpc;
 using DeadCellsMultiplayerX.Client.Guest.Session.Upload;
 using DeadCellsMultiplayerX.Contracts.Lobby;
+using DeadCellsMultiplayerX.Networking.Rpc;
 using DeadCellsMultiplayerX.Networking.Rpc.Contracts;
 using Microsoft.VisualStudio.Threading;
 using ModCore.Events.Interfaces.Game;
@@ -15,7 +16,7 @@ using ModCore.Events;
 internal sealed class GuestGameSession : IEventReceiver, IOnFrameUpdate, System.IAsyncDisposable
 {
     private readonly IGuestGameSessionHost host;
-    private readonly GuestRpcChannel channel;
+    private readonly GameRpcChannel channel;
     private readonly GuestGameRpc rpcTarget;
     private readonly GuestGameLifetime game;
     private readonly HeroCommandSender commandSender;
@@ -65,7 +66,7 @@ internal sealed class GuestGameSession : IEventReceiver, IOnFrameUpdate, System.
     private async Task StartGameAsync(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        this.channel.Start(this.rpcTarget);
+        this.channel.Start<IGuestRPC>(this.rpcTarget);
         await this.rpcTarget.RegisterGuest(this.Server, this.LobbyInfo.Guests[this.LocalGuid]);
         await this.GameContext;
         token.ThrowIfCancellationRequested();

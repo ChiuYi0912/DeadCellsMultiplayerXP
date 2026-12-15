@@ -1,5 +1,6 @@
 namespace DeadCellsMultiplayerX.Client.Guest.Session.Native;
 
+using dc.pr;
 using dc.tool;
 using DeadCellsMultiplayerX.Engine;
 using DeadCellsMultiplayerX.Gameplay.Saves;
@@ -10,6 +11,7 @@ internal sealed class GuestSave : IDisposable
     private byte[]? Data { get; set; }
 
     private readonly HookGroup hookGroup;
+    private Game? previousGame;
 
     public GuestSave()
     {
@@ -35,6 +37,7 @@ internal sealed class GuestSave : IDisposable
         {
             throw new InvalidDataException("The server returned an empty save.");
         }
+        this.previousGame = Game.Class.ME;
         this.Data = data;
     }
 
@@ -62,7 +65,26 @@ internal sealed class GuestSave : IDisposable
 
     public void Dispose()
     {
-        this.hookGroup.Dispose();
+        var game = Game.Class.ME;
+        var guestStillPlaying = this.Data != null && game is { destroyed: false } && game != this.previousGame;
         this.Data = null;
+        this.previousGame = null;
+        if (!guestStillPlaying)
+        {
+            this.hookGroup.Dispose();
+            return;
+        }
+
+        Hook_Game.onDispose += ReleaseAfterGame;
+
+        void ReleaseAfterGame(Hook_Game.orig_onDispose orig, Game current)
+        {
+            orig(current);
+            if (current == game)
+            {
+                Hook_Game.onDispose -= ReleaseAfterGame;
+                this.hookGroup.Dispose();
+            }
+        }
     }
 }

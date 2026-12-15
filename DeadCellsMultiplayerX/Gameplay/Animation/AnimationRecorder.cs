@@ -51,10 +51,10 @@ internal sealed class AnimationRecorder : IDisposable
         orig(self, dt);
         if (this.sprites.TryGetValue(self, out var capture))
         {
-            var notDestroyedAndCanObserveInvoke = !self.destroyed && canObserve?.Invoke() != false;
+            var notDestroyedAndCanObserveInvoke = !self.destroyed && this.canObserve?.Invoke() != false;
             if (notDestroyedAndCanObserveInvoke)
             {
-                capture.Observe(self, getTime(), ref this.lastPlaybackId);
+                capture.Observe(self, this.getTime(), ref this.lastPlaybackId);
             }
         }
     }
