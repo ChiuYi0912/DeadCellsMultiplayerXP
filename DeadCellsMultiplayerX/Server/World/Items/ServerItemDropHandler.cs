@@ -31,7 +31,6 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : Sco
 
     public void RegisterHooks()
     {
-        this.capture.RegisterHooks(this.hooks);
         this.hooks.Subscribe(
             () => Hook_Level.attachRoomLoots += this.Hook_Level_attachRoomLoots,
             () => Hook_Level.attachRoomLoots -= this.Hook_Level_attachRoomLoots);
@@ -326,6 +325,7 @@ internal sealed class ServerItemDropHandler(ServerEntityRegistry entities) : Sco
     protected override void OnDispose()
     {
         this.hooks.Dispose();
+        this.capture.Dispose();
         this.pending.Clear();
         this.claimed.Clear();
         this.awards.Clear();

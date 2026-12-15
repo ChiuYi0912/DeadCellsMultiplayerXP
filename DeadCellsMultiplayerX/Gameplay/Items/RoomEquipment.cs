@@ -1,5 +1,6 @@
 namespace DeadCellsMultiplayerX.Gameplay.Items;
 
+using dc.hl.types;
 using dc.en.inter;
 using dc.level;
 using ModCore.Utilities;
@@ -87,5 +88,61 @@ internal sealed class RoomEquipment
 
         var index = (cy * map.wid) + cx;
         return (uint)index < (uint)collisions.length && (((int*)collisions.bytes)[index] & WallOrHidden) == 0;
+    }
+
+    internal static IDisposable ExcludeShared(LevelMap map)
+    {
+        var scope = new RoomEquipmentPlacementScope();
+        scope.RemoveSharedEquipment(map);
+        return scope;
+    }
+
+    private sealed class RoomEquipmentPlacementScope : IDisposable
+    {
+        private readonly List<(Room Room, ArrayObj Placements)> originalPlacements = [];
+
+        public void RemoveSharedEquipment(LevelMap map)
+        {
+            var rooms = map.rooms;
+            for (var i = 0; i < rooms.length; i++)
+            {
+                if (rooms.getDyn(i) is not Room room)
+                {
+                    continue;
+                }
+                var original = room.loots;
+                if (original == null || !RoomEquipment.IsSharedRoom(room))
+                {
+                    continue;
+                }
+
+                ArrayObj? remaining = null;
+                for (var j = original.length - 1; j >= 0; j--)
+                {
+                    var hasPlacementAndIsSharedPlacement = original.getDyn(j) is RoomLoot.FreeItem placement
+                        && RoomEquipment.IsSharedPlacement(map, room, placement);
+                    if (hasPlacementAndIsSharedPlacement)
+                    {
+                        remaining ??= original.copy();
+                        remaining.splice(j, 1);
+                    }
+                }
+
+                var hasRemaining = remaining != null;
+                if (hasRemaining)
+                {
+                    this.originalPlacements.Add((room, original));
+                    room.loots = remaining;
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            foreach (var (room, original) in this.originalPlacements)
+            {
+                room.loots = original;
+            }
+        }
     }
 }

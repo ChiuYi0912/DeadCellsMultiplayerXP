@@ -1,7 +1,7 @@
 namespace DeadCellsMultiplayerX.Client.UI.DebugTools;
 
 using dc.en;
-using DeadCellsMultiplayerX.Client.Session.Guest;
+using DeadCellsMultiplayerX.Client.Guest.Session;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.EntityEvents;
 using DeadCellsMultiplayerX.Contracts.MobBehavior;

@@ -1,6 +1,6 @@
 namespace DeadCellsMultiplayerX.Client.Integration.Events;
 
-using DeadCellsMultiplayerX.Client.Session.Guest;
+using DeadCellsMultiplayerX.Client.Guest.Session;
 using ModCore.Events;
 
 [Event]

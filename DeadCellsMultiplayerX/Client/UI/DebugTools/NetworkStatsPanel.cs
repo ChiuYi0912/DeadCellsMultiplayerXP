@@ -1,11 +1,11 @@
 namespace DeadCellsMultiplayerX.Client.UI.DebugTools;
 
-using dc;
 using dc.h2d;
 using dc.haxe.ds;
-using dc.ui;
 using dc.ui.debug;
-using DeadCellsMultiplayerX.Client.Session.Guest;
+using dc.ui;
+using dc;
+using DeadCellsMultiplayerX.Client.Guest.Session;
 using DeadCellsMultiplayerX.Client.UI.DebugTools.Stats;
 using DeadCellsMultiplayerX.Diagnostics;
 using ModCore.Utilities;

@@ -19,17 +19,10 @@ using LevelMob = dc.level.Mob;
 internal sealed class ServerMobEntityHandler(Func<long> getTime) : IServerEntityKindHandler, IDisposable
 {
     private readonly AnimationRecorder animation = new(getTime);
-    private readonly HookGroup hooks = new();
 
     public EntityKind Kind => EntityKind.Mob;
 
-    public void RegisterHooks() => this.animation.RegisterHooks(this.hooks);
-
-    public void Dispose()
-    {
-        this.animation.Clear();
-        this.hooks.Dispose();
-    }
+    public void Dispose() => this.animation.Dispose();
 
     public bool IsAlive(ServerEntityEntry entry)
         => entry.Native is EntityMob { destroyed: false, onDieDone: false };

@@ -1,11 +1,10 @@
 namespace DeadCellsMultiplayerX.Composition;
 
+using DeadCellsMultiplayerX.Client.Guest.Session.Native.Levels.World.Heroes.Local;
+using DeadCellsMultiplayerX.Client.Guest.Session.Native.Levels.World.Heroes.Remote;
 using DeadCellsMultiplayerX.Client.Session;
 using DeadCellsMultiplayerX.Client.UI;
-using DeadCellsMultiplayerX.Client.World.Heroes.Local;
-using DeadCellsMultiplayerX.Client.World.Heroes.Remote;
 using DeadCellsMultiplayerX.Engine;
-using DeadCellsMultiplayerX.Foundation.Processes;
 using DeadCellsMultiplayerX.Gameplay.Mobs;
 
 /// <summary>Connects the lobby and native game entry points for the client process.</summary>

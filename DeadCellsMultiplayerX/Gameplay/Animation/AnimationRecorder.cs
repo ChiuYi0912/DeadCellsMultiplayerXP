@@ -7,14 +7,25 @@ using DeadCellsMultiplayerX.Contracts.Snapshots;
 using DeadCellsMultiplayerX.Engine;
 
 /// <summary>Observes native animation updates for sprites sampled by the current session or world.</summary>
-internal sealed class AnimationRecorder(Func<long> getTime, Func<bool>? canObserve = null)
+internal sealed class AnimationRecorder : IDisposable
 {
+    private readonly Func<long> getTime;
+    private readonly Func<bool>? canObserve;
     private readonly ConditionalWeakTable<AnimManager, SpriteAnimationCapture> sprites = [];
     private long lastPlaybackId;
 
-    public void RegisterHooks(HookGroup hooks) => hooks.Subscribe(
-        () => Hook_AnimManager._update += this.Hook_AnimManager__update,
-        () => Hook_AnimManager._update -= this.Hook_AnimManager__update);
+    public AnimationRecorder(Func<long> getTime, Func<bool>? canObserve = null)
+    {
+        this.getTime = getTime;
+        this.canObserve = canObserve;
+        Hook_AnimManager._update += this.Hook_AnimManager__update;
+    }
+
+    public void Dispose()
+    {
+        Hook_AnimManager._update -= this.Hook_AnimManager__update;
+        this.Clear();
+    }
 
     public AnimationSnapshot? Capture(HSprite sprite, LevelKey level, long nowMs)
     {

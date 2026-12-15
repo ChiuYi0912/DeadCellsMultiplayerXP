@@ -1,6 +1,5 @@
 namespace DeadCellsMultiplayerX.Client.UI.DebugTools;
 
-using dc;
 using dc.h2d;
 using dc.hl.types;
 using dc.level;
@@ -9,8 +8,9 @@ using dc.light;
 using dc.pr;
 using dc.tool;
 using dc.ui;
+using dc;
+using DeadCellsMultiplayerX.Client.Guest.Session;
 using DeadCellsMultiplayerX.Client.Integration.Events;
-using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Diagnostics;
 using DeadCellsMultiplayerX.Engine;
 using Hashlink.Proxy.Clousre;

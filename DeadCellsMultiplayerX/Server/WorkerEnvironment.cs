@@ -18,7 +18,7 @@ internal sealed class WorkerEnvironment(string savePath)
     internal void Configure(HookGroup group, bool hasWorkerPatches)
     {
         MobDeath.Register(group);
-        PowerLifetime.Observe(group);
+        LevelPowers.Observe(group);
         SessionSaves.DisableCloudSync(group);
 #if DEBUG
         ServerHitTrace.Observe(group);

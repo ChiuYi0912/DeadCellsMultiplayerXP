@@ -1,7 +1,7 @@
 namespace DeadCellsMultiplayerX.Client.UI.DebugTools;
 
 using dc;
-using DeadCellsMultiplayerX.Client.World.Entities;
+using DeadCellsMultiplayerX.Client.Guest.Session.Native.Levels.World.Entities;
 using DeadCellsMultiplayerX.Contracts.Entities;
 using DeadCellsMultiplayerX.Contracts.EntityEvents;
 using DeadCellsMultiplayerX.Diagnostics;

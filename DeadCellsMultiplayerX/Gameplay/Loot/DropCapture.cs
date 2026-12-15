@@ -4,16 +4,20 @@ using dc;
 using dc.pr;
 using DeadCellsMultiplayerX.Engine;
 
-internal sealed class DropCapture<TDrop>(Predicate<TDrop>? accepts = null) where TDrop : Entity
+internal sealed class DropCapture<TDrop> : IDisposable where TDrop : Entity
 {
     private readonly List<TDrop> registered = [];
     private Level? activeLevel;
 
-    public void RegisterHooks(HookGroup hooks)
-        => hooks.Subscribe(
-            () => Hook_Level.registerEntity += this.Hook_Level_registerEntity,
-            () => Hook_Level.registerEntity -= this.Hook_Level_registerEntity
-        );
+    private readonly Predicate<TDrop>? accepts;
+
+    public DropCapture(Predicate<TDrop>? accepts = null)
+    {
+        this.accepts = accepts;
+        Hook_Level.registerEntity += this.Hook_Level_registerEntity;
+    }
+
+    public void Dispose() => Hook_Level.registerEntity -= this.Hook_Level_registerEntity;
 
     public void Run(Level? level, Action generate, Action<TDrop> onCreated)
     {
@@ -36,7 +40,7 @@ internal sealed class DropCapture<TDrop>(Predicate<TDrop>? accepts = null) where
         orig(self, entity);
         if (ReferenceEquals(self, this.activeLevel) && entity is TDrop drop)
         {
-            var acceptsIsMissingOrAccepts = accepts == null || accepts(drop);
+            var acceptsIsMissingOrAccepts = this.accepts == null || this.accepts(drop);
             if (acceptsIsMissingOrAccepts)
             {
                 this.registered.Add(drop);

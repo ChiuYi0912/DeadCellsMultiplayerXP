@@ -1,8 +1,8 @@
 namespace DeadCellsMultiplayerX.Client.UI.DebugTools.Stats;
 
+using DeadCellsMultiplayerX.Client.Guest.Session.Native.Levels.World;
+using DeadCellsMultiplayerX.Client.Guest.Session;
 using DeadCellsMultiplayerX.Client.Session;
-using DeadCellsMultiplayerX.Client.Session.Guest;
-using DeadCellsMultiplayerX.Client.World;
 
 
 using DeadCellsMultiplayerX.Foundation.Versioning;

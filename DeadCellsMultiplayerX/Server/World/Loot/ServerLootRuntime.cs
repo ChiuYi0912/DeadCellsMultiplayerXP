@@ -34,7 +34,6 @@ internal sealed class ServerLootRuntime : ScopedEventReceiver, IOnMobDying, IOnE
             () => Hook_Level.updatedDelayedLoots += this.Hook_Level_updatedDelayedLoots,
             () => Hook_Level.updatedDelayedLoots -= this.Hook_Level_updatedDelayedLoots
         );
-        this.capture.RegisterHooks(this.hooks);
         this.hooks.Subscribe(
             () => Hook_GoldNugget.onDie += this.Hook_GoldNugget_onDie,
             () => Hook_GoldNugget.onDie -= this.Hook_GoldNugget_onDie
@@ -153,6 +152,7 @@ internal sealed class ServerLootRuntime : ScopedEventReceiver, IOnMobDying, IOnE
     protected override void OnDispose()
     {
         this.hooks.Dispose();
+        this.capture.Dispose();
         this.Pickup.Dispose();
         this.brokenGoldNuggets = [];
         foreach (var entry in this.entities.Entries.Where(entry => entry.Kind == EntityKind.Loot).ToArray())

@@ -2,14 +2,15 @@ namespace DeadCellsMultiplayerX.Diagnostics;
 
 #if DEBUG
 using System.Diagnostics;
+using DeadCellsMultiplayerX.Client.Guest.Session.Native.Levels.World;
+using DeadCellsMultiplayerX.Client.Guest.Session.Recording;
+using DeadCellsMultiplayerX.Client.Guest.Session;
 using DeadCellsMultiplayerX.Client.Session;
-using DeadCellsMultiplayerX.Client.Session.Guest;
-using DeadCellsMultiplayerX.Client.World.Heroes.Local;
 using DeadCellsMultiplayerX.Contracts.Loot;
 using DeadCellsMultiplayerX.Server;
 using Microsoft.VisualStudio.Threading;
-using ModCore.Events;
 using ModCore.Events.Interfaces.Game;
+using ModCore.Events;
 using Serilog;
 
 internal static class DebugLauncher
@@ -241,7 +242,7 @@ internal static class DebugLauncher
         Logger.Information("Local test recovery before voting for {Level}: bundles={Bundles}, nacks={Nacks}, resyncs={Resyncs}, sequence={Sequence}, heroes={Heroes}, mobs={Mobs}, pending={Pending}",
             level, stats.BundleReceived, stats.NackSent, stats.ResyncCount, stats.LastDeliveredSequence,
             stats.Heroes, stats.Mobs, stats.PendingSpawns);
-        Logger.Information("Local test loot: award={Award}, gold={Gold}", original.AppliedLootAward, GuestGameSession.Game.data.money);
+        Logger.Information("Local test loot: award={Award}, gold={Gold}", original.AppliedLootAward, dc.pr.Game.Class.ME.data.money);
         await session.Levels.SubmitLevelVote(level);
         await Task.Delay(10000).ConfigureAwait(false);
         await ModCore.Modules.Game.SynchronizationContext;

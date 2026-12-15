@@ -2,8 +2,8 @@ namespace DeadCellsMultiplayerX.Client.UI.Lobby;
 
 using dc.pr;
 using dc.ui;
+using DeadCellsMultiplayerX.Client.Guest;
 using DeadCellsMultiplayerX.Client.Session;
-using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Client.UI.Common;
 using DeadCellsMultiplayerX.Client.UI.Lobby.Controllers;
 using DeadCellsMultiplayerX.Client.UI.Lobby.Views;

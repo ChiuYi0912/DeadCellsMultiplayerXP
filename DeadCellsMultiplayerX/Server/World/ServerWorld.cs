@@ -71,7 +71,6 @@ internal sealed class ServerWorld : IDisposable
         // Initialize before native creation registers entities.
         this.Frames.BeginEpoch(epoch);
         this.Actors.BeginEpoch(epoch);
-        this.mobEntities.RegisterHooks();
         this.doors.Start();
     }
 

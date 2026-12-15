@@ -1,13 +1,13 @@
 namespace DeadCellsMultiplayerX.Client.Session;
 
+using DeadCellsMultiplayerX.Client.Guest;
 using DeadCellsMultiplayerX.Client.Integration.Events;
-using DeadCellsMultiplayerX.Client.Session.Guest;
 using DeadCellsMultiplayerX.Client.Session.Host;
 using DeadCellsMultiplayerX.Foundation.Processes;
 using DeadCellsMultiplayerX.Networking.Transport.Quic;
 using Microsoft.VisualStudio.Threading;
-using ModCore;
 using ModCore.Events;
+using ModCore;
 
 internal sealed class ClientRuntime(IServerProcessLauncher serverProcessLauncher) : Module<ClientRuntime>
 {

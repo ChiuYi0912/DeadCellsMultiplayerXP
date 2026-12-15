@@ -48,8 +48,13 @@ internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFra
             frames, this.combat, new ServerMobKillReports(entities, infectionRespawner, aggro),
             reportMobAttack, getTime, loot, itemDrops, doors);
         this.combat.RegisterHooks(this.hooks);
-        new AttackOwnership(static target => target is not Hero, this.RunNativeHit).RegisterHooks(this.hooks);
-        new ReplicaEquipment(hero => heroes.TryGet(hero, out _)).RegisterHooks(this.hooks);
+        this.hooks.Subscribe(() => Hook__AttackUtils.hit += this.Hook__AttackUtils_hit,
+            () => Hook__AttackUtils.hit -= this.Hook__AttackUtils_hit);
+        this.hooks.Subscribe(() => Hook_Hero.applyAttackResult += this.Hook_Hero_applyAttackResult,
+            () => Hook_Hero.applyAttackResult -= this.Hook_Hero_applyAttackResult);
+        this.hooks.Subscribe(() => Hook_Hero.onDamage += this.Hook_Hero_onDamage,
+            () => Hook_Hero.onDamage -= this.Hook_Hero_onDamage);
+        HeroInventory.ObserveReplicas(this.hooks, hero => heroes.TryGet(hero, out _));
 
         this.ObserveNativeHeroes(this.hooks);
         this.frames.HeroFrameDelivered += this.OnHeroFrameDelivered;
@@ -259,4 +264,16 @@ internal sealed class ServerHeroComponent : ServerActorComponent, IServerHeroFra
 
     private bool CanBeDetected(Hook_Entity.orig_canBeDetected orig, Entity self)
         => this.GetMobTargetability(self) ?? orig(self);
+
+    private void Hook__AttackUtils_hit(Hook__AttackUtils.orig_hit orig, AttackData attack, Entity target)
+    {
+        if (target is not Hero)
+        {
+            this.RunNativeHit(orig, attack, target);
+        }
+    }
+
+    private void Hook_Hero_applyAttackResult(Hook_Hero.orig_applyAttackResult orig, Hero target, AttackData attack) { }
+
+    private void Hook_Hero_onDamage(Hook_Hero.orig_onDamage orig, Hero target, AttackData attack) { }
 }

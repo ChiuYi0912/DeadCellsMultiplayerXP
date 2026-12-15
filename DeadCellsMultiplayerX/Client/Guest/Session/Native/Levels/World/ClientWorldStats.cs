@@ -1,0 +1,26 @@
+namespace DeadCellsMultiplayerX.Client.Guest.Session.Native.Levels.World;
+
+internal readonly record struct ClientWorldStats(
+    int Epoch,
+    long LastFrameAppliedAtMs,
+    double AppliedFramesPerSecond,
+    bool HasBaseline,
+    long LastDeliveredSequence,
+    int PendingCount,
+    int BufferedFrames,
+    int GapCount,
+    int NackSent,
+    int BundleReceived,
+    int ResyncCount,
+    int SkippedFrames,
+    int DroppedOld,
+    int PendingOverflow,
+    int Mobs,
+    int ActionProxies,
+    int Heroes,
+    int Entities,
+    int PendingSpawns,
+    string LevelId,
+    int SubLevelIndex,
+    bool HasHero,
+    bool IsAlive);

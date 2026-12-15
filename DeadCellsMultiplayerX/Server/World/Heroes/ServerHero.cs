@@ -1,5 +1,6 @@
 namespace DeadCellsMultiplayerX.Server.World.Heroes;
 
+using DeadCellsMultiplayerX.Gameplay.Entities;
 using System.Diagnostics.CodeAnalysis;
 using dc;
 using dc.en.hero;
@@ -263,7 +264,7 @@ internal sealed class ServerHero : IDisposable
 
     private static void Retire(Beheaded hero)
     {
-        HeroPowers.DestroyOwnedBy(hero);
+        LevelPowers.DestroyOwnedBy(hero);
         if (hero._team != null)
         {
             if (hero._targetable)
